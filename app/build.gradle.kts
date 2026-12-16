@@ -22,6 +22,11 @@ android {
         proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
 
+    signingConfigs.getByName("debug") {
+        val stableKey = File(System.getProperty("user.home"), ".android/debug.keystore")
+        if (stableKey.exists()) storeFile = stableKey
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true

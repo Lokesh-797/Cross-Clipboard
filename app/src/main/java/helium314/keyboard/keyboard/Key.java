@@ -185,6 +185,8 @@ public class Key implements Comparable<Key> {
 
     /** The current pressed state of this key */
     private boolean mPressed;
+
+    public final boolean isPressed() { return mPressed; }
     /** Key is enabled and responds on press */
     private boolean mEnabled;
     /** Key is locked (appears permanently pressed) */

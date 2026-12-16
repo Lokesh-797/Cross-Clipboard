@@ -293,6 +293,12 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
     }
 
     private fun addSymbolPopupKeys(baseKeys: MutableList<MutableList<KeyData>>) {
+        // Samsung style hints for QWERTY, they differ from the order on the symbols page
+        val hints = listOf("+ × ÷ = / _ < > [ ]", "! @ # % ^ & * ( )", "- ' \" : ; , ?").map { it.split(" ") }
+        if (baseKeys.size == 3 && baseKeys.map { it.size } == hints.map { it.size }) {
+            baseKeys.forEachIndexed { i, row -> row.forEachIndexed { j, key -> key.popup.symbol = hints[i][j] } }
+            return
+        }
         val layout = LayoutParser.parseLayout(LayoutType.SYMBOLS, params, context)
         layout.forEachIndexed { i, row ->
             val baseRow = baseKeys.getOrNull(i) ?: return@forEachIndexed

@@ -76,7 +76,7 @@
     <integer name="config_emoji_keyboard_max_recents_key_count">80</integer>
 
     <!-- Clipboard keyboard -->
-    <integer name="config_clipboard_keyboard_col_count">2</integer>
+    <integer name="config_clipboard_keyboard_col_count">3</integer>
 
     <!-- Floating keyboard -->
     <dimen name="config_floating_handle_height">30dp</dimen>

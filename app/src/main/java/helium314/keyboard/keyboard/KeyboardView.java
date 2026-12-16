@@ -25,6 +25,7 @@ import android.util.AttributeSet;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+import androidx.core.graphics.ColorUtils;
 import androidx.annotation.Nullable;
 
 import helium314.keyboard.keyboard.emoji.EmojiPageKeyboardView;
@@ -61,6 +62,7 @@ public class KeyboardView extends View {
     private final Drawable mFunctionalKeyBackground;
     private final Drawable mActionKeyBackground;
     private final Drawable mSpacebarBackground;
+    private final Paint mOneUiPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final float mSpacebarIconWidthRatio;
     private final Rect mKeyBackgroundPadding = new Rect();
     private static final float KET_TEXT_SHADOW_RADIUS_DISABLED = -1.0f;
@@ -341,14 +343,21 @@ public class KeyboardView extends View {
         if (!key.isSpacer()) {
             final Drawable background = key.selectBackgroundDrawable(
                     mKeyBackground, mFunctionalKeyBackground, mSpacebarBackground, mActionKeyBackground);
-            onDrawKeyBackground(key, canvas, isNumberRowKey(key) ? numberRowBackground(background) : background);
+            if (isOneUiTheme()) drawOneUiKey(key, canvas);
+            else onDrawKeyBackground(key, canvas, background);
         }
         onDrawKeyTopVisuals(key, canvas, paint, params);
 
         canvas.translate(-keyDrawX, -keyDrawY);
     }
 
-    // Green number row of the One UI style theme.
+    // The One UI style theme draws its own rounded rectangles.
+    private boolean isOneUiTheme() {
+        return !(this instanceof PopupKeysKeyboardView) && !(this instanceof EmojiPageKeyboardView)
+                && mColors.get(ColorType.KEY_BACKGROUND) == 0xFF666666
+                && mColors.get(ColorType.MAIN_BACKGROUND) == 0xFF0B0B0B;
+    }
+
     private boolean isNumberRowKey(@NonNull final Key key) {
         final Keyboard keyboard = getKeyboard();
         final String label = key.getLabel();
@@ -358,23 +367,18 @@ public class KeyboardView extends View {
                 && label != null && label.length() == 1 && Character.isDigit(label.charAt(0));
     }
 
-    @NonNull
-    private Drawable numberRowBackground(@NonNull final Drawable normal) {
-        final Drawable.ConstantState state = normal.getConstantState();
-        if (state == null) return normal;
-        final Drawable green = state.newDrawable().mutate();
-        green.setState(normal.getState());
-        green.setColorFilter(null);
-        green.setTintMode(android.graphics.PorterDuff.Mode.MULTIPLY);
-        green.setTint(isPressedState(normal) ? 0xFF00843A : 0xFF005C25);
-        return green;
-    }
-
-    private static boolean isPressedState(@NonNull final Drawable drawable) {
-        for (final int s : drawable.getState()) {
-            if (s == android.R.attr.state_pressed) return true;
-        }
-        return false;
+    private void drawOneUiKey(@NonNull final Key key, @NonNull final Canvas canvas) {
+        int color;
+        if (isNumberRowKey(key)) color = 0xFF005C25;
+        else if (key.hasFunctionalBackground() || key.hasActionKeyBackground()) color = 0xFF374550;
+        else color = 0xFF666666;
+        if (key.isPressed()) color = ColorUtils.blendARGB(color, 0xFFFFFFFF, 0.2f);
+        mOneUiPaint.setColor(color);
+        final float density = getResources().getDisplayMetrics().density;
+        final float insetX = density * 0.5f;
+        final float insetY = key.getHeight() * 0.025f;
+        canvas.drawRoundRect(insetX, insetY, key.getDrawWidth() - insetX, key.getHeight() - insetY,
+                density * 6, density * 6, mOneUiPaint);
     }
 
     // Draw key background.
