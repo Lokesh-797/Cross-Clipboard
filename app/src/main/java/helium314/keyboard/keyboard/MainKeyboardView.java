@@ -822,7 +822,9 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
         }
         else
             spaceText = layoutLanguageOnSpacebar(paint, keyboard.mId.getSubtype(), width);
-        paint.setTypeface(KeyboardTypeface.resolve(spaceText, Typeface.DEFAULT));
+        final String shownText = !keyboard.mId.getElement().isAlphabet() && spaceText.equals("English(India)")
+                ? "EN(IN)" : spaceText;
+        paint.setTypeface(KeyboardTypeface.resolve(shownText, Typeface.DEFAULT));
         // Draw language text with shadow
         final float descent = paint.descent();
         final float textHeight = -paint.ascent() + descent;
@@ -839,7 +841,7 @@ public final class MainKeyboardView extends KeyboardView implements DrawingProxy
             final float textWidth = TypefaceUtils.getStringWidth(spaceText, paint);
             paint.setTextScaleX((width - mLanguageOnSpacebarHorizontalMargin * 2) / textWidth);
         }
-        canvas.drawText(spaceText, width / 2f, baseline - descent, paint);
+        canvas.drawText(shownText, width / 2f, baseline - descent, paint);
         paint.clearShadowLayer();
         paint.setTextScaleX(1.0f);
     }

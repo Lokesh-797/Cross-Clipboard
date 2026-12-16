@@ -46,7 +46,7 @@ object Defaults {
     private const val DEFAULT_SIZE_SCALE = 1.0f // 100%
     const val PREF_THEME_STYLE = KeyboardTheme.STYLE_MATERIAL
     fun PREF_ICON_STYLE(prefs: SharedPreferences) = prefs.getString(Settings.PREF_THEME_STYLE, PREF_THEME_STYLE)!!
-    const val PREF_ACCENT_SHIFTED_ICON = false
+    const val PREF_ACCENT_SHIFTED_ICON = true
     const val PREF_THEME_COLORS = KeyboardTheme.THEME_ONEUI
     const val PREF_THEME_COLORS_NIGHT = KeyboardTheme.THEME_ONEUI
     const val PREF_THEME_KEY_BORDERS = true
@@ -95,7 +95,7 @@ object Defaults {
     // DEFAULT_SIZE_SCALE for portrait, 0 for landscape (normal and folded)
     val PREF_BOTTOM_PADDING_SCALE = arrayOf(1.8f, 0f, 1.8f, 0f)
     @JvmField
-    val PREF_SIDE_PADDING_SCALE = Array(8) { DEFAULT_SIZE_SCALE }
+    val PREF_SIDE_PADDING_SCALE = Array(8) { 0f }
     @JvmField
     val PREF_KEY_GAP_SCALE = Array(4) { DEFAULT_SIZE_SCALE }
     const val PREF_FONT_SCALE = DEFAULT_SIZE_SCALE

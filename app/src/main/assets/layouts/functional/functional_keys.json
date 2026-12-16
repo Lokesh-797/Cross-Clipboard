@@ -5,7 +5,10 @@
     { "label": "delete", "width": 0.15 }
   ],
   [
-    { "label": "symbol_alpha", "width": 0.14 },
+    { "$": "keyboard_state_selector",
+      "alphabet": { "code": -205, "label": "!#1", "type": "function", "width": 0.14, "labelFlags": 1073741824 },
+      "default": { "label": "symbol_alpha", "width": 0.14 }
+    },
     { "$": "keyboard_state_selector", "emojiKeyEnabled": { "$": "keyboard_state_selector", "alphabet": { "label": "emoji" }}},
     { "label": "language_switch", "width": 0.085 },
     { "$": "keyboard_state_selector",

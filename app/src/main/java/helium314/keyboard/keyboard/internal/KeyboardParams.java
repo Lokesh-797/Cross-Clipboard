@@ -232,6 +232,11 @@ public class KeyboardParams {
                     R.styleable.Keyboard_keyboardRightPadding, width, width, 0)
                     * sv.mSidePaddingScale);
 
+            if (attr == null) { // main keyboard layouts: small margin like the Samsung keyboard
+                mLeftPadding = Math.max(mLeftPadding, (int) (width * 0.014f));
+                mRightPadding = Math.max(mRightPadding, (int) (width * 0.014f));
+            }
+
             mBaseWidth = mOccupiedWidth - mLeftPadding - mRightPadding;
             final float defaultKeyWidthFactor = context.getResources().getInteger(R.integer.config_screen_metrics) > 2 ? 0.9f : 1f;
             final float alphaSymbolKeyWidth = keyAttr.getFraction(R.styleable.Keyboard_Key_keyWidth,

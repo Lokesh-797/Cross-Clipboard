@@ -21,8 +21,6 @@
     >
         <!-- This should be aligned with KeyboardTheme.THEME_ID_* -->
         <item name="themeId">LXXBaseBorder</item>
-        <item name="keyboardLeftPadding">1.2%p</item>
-        <item name="keyboardRightPadding">1.2%p</item>
     </style>
     <style
         name="KeyboardView.LXX_Base_Border"

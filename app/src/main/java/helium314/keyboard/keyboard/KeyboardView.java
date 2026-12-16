@@ -347,12 +347,18 @@ public class KeyboardView extends View {
             else onDrawKeyBackground(key, canvas, background);
         }
         onDrawKeyTopVisuals(key, canvas, paint, params);
+        if (isOneUiTheme()) drawRomanHint(key, canvas, paint);
 
         canvas.translate(-keyDrawX, -keyDrawY);
     }
 
     // The One UI style theme draws its own rounded rectangles.
     private boolean isOneUiTheme() {
+        return isOneUiColors() // Holo and Rounded keep their own key shapes
+                && KeyboardTheme.STYLE_MATERIAL.equals(mColors.getThemeStyle());
+    }
+
+    private boolean isOneUiColors() {
         return !(this instanceof PopupKeysKeyboardView) && !(this instanceof EmojiPageKeyboardView)
                 && mColors.get(ColorType.KEY_BACKGROUND) == 0xFF666666
                 && mColors.get(ColorType.MAIN_BACKGROUND) == 0xFF0B0B0B;
@@ -365,6 +371,20 @@ public class KeyboardView extends View {
                 && keyboard.mId.getNumberRowEnabled()
                 && key.getY() <= keyboard.mTopPadding
                 && label != null && label.length() == 1 && Character.isDigit(label.charAt(0));
+    }
+
+    // Samsung keyboard shows roman numerals above the digits on the symbol pages.
+    private void drawRomanHint(@NonNull final Key key, @NonNull final Canvas canvas, @NonNull final Paint paint) {
+        final Keyboard keyboard = getKeyboard();
+        if (keyboard == null || keyboard.mId.getElement().isAlphabet() || !isNumberRowKey(key)) return;
+        final String[] roman = { "x", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix" };
+        final float density = getResources().getDisplayMetrics().density;
+        paint.setTextSize(key.getHeight() * 0.22f);
+        paint.setTextScaleX(1.0f);
+        paint.setColor(mColors.get(ColorType.KEY_HINT_TEXT));
+        paint.setTextAlign(Align.RIGHT);
+        canvas.drawText(roman[key.getLabel().charAt(0) - '0'], key.getDrawWidth() - density * 4,
+                key.getHeight() * 0.28f, paint);
     }
 
     private void drawOneUiKey(@NonNull final Key key, @NonNull final Canvas canvas) {
@@ -534,7 +554,10 @@ public class KeyboardView extends View {
             final float adjustmentY = isFunctionalKeyAndRoundedStyle
                     ? hintBaseline * 0.5f
                     : params.mHintLabelVerticalAdjustment * labelCharHeight;
-            canvas.drawText(hintLabel, 0, hintLabel.length(), hintX, hintBaseline + adjustmentY, paint);
+            final boolean insetHint = isOneUiColors() && !key.hasHintLabel();
+            canvas.drawText(hintLabel, 0, hintLabel.length(),
+                    hintX - (insetHint ? keyWidth * 0.06f : 0f),
+                    hintBaseline + adjustmentY + (insetHint ? keyHeight * 0.08f : 0f), paint);
         } else if (hintIcon != null) {
             int iconSize = (int) (key.selectHintTextSize(params) * mHintFontSizeMultiplier);
             boolean isFunctionalKeyAndRoundedStyle = mColors.getThemeStyle().equals(STYLE_ROUNDED) && (key.hasFunctionalBackground() || key.hasActionKeyBackground());
@@ -583,7 +606,7 @@ public class KeyboardView extends View {
     // Draw popup hint "..." at the center or bottom right corner of the key, depending on style.
     protected void drawKeyPopupHint(@NonNull final Key key, @NonNull final Canvas canvas,
             @NonNull final Paint paint, @NonNull final KeyDrawParams params) {
-        if (TextUtils.isEmpty(mKeyPopupHintLetter)) {
+        if (isOneUiColors() || TextUtils.isEmpty(mKeyPopupHintLetter)) {
             return;
         }
         final int keyWidth = key.getDrawWidth();
