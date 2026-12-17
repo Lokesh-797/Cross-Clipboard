@@ -28,6 +28,7 @@ import androidx.annotation.NonNull;
 import androidx.core.graphics.ColorUtils;
 import androidx.annotation.Nullable;
 
+import helium314.keyboard.cross.CrossPrefs;
 import helium314.keyboard.keyboard.emoji.EmojiPageKeyboardView;
 import helium314.keyboard.keyboard.internal.KeyDrawParams;
 import helium314.keyboard.keyboard.internal.KeyVisualAttributes;
@@ -129,6 +130,7 @@ public class KeyboardView extends View {
                 R.styleable.KeyboardView_spacebarIconWidthRatio, 1.0f);
         mKeyHintLetterPadding = keyboardViewAttr.getDimension(
                 R.styleable.KeyboardView_keyHintLetterPadding, 0.0f);
+        CrossPrefs.load(context);
         mKeyPopupHintLetter = Settings.getValues().mShowsPopupHints
                 ? keyboardViewAttr.getString(R.styleable.KeyboardView_keyPopupHintLetter)
                 : "";
@@ -343,25 +345,31 @@ public class KeyboardView extends View {
         if (!key.isSpacer()) {
             final Drawable background = key.selectBackgroundDrawable(
                     mKeyBackground, mFunctionalKeyBackground, mSpacebarBackground, mActionKeyBackground);
-            if (isOneUiTheme()) drawOneUiKey(key, canvas);
+            if (isOneUiColors()) drawOneUiKey(key, canvas);
             else onDrawKeyBackground(key, canvas, background);
         }
         onDrawKeyTopVisuals(key, canvas, paint, params);
-        if (isOneUiTheme()) drawRomanHint(key, canvas, paint);
+        if (isOneUiColors()) drawRomanHint(key, canvas, paint);
 
         canvas.translate(-keyDrawX, -keyDrawY);
     }
 
-    // The One UI style theme draws its own rounded rectangles.
-    private boolean isOneUiTheme() {
-        return isOneUiColors() // Holo and Rounded keep their own key shapes
-                && KeyboardTheme.STYLE_MATERIAL.equals(mColors.getThemeStyle());
-    }
-
+    // With the One UI colours keys are drawn here; the style only changes their roundness.
     private boolean isOneUiColors() {
         return !(this instanceof PopupKeysKeyboardView) && !(this instanceof EmojiPageKeyboardView)
                 && mColors.get(ColorType.KEY_BACKGROUND) == 0xFF666666
                 && mColors.get(ColorType.MAIN_BACKGROUND) == 0xFF0B0B0B;
+    }
+
+    /** Name used for per-key colours. */
+    private static String crossKeyName(@NonNull final Key key) {
+        final int code = key.getCode();
+        if (code == Constants.CODE_SPACE) return "space";
+        if (code == Constants.CODE_ENTER || key.hasActionKeyBackground()) return "enter";
+        if (code == KeyCode.SHIFT) return "shift";
+        if (code == KeyCode.DELETE) return "delete";
+        if (code == KeyCode.LANGUAGE_SWITCH) return "lang";
+        return code > Constants.CODE_SPACE ? String.valueOf(Character.toChars(Character.toLowerCase(code))) : null;
     }
 
     private boolean isNumberRowKey(@NonNull final Key key) {
@@ -389,16 +397,29 @@ public class KeyboardView extends View {
 
     private void drawOneUiKey(@NonNull final Key key, @NonNull final Canvas canvas) {
         int color;
-        if (isNumberRowKey(key)) color = 0xFF005C25;
-        else if (key.hasFunctionalBackground() || key.hasActionKeyBackground()) color = 0xFF374550;
-        else color = 0xFF666666;
+        final CrossPrefs.KeyColor custom = CrossPrefs.keyColor(crossKeyName(key));
+        if (custom != null && custom.getBackground() != 0) color = custom.getBackground();
+        else if (isNumberRowKey(key)) color = CrossPrefs.getNumbers();
+        else if (key.hasFunctionalBackground() || key.hasActionKeyBackground()) color = CrossPrefs.getFunctional();
+        else color = CrossPrefs.getLetters();
         if (key.isPressed()) color = ColorUtils.blendARGB(color, 0xFFFFFFFF, 0.2f);
         mOneUiPaint.setColor(color);
         final float density = getResources().getDisplayMetrics().density;
         final float insetX = density * 0.5f;
         final float insetY = key.getHeight() * 0.025f;
+        final String style = mColors.getThemeStyle();
+        final int chosen = CrossPrefs.getRadius();
+        final float radius = density * (chosen >= 0 ? chosen
+                : STYLE_ROUNDED.equals(style) ? 16 : KeyboardTheme.STYLE_HOLO.equals(style) ? 2 : 6);
         canvas.drawRoundRect(insetX, insetY, key.getDrawWidth() - insetX, key.getHeight() - insetY,
-                density * 6, density * 6, mOneUiPaint);
+                radius, radius, mOneUiPaint);
+    }
+
+    private int crossTextColor(@NonNull final Key key, final int color) {
+        if (!isOneUiColors()) return color;
+        final CrossPrefs.KeyColor custom = CrossPrefs.keyColor(crossKeyName(key));
+        if (custom != null && custom.getText() != 0) return custom.getText();
+        return CrossPrefs.getText() != 0 ? CrossPrefs.getText() : color;
     }
 
     // Draw key background.
@@ -488,7 +509,7 @@ public class KeyboardView extends View {
                 else if (this instanceof PopupKeysKeyboardView)
                     paint.setColor(mColors.get(ColorType.POPUP_KEY_TEXT));
                 else
-                    paint.setColor(key.selectTextColor(params));
+                    paint.setColor(crossTextColor(key, key.selectTextColor(params)));
                 // Set a drop shadow for the text if the shadow radius is positive value.
                 if (mKeyTextShadowRadius > 0.0f) {
                     paint.setShadowLayer(mKeyTextShadowRadius, 0.0f, 0.0f, params.mTextShadowColor);

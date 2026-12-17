@@ -28,6 +28,8 @@ import android.view.inputmethod.InlineSuggestionsResponse;
 import android.view.inputmethod.InputMethodSubtype;
 
 import helium314.keyboard.accessibility.AccessibilityUtils;
+import helium314.keyboard.cross.CrossPrefs;
+import helium314.keyboard.cross.CrossSync;
 import helium314.keyboard.compat.ConfigurationCompatKt;
 import helium314.keyboard.compat.EditorInfoCompatUtils;
 import helium314.keyboard.compat.ImeCompat;
@@ -487,6 +489,9 @@ public class LatinIME extends InputMethodService implements
     @Override
     public void onCreate() {
         mSettings.startListener();
+        CrossPrefs.load(this);
+        CrossPrefs.loadLearned(this);
+        CrossSync.restart(this);
         KeyboardIconsSet.Companion.getInstance().loadIcons(this);
         mRichImm = RichInputMethodManager.getInstance();
         AudioAndHapticFeedbackManager.init(this);
@@ -614,6 +619,8 @@ public class LatinIME extends InputMethodService implements
 
     @Override
     public void onDestroy() {
+        CrossSync.stop(this);
+        CrossPrefs.saveLearned(true);
         mClipboardHistoryManager.onDestroy();
         mDictionaryFacilitator.closeDictionaries();
         mSettings.onDestroy();

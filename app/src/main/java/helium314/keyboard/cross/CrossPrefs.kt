@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package helium314.keyboard.cross
+
+import android.content.Context
+import helium314.keyboard.latin.utils.prefs
+import java.io.File
+
+/** Settings added by Cross Keyboard, cached because they are read while drawing keys. */
+object CrossPrefs {
+    const val COLOR_LETTERS = "cross_color_letters"
+    const val COLOR_FUNCTIONAL = "cross_color_functional"
+    const val COLOR_NUMBERS = "cross_color_numbers"
+    const val COLOR_TEXT = "cross_color_text"
+    const val KEY_COLORS = "cross_key_colors"
+    const val RADIUS = "cross_corner_radius" // dp, -1: depends on the style
+    const val NUMPAD_SCALE = "cross_numpad_scale"
+    const val PAGE_COUNT = "cross_symbol_page_count"
+    const val PAGE_PREFIX = "cross_symbol_page_"
+    const val MAX_PAGES = 4
+
+    class KeyColor(val background: Int, val text: Int) // 0 = unchanged
+
+    @Volatile @JvmStatic var letters = 0xFF666666.toInt(); private set
+    @Volatile @JvmStatic var functional = 0xFF374550.toInt(); private set
+    @Volatile @JvmStatic var numbers = 0xFF005C25.toInt(); private set
+    @Volatile @JvmStatic var text = 0; private set
+    @Volatile @JvmStatic var radius = -1; private set
+    @Volatile @JvmStatic var numpadScale = 1f; private set
+    @Volatile @JvmStatic var pageCount = 2; private set
+    @Volatile private var keys: Map<String, KeyColor> = emptyMap()
+    private var pages = arrayOfNulls<String>(MAX_PAGES)
+
+    /** 0 for the first page of symbols.shifted, 1 and 2 for the additional pages. */
+    @JvmStatic var shiftedPage = 0
+
+    @JvmStatic fun keyColor(name: String?): KeyColor? = if (name == null) null else keys[name]
+
+    fun keyColors(): Map<String, KeyColor> = keys
+
+    /** Text of a user defined symbol page (0 based), rows on lines, keys separated by spaces. */
+    fun page(index: Int): String? = pages.getOrNull(index)?.takeIf { it.isNotBlank() }
+
+    @JvmStatic fun load(context: Context) {
+        val p = context.prefs()
+        letters = p.getInt(COLOR_LETTERS, 0xFF666666.toInt())
+        functional = p.getInt(COLOR_FUNCTIONAL, 0xFF374550.toInt())
+        numbers = p.getInt(COLOR_NUMBERS, 0xFF005C25.toInt())
+        text = p.getInt(COLOR_TEXT, 0)
+        radius = p.getInt(RADIUS, -1)
+        numpadScale = p.getFloat(NUMPAD_SCALE, 1f)
+        pageCount = p.getInt(PAGE_COUNT, 2).coerceIn(2, MAX_PAGES)
+        pages = Array(MAX_PAGES) { p.getString(PAGE_PREFIX + it, null) }
+        keys = (p.getString(KEY_COLORS, "") ?: "").lines().mapNotNull { line ->
+            val f = line.split('\t')
+            if (f.size != 3) null else f[0] to KeyColor(f[1].toIntOrNull() ?: 0, f[2].toIntOrNull() ?: 0)
+        }.toMap()
+    }
+
+    fun setKeyColor(context: Context, name: String, background: Int, textColor: Int) {
+        val map = keys.toMutableMap()
+        if (background == 0 && textColor == 0) map.remove(name) else map[name] = KeyColor(background, textColor)
+        context.prefs().edit().putString(KEY_COLORS,
+            map.entries.joinToString("\n") { "${it.key}\t${it.value.background}\t${it.value.text}" }).apply()
+        load(context)
+    }
+
+    // learned words live next to the other private files of the app
+    @JvmField val learned = LearnedWords()
+    private var learnedFile: File? = null
+
+    @JvmStatic fun loadLearned(context: Context) {
+        if (learnedFile != null) return
+        learnedFile = File(context.createDeviceProtectedStorageContextCompat().filesDir, "learned_words.tsv")
+        learned.load(learnedFile)
+    }
+
+    @JvmStatic fun saveLearned(force: Boolean) {
+        val file = learnedFile ?: return
+        if (force || learned.needsSave()) learned.save(file)
+    }
+
+    private fun Context.createDeviceProtectedStorageContextCompat(): Context =
+        if (android.os.Build.VERSION.SDK_INT >= 24) createDeviceProtectedStorageContext() else this
+}

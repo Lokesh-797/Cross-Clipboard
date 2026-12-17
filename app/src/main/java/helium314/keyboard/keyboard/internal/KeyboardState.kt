@@ -5,6 +5,7 @@
  */
 package helium314.keyboard.keyboard.internal
 
+import helium314.keyboard.cross.CrossPrefs
 import android.text.TextUtils
 import helium314.keyboard.event.Event
 import helium314.keyboard.keyboard.KeyboardSwitcher
@@ -347,10 +348,16 @@ class KeyboardState(private val switchActions: SwitchActions) {
             when (mode) {
                 Mode.ALPHABET -> {}
                 Mode.SYMBOLS -> {
+                    CrossPrefs.shiftedPage = 0
                     setLayout(Utility.SYMBOLS_SHIFTED)
                     return
                 }
                 Mode.SYMBOLS_SHIFTED -> {
+                    if (CrossPrefs.shiftedPage + 2 < CrossPrefs.pageCount) {
+                        CrossPrefs.shiftedPage++
+                        loadLayout(Utility.SYMBOLS_SHIFTED)
+                        return
+                    }
                     setLayout(Utility.SYMBOLS)
                     return
                 }

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package helium314.keyboard.keyboard.internal.keyboard_parser
 
+import helium314.keyboard.cross.CrossPrefs
+import helium314.keyboard.cross.SymbolPages
 import android.content.Context
 import android.content.res.Configuration
 import helium314.keyboard.latin.utils.Log
@@ -60,7 +62,15 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
             KeyboardElement.CLIPBOARD_BOTTOM_ROW -> LayoutType.CLIPBOARD_BOTTOM
             else -> LayoutType.MAIN
         }
-        val baseKeys = LayoutParser.parseLayout(layoutType, params, context)
+        val symbolPage = when (params.mId.element) {
+            KeyboardElement.SYMBOLS -> 0
+            KeyboardElement.SYMBOLS_SHIFTED -> 1 + CrossPrefs.shiftedPage
+            else -> -1
+        }
+        // user defined page, or the built-in third and fourth page
+        val pageText = if (symbolPage < 0) null else CrossPrefs.page(symbolPage) ?: SymbolPages.builtIn(symbolPage)
+        val baseKeys = if (pageText == null) LayoutParser.parseLayout(layoutType, params, context)
+            else SymbolPages.parse(pageText)
         val keysInRows = createRows(baseKeys)
         val heightRescale: Float
         if (params.mId.element.isBottomRow) {

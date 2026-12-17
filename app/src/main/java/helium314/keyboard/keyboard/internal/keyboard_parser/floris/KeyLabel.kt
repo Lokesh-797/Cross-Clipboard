@@ -3,6 +3,7 @@ package helium314.keyboard.keyboard.internal.keyboard_parser.floris
 import android.view.inputmethod.EditorInfo
 import helium314.keyboard.keyboard.KeyboardElement
 import helium314.keyboard.keyboard.internal.KeyboardCodesSet
+import helium314.keyboard.cross.CrossPrefs
 import helium314.keyboard.keyboard.internal.KeyboardIconsSet
 import helium314.keyboard.keyboard.internal.KeyboardParams
 import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyData.Companion.replaceIconWithLabelIfNoDrawable
@@ -140,9 +141,9 @@ object KeyLabel {
     }
 
     private fun getShiftLabel(params: KeyboardParams) = when (params.mId.element) {
-        KeyboardElement.SYMBOLS_SHIFTED -> params.mLocaleKeyboardInfos.labelSymbol
-        KeyboardElement.SYMBOLS -> params.mLocaleKeyboardInfos.getShiftSymbolLabel(
-            Settings.getInstance().isTablet)
+        // page number like the Samsung keyboard
+        KeyboardElement.SYMBOLS_SHIFTED -> "${2 + CrossPrefs.shiftedPage}/${CrossPrefs.pageCount}"
+        KeyboardElement.SYMBOLS -> "1/${CrossPrefs.pageCount}"
         KeyboardElement.ALPHABET_MANUAL_SHIFTED, KeyboardElement.ALPHABET_AUTOMATIC_SHIFTED -> "!icon/${KeyboardIconsSet.NAME_SHIFT_KEY_SHIFTED}"
         KeyboardElement.ALPHABET_SHIFT_LOCKED -> "!icon/${KeyboardIconsSet.NAME_SHIFT_KEY_LOCKED}"
 

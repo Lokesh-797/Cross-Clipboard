@@ -7,10 +7,14 @@
   [
     { "$": "keyboard_state_selector",
       "alphabet": { "code": -205, "label": "!#1", "type": "function", "width": 0.14, "labelFlags": 1073741824 },
-      "default": { "label": "symbol_alpha", "width": 0.14 }
+      "default": { "code": -201, "label": "ABC", "type": "function", "width": 0.14, "labelFlags": 1073741824 }
     },
     { "$": "keyboard_state_selector", "emojiKeyEnabled": { "$": "keyboard_state_selector", "alphabet": { "label": "emoji" }}},
-    { "label": "language_switch", "width": 0.085 },
+    { "$": "keyboard_state_selector",
+      "symbols": { "label": "numpad", "width": 0.085 },
+      "moreSymbols": { "label": "numpad", "width": 0.085 },
+      "default": { "label": "language_switch", "width": 0.085 }
+    },
     { "$": "keyboard_state_selector",
       "symbols": { "label": "%" },
       "default": { "$": "variation_selector",

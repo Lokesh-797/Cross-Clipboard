@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package helium314.keyboard.settings.screens
 
+import android.content.Intent
+import helium314.keyboard.cross.CrossSettingsActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -54,6 +56,13 @@ fun MainSettingsScreen(
             Column(
                 Modifier.verticalScroll(rememberScrollState()).then(Modifier.padding(innerPadding))
             ) {
+                val context = LocalContext.current
+                Preference(
+                    name = "Clipboard sync & customise",
+                    description = "Connect devices, colours, sizes, symbol screens, typing memory",
+                    onClick = { context.startActivity(Intent(context, CrossSettingsActivity::class.java)) },
+                    icon = R.drawable.ic_settings_advanced
+                ) { NextScreenIcon() }
                 Preference(
                     name = stringResource(R.string.language_and_layouts_title),
                     description = enabledSubtypes.joinToString(", ") { it.displayName() },

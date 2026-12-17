@@ -7,6 +7,8 @@
 package helium314.keyboard.keyboard.internal;
 
 import android.content.Context;
+import helium314.keyboard.cross.CrossPrefs;
+import helium314.keyboard.keyboard.KeyboardElement;
 import android.content.res.TypedArray;
 import android.util.AttributeSet;
 import android.util.SparseIntArray;
@@ -216,7 +218,8 @@ public class KeyboardParams {
             : context.getResources().obtainAttributes(attr, R.styleable.Keyboard_Key);
         SettingsValues sv = Settings.getValues();
         try {
-            final int height = mId.getHeight();
+            final int height = mId.getElement() == KeyboardElement.NUMPAD
+                    ? (int) (mId.getHeight() * CrossPrefs.getNumpadScale()) : mId.getHeight();
             final int width = mId.getWidth();
             mOccupiedHeight = height;
             mOccupiedWidth = width;

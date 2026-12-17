@@ -66,7 +66,8 @@ class KeyboardLayoutSet internal constructor(private val mContext: Context, priv
     }
 
     private fun getKeyboard(id: KeyboardId): Keyboard {
-        val ref = keyboardCache[id]
+        // the additional symbol pages share one KeyboardId, so this element is not cached
+        val ref = if (id.element == KeyboardElement.SYMBOLS_SHIFTED) null else keyboardCache[id]
         val cachedKeyboard = ref?.get()
         if (cachedKeyboard != null) {
             if (DEBUG_CACHE) {

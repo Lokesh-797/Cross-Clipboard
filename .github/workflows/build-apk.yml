@@ -21,7 +21,24 @@ jobs:
           mkdir -p ~/.android
           [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug"
       - run: chmod +x gradlew && ./gradlew assembleDebug
+      - run: sh tests/run.sh
+      - run: ./gradlew testRunTestsUnitTest --tests helium314.keyboard.CrossKeyboardTest
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: CrossClipboard-apk
           path: app/build/outputs/apk/debug/*.apk
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install cryptography pyinstaller
+      - run: pyinstaller --onefile --noconsole --name CrossClipboard windows/crossclip.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CrossClipboard-windows
+          path: dist/CrossClipboard.exe
