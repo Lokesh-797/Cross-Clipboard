@@ -1222,6 +1222,8 @@ public class LatinIME extends InputMethodService implements
             if (hasMoreThanOneSubtype)
                 // switch to previous subtype if current one was used, otherwise cycle through list
                 mSubtypeState.switchSubtype(mRichImm);
+            else // only one language here, let the user pick another keyboard
+                ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showInputMethodPicker();
             return;
         }
         // language key set to switch both, or language key is not shown on keyboard -> switch both

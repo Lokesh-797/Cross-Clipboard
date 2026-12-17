@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package helium314.keyboard
 
+import android.content.Intent
 import android.view.inputmethod.EditorInfo
 import androidx.core.content.edit
+import helium314.keyboard.cross.CrossEditorActivity
 import helium314.keyboard.cross.CrossPrefs
+import helium314.keyboard.cross.CrossSyncActivity
 import helium314.keyboard.event.Event
 import helium314.keyboard.keyboard.Keyboard
 import helium314.keyboard.keyboard.KeyboardElement
@@ -17,12 +20,14 @@ import helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode
 import helium314.keyboard.latin.LatinIME
 import helium314.keyboard.latin.RichInputMethodSubtype
 import helium314.keyboard.latin.common.Constants
+import helium314.keyboard.latin.settings.Settings
 import helium314.keyboard.latin.utils.SubtypeUtilsAdditional
 import helium314.keyboard.latin.utils.prefs
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 import java.lang.reflect.Proxy
 import java.util.Locale
 import kotlin.test.Test
@@ -34,7 +39,7 @@ import kotlin.test.assertTrue
 class CrossKeyboardTest {
     private val latinIME = Robolectric.setupService(LatinIME::class.java)
 
-    private fun keyboard(element: KeyboardElement): Keyboard {
+    private fun keyboard(element: KeyboardElement, useSettings: Boolean = false): Keyboard {
         val subtype = SubtypeUtilsAdditional.createEmojiCapableAdditionalSubtype(Locale.ENGLISH, "qwerty", true)
         val layoutParams = KeyboardLayoutSet.Params()
         fun set(name: String, value: Any) = KeyboardLayoutSet.Params::class.java.getDeclaredField(name)
@@ -43,6 +48,7 @@ class CrossKeyboardTest {
         set("subtype", RichInputMethodSubtype.get(subtype))
         set("keyboardWidth", 1000)
         set("keyboardHeight", 600)
+        if (useSettings) set("settingsValues", Settings.getValues())
         val builder = KeyboardBuilder(latinIME, KeyboardParams(UniqueKeysCache.NO_CACHE))
         builder.load(KeyboardId(element, layoutParams))
         return builder.build()
@@ -105,5 +111,38 @@ class CrossKeyboardTest {
         tap(KeyCode.ALPHA); assertEquals("Alphabet", shown)
         tap(KeyCode.NUMPAD); assertEquals("Numpad", shown)
         tap(KeyCode.ALPHA); assertEquals("Alphabet", shown)
+    }
+
+    @Test fun languageAndDpadSwitches() {
+        for (on in listOf(true, false)) {
+            latinIME.prefs().edit {
+                putBoolean(Settings.PREF_SHOW_LANGUAGE_SWITCH_KEY, on)
+                putBoolean(Settings.PREF_SHOW_DPAD_KEY, on)
+            }
+            ShadowLooper.idleMainLooper()
+            for (element in listOf(KeyboardElement.ALPHABET, KeyboardElement.SYMBOLS)) {
+                val codes = keyboard(element, true).sortedKeys.map { it.code }
+                assertEquals(on, KeyCode.DPAD in codes, "D-pad in $element")
+                if (element == KeyboardElement.ALPHABET) assertEquals(on, KeyCode.LANGUAGE_SWITCH in codes, "language")
+            }
+        }
+    }
+
+    @Test fun keyMapping() {
+        CrossPrefs.load(latinIME)
+        CrossPrefs.setMapped(latinIME, CrossPrefs.GROUP_ABC, "q", "@")
+        CrossPrefs.setMapped(latinIME, CrossPrefs.GROUP_NUMPAD, "1", "#")
+        assertTrue("@" in labels(KeyboardElement.ALPHABET))
+        assertTrue("#" in labels(KeyboardElement.NUMPAD))
+        assertTrue("1" !in labels(KeyboardElement.NUMPAD))
+        CrossPrefs.setMapped(latinIME, CrossPrefs.GROUP_ABC, "q", null)
+        CrossPrefs.setMapped(latinIME, CrossPrefs.GROUP_NUMPAD, "1", null)
+        assertTrue("q" in labels(KeyboardElement.ALPHABET))
+    }
+
+    @Test fun screensOpen() {
+        Robolectric.buildActivity(CrossSyncActivity::class.java).setup()
+        for (screen in listOf("menu", "abc", "function", "action", "numpad", "symbols", "size", "memory"))
+            Robolectric.buildActivity(CrossEditorActivity::class.java, Intent().putExtra("screen", screen)).setup()
     }
 }

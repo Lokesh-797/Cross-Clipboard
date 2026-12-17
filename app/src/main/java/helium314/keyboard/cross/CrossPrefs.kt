@@ -11,6 +11,10 @@ object CrossPrefs {
     const val COLOR_FUNCTIONAL = "cross_color_functional"
     const val COLOR_NUMBERS = "cross_color_numbers"
     const val COLOR_TEXT = "cross_color_text"
+    const val COLOR_ACTION = "cross_color_action"
+    const val KEY_MAP = "cross_key_map"
+    const val GROUP_ABC = "abc"
+    const val GROUP_NUMPAD = "np"
     const val KEY_COLORS = "cross_key_colors"
     const val RADIUS = "cross_corner_radius" // dp, -1: depends on the style
     const val NUMPAD_SCALE = "cross_numpad_scale"
@@ -24,6 +28,21 @@ object CrossPrefs {
     @Volatile @JvmStatic var functional = 0xFF374550.toInt(); private set
     @Volatile @JvmStatic var numbers = 0xFF005C25.toInt(); private set
     @Volatile @JvmStatic var text = 0; private set
+    @Volatile private var action = 0
+    @Volatile private var keyMap: Map<String, String> = emptyMap()
+    /** Enter key colour, follows the function keys unless chosen separately. */
+    @JvmStatic fun action(): Int = if (action != 0) action else functional
+
+    /** What a key types instead of [original], or null if unchanged. */
+    fun mapped(group: String, original: String): String? = keyMap["$group\t$original"]
+
+    fun setMapped(context: Context, group: String, original: String, replacement: String?) {
+        val map = keyMap.toMutableMap()
+        if (replacement.isNullOrEmpty() || replacement == original) map.remove("$group\t$original")
+        else map["$group\t$original"] = replacement
+        context.prefs().edit().putString(KEY_MAP, map.entries.joinToString("\n") { "${it.key}\t${it.value}" }).apply()
+        load(context)
+    }
     @Volatile @JvmStatic var radius = -1; private set
     @Volatile @JvmStatic var numpadScale = 1f; private set
     @Volatile @JvmStatic var pageCount = 2; private set
@@ -46,6 +65,11 @@ object CrossPrefs {
         functional = p.getInt(COLOR_FUNCTIONAL, 0xFF374550.toInt())
         numbers = p.getInt(COLOR_NUMBERS, 0xFF005C25.toInt())
         text = p.getInt(COLOR_TEXT, 0)
+        action = p.getInt(COLOR_ACTION, 0)
+        keyMap = (p.getString(KEY_MAP, "") ?: "").lines().mapNotNull { line ->
+            val f = line.split('\t')
+            if (f.size != 3) null else "${f[0]}\t${f[1]}" to f[2]
+        }.toMap()
         radius = p.getInt(RADIUS, -1)
         numpadScale = p.getFloat(NUMPAD_SCALE, 1f)
         pageCount = p.getInt(PAGE_COUNT, 2).coerceIn(2, MAX_PAGES)

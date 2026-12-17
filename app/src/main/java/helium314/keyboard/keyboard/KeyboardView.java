@@ -29,6 +29,7 @@ import androidx.core.graphics.ColorUtils;
 import androidx.annotation.Nullable;
 
 import helium314.keyboard.cross.CrossPrefs;
+import java.util.Locale;
 import helium314.keyboard.keyboard.emoji.EmojiPageKeyboardView;
 import helium314.keyboard.keyboard.internal.KeyDrawParams;
 import helium314.keyboard.keyboard.internal.KeyVisualAttributes;
@@ -361,6 +362,14 @@ public class KeyboardView extends View {
                 && mColors.get(ColorType.MAIN_BACKGROUND) == 0xFF0B0B0B;
     }
 
+    /** The numpad has its own colours, its digits are separate from the number row. */
+    private String colorName(@NonNull final Key key) {
+        final String name = crossKeyName(key);
+        final Keyboard keyboard = getKeyboard();
+        if (name == null || keyboard == null || keyboard.mId.getElement() != KeyboardElement.NUMPAD) return name;
+        return "np:" + name;
+    }
+
     /** Name used for per-key colours. */
     private static String crossKeyName(@NonNull final Key key) {
         final int code = key.getCode();
@@ -369,6 +378,7 @@ public class KeyboardView extends View {
         if (code == KeyCode.SHIFT) return "shift";
         if (code == KeyCode.DELETE) return "delete";
         if (code == KeyCode.LANGUAGE_SWITCH) return "lang";
+        if (code == KeyCode.MULTIPLE_CODE_POINTS && key.getLabel() != null) return key.getLabel().toLowerCase(Locale.ROOT);
         return code > Constants.CODE_SPACE ? String.valueOf(Character.toChars(Character.toLowerCase(code))) : null;
     }
 
@@ -397,10 +407,11 @@ public class KeyboardView extends View {
 
     private void drawOneUiKey(@NonNull final Key key, @NonNull final Canvas canvas) {
         int color;
-        final CrossPrefs.KeyColor custom = CrossPrefs.keyColor(crossKeyName(key));
+        final CrossPrefs.KeyColor custom = CrossPrefs.keyColor(colorName(key));
         if (custom != null && custom.getBackground() != 0) color = custom.getBackground();
         else if (isNumberRowKey(key)) color = CrossPrefs.getNumbers();
-        else if (key.hasFunctionalBackground() || key.hasActionKeyBackground()) color = CrossPrefs.getFunctional();
+        else if (key.hasActionKeyBackground()) color = CrossPrefs.action();
+        else if (key.hasFunctionalBackground()) color = CrossPrefs.getFunctional();
         else color = CrossPrefs.getLetters();
         if (key.isPressed()) color = ColorUtils.blendARGB(color, 0xFFFFFFFF, 0.2f);
         mOneUiPaint.setColor(color);
@@ -417,7 +428,7 @@ public class KeyboardView extends View {
 
     private int crossTextColor(@NonNull final Key key, final int color) {
         if (!isOneUiColors()) return color;
-        final CrossPrefs.KeyColor custom = CrossPrefs.keyColor(crossKeyName(key));
+        final CrossPrefs.KeyColor custom = CrossPrefs.keyColor(colorName(key));
         if (custom != null && custom.getText() != 0) return custom.getText();
         return CrossPrefs.getText() != 0 ? CrossPrefs.getText() : color;
     }
@@ -620,6 +631,10 @@ public class KeyboardView extends View {
                 : (keyHeight - iconHeight) / 2; // Align vertically center.
             int iconX = (keyWidth - iconWidth) / 2; // Align horizontally center.
             setKeyIconColor(key, icon, keyboard);
+            if (isOneUiColors()) {
+                final CrossPrefs.KeyColor custom = CrossPrefs.keyColor(colorName(key));
+                if (custom != null && custom.getText() != 0) icon.setColorFilter(custom.getText(), PorterDuff.Mode.SRC_IN);
+            }
             drawIcon(canvas, icon, iconX, iconY, iconWidth, iconHeight);
         }
     }

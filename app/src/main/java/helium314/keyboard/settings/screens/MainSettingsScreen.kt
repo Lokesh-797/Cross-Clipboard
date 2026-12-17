@@ -2,7 +2,8 @@
 package helium314.keyboard.settings.screens
 
 import android.content.Intent
-import helium314.keyboard.cross.CrossSettingsActivity
+import helium314.keyboard.cross.CrossEditorActivity
+import helium314.keyboard.cross.CrossSyncActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -58,9 +59,15 @@ fun MainSettingsScreen(
             ) {
                 val context = LocalContext.current
                 Preference(
-                    name = "Clipboard sync & customise",
-                    description = "Connect devices, colours, sizes, symbol screens, typing memory",
-                    onClick = { context.startActivity(Intent(context, CrossSettingsActivity::class.java)) },
+                    name = "Clipboard sync",
+                    description = "Connect your PC and other phones",
+                    onClick = { context.startActivity(Intent(context, CrossSyncActivity::class.java)) },
+                    icon = R.drawable.sym_keyboard_clipboard_lxx
+                ) { NextScreenIcon() }
+                Preference(
+                    name = "Keyboard editor",
+                    description = "Keys, colours, sizes, symbol screens",
+                    onClick = { context.startActivity(Intent(context, CrossEditorActivity::class.java)) },
                     icon = R.drawable.ic_settings_advanced
                 ) { NextScreenIcon() }
                 Preference(

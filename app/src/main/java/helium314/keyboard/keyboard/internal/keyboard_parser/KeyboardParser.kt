@@ -149,7 +149,8 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
             val functionalKeysFromBottom = functionalKeysBottom.getOrNull(i - bottomIndexOffset) ?: emptyList()
             functionalKeys.add(getFunctionalKeysBySide(functionalKeysFromTop, functionalKeysFromBottom))
 
-            row.map { key ->
+            row.map { original ->
+                val key = remap(original)
                 val extraFlags = if (key.label.length > 2 && key.label.codePointCount(0, key.label.length) > 2 && !isEmoji(key.label))
                         Key.LABEL_FLAGS_AUTO_X_SCALE
                     else 0
@@ -275,9 +276,28 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
         // functional keys from top rows are the outermost, if there are some in the same row
         functionalKeysFromTopLeft.addAll(functionalKeysFromBottomLeft)
         functionalKeysFromBottomRight.addAll(functionalKeysFromTopRight)
-        val functionalKeysLeft = functionalKeysFromTopLeft.map { it.toKeyParams(params) }
-        val functionalKeysRight = functionalKeysFromBottomRight.map { it.toKeyParams(params) }
+        val functionalKeysLeft = functionalKeysFromTopLeft.map { remap(it).toKeyParams(params) }
+        val functionalKeysRight = functionalKeysFromBottomRight.map { remap(it).toKeyParams(params) }
         return functionalKeysLeft to functionalKeysRight
+    }
+
+    /** Applies the user's own key mapping from the keyboard editor. */
+    private fun remap(key: KeyData): KeyData {
+        val element = params.mId.element
+        val original = when (key.label) {
+            "comma" -> ","
+            "period" -> "."
+            else -> key.label.lowercase()
+        }
+        val isDigit = original.length == 1 && original[0] in '0'..'9'
+        val group = when {
+            element == KeyboardElement.NUMPAD -> CrossPrefs.GROUP_NUMPAD
+            element.isAlphabet || (element.isAlphaOrSymbol && isDigit) -> CrossPrefs.GROUP_ABC
+            else -> return key
+        }
+        val text = CrossPrefs.mapped(group, original) ?: return key
+        return TextKeyData(type = key.type, label = text, groupId = key.groupId, popup = key.popup,
+            width = key.width, labelFlags = key.labelFlags)
     }
 
     private fun addNumberRowOrPopupKeys(baseKeys: MutableList<MutableList<KeyData>>, numberRow: MutableList<KeyData>) {

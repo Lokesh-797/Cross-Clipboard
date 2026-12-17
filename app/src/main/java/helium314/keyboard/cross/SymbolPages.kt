@@ -12,6 +12,11 @@ object SymbolPages {
         else -> null
     }
 
+    /** Rows of a page as shown in the editor; pages 1 and 2 normally come from the layout files. */
+    fun defaultText(page: Int): String = builtIn(page) ?: if (page == 0)
+        "+ × ÷ = / \\ | £ - _\n! * # $ % ^ & @ ( )\n< > ' \" : ; ?"
+    else "` ~ · • ° ‥ { } [ ]\n‖ ± ≠ ≤ ≥ « » ∞ ∴ ≡\n☆ ≈ ★ ○ ● ≪ ≫"
+
     fun parse(text: String): MutableList<MutableList<KeyData>> {
         val rows = text.lines().map { line -> line.trim().split(Regex("\\s+")).filter { it.isNotEmpty() } }
             .filter { it.isNotEmpty() }
