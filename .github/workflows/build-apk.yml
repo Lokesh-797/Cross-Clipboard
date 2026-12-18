@@ -36,8 +36,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install cryptography pyinstaller
-      - run: pyinstaller --onefile --noconsole --name CrossClipboard windows/crossclip.py
+      - run: pip install cryptography pyinstaller pillow pystray
+      - run: pyinstaller --onefile --noconsole --hidden-import pystray._win32 --name CrossClipboard windows/crossclip.py
       - uses: actions/upload-artifact@v4
         with:
           name: CrossClipboard-windows

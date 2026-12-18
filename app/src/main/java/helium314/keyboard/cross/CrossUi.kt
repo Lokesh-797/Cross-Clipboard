@@ -2,6 +2,9 @@
 package helium314.keyboard.cross
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.widget.Toast
+import helium314.keyboard.keyboard.KeyboardSwitcher
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -38,6 +41,49 @@ abstract class CrossScreen : Activity() {
         setContentView(scroll)
         rebuild()
     }
+
+    override fun onResume() { super.onResume(); CrossPrefs.editPaused = true } // so keys can be typed in these screens
+
+    override fun onPause() {
+        super.onPause()
+        CrossPrefs.editPaused = false
+        KeyboardSwitcher.getInstance().setThemeNeedsReload()
+    }
+
+    protected val palette = intArrayOf(
+        0xFF666666.toInt(), 0xFF374550.toInt(), 0xFF005C25.toInt(), 0xFF3A7BD5.toInt(), 0xFF000000.toInt(),
+        0xFF2B2B2B.toInt(), 0xFFB00020.toInt(), 0xFFE65100.toInt(), 0xFF6A1B9A.toInt(), 0xFF00796B.toInt(),
+        0xFFFFFBD0.toInt(), 0xFFFFFFFF.toInt(), 0xFFFFD600.toInt(), 0xFF00E676.toInt(), 0xFF40C4FF.toInt())
+
+    protected fun swatch(color: Int) = GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(8).toFloat(); setStroke(dp(1), Color.GRAY)
+    }
+
+    /** Palette plus #RRGGBB input. 0 means default. */
+    protected fun pickColor(title: String, done: (Int) -> Unit) {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
+        var dialog: AlertDialog? = null
+        palette.toList().chunked(5).forEach { row ->
+            val line = LinearLayout(this)
+            row.forEach { color ->
+                line.addView(View(this).apply {
+                    background = swatch(color)
+                    setOnClickListener { dialog?.dismiss(); done(color) }
+                }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+            }
+            box.addView(line)
+        }
+        val hex = EditText(this).apply { hint = "#RRGGBB" }
+        box.addView(hex)
+        dialog = AlertDialog.Builder(this).setTitle(title).setView(box)
+            .setPositiveButton("Use #") { _, _ ->
+                try { done(Color.parseColor(hex.text.toString().trim()) or 0xFF000000.toInt()) }
+                catch (e: IllegalArgumentException) { Toast.makeText(this, "Not a colour", Toast.LENGTH_SHORT).show() }
+            }
+            .setNeutralButton("Default") { _, _ -> done(0) }
+            .show()
+    }
+
 
     abstract val heading: String
     abstract fun content()

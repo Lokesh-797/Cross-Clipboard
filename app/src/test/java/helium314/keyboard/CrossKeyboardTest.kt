@@ -140,6 +140,13 @@ class CrossKeyboardTest {
         assertTrue("q" in labels(KeyboardElement.ALPHABET))
     }
 
+    @Test fun keyEditScreen() {
+        for ((kind, extra) in listOf("map" to "abc", "page" to "", "fixed" to ""))
+            Robolectric.buildActivity(helium314.keyboard.cross.CrossKeyEditActivity::class.java, Intent()
+                .putExtra("name", "q").putExtra("kind", kind).putExtra("group", extra).putExtra("original", "q")
+                .putExtra("output", "q").putExtra("page", 0)).setup()
+    }
+
     @Test fun screensOpen() {
         Robolectric.buildActivity(CrossSyncActivity::class.java).setup()
         for (screen in listOf("menu", "abc", "function", "action", "numpad", "symbols", "size", "memory"))

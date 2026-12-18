@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package helium314.keyboard.cross;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -33,40 +35,50 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * LAN clipboard protocol, shared with windows/crossclip.py. Plain Java so it can be tested on a PC.
- * Packet = nonce(12) + AES-256-GCM(message). The key comes from the pairing code.
- * UDP carries "hello" for discovery, TCP (u32 length + packet) carries clipboard text.
+ * LAN clipboard protocol v2, shared with windows/crossclip.py. Plain Java so it can be tested on a PC.
+ * Packet = nonce(12) + AES-256-GCM(message). All devices of one group share a random 32 byte key.
+ * A new device gets that key by pairing: the host shows a 6 digit PIN, the new device proves it knows
+ * the PIN (the PIN only protects the key during pairing), the host answers with the group key.
+ * UDP 47821 carries "hello" for discovery, TCP 47821 (u32 length + packet) carries clipboard data,
+ * UDP 47822 is open only while the host shows a PIN.
  */
 public final class SyncCore {
     public static final int PORT = 47821;
-    private static final int MAX_PACKET = 2 * 1024 * 1024;
+    public static final int PAIR_PORT = 47822;
+    private static final int MAX_PACKET = 32 * 1024 * 1024;
+    private static final int MAX_DATA = 28 * 1024 * 1024;
     private static final long MAX_AGE_MS = 15 * 60 * 1000;
     private static final long PEER_TTL_MS = 60 * 1000;
-    private static final byte HELLO = 1, CLIP = 2;
+    private static final byte HELLO = 1, CLIP = 2, PAIR_REQ = 3, PAIR_OK = 4, IMAGE = 5;
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     public interface Listener {
         void onClip(String fromName, String text);
+        void onImage(String fromName, String mime, byte[] data);
+        void onPeer(String id, String name, String ip);
         void onStatus(String status);
     }
 
-    private static final class Peer {
-        final String name;
-        final InetSocketAddress address;
+    public static final class Peer {
+        public final String id, name, ip;
+        final int port;
         final long seen = System.currentTimeMillis();
-        Peer(String name, InetSocketAddress address) { this.name = name; this.address = address; }
+        Peer(String id, String name, InetAddress address, int port) {
+            this.id = id; this.name = name; this.ip = address.getHostAddress(); this.port = port;
+        }
     }
 
     private static final class Message {
-        byte type; long time; String id; String device; String name; int port; String text;
+        byte type; long time; String id; String device; String name; int port; String text; byte[] data;
     }
 
+    private final byte[] keyBytes;
     private final SecretKeySpec key;
     private final String deviceId;
     private final String deviceName;
     private final int port;
-    private final List<String> manualHosts;
+    private volatile List<String> manualHosts;
     private final Listener listener;
-    private final SecureRandom random = new SecureRandom();
     private final Map<String, Peer> peers = new ConcurrentHashMap<>();
     private final Map<String, Boolean> seenIds = new LinkedHashMap<String, Boolean>() {
         @Override protected boolean removeEldestEntry(Map.Entry<String, Boolean> e) { return size() > 500; }
@@ -77,9 +89,10 @@ public final class SyncCore {
     private ScheduledExecutorService timer;
     private volatile boolean running;
 
-    public SyncCore(String pairingCode, String deviceId, String deviceName, int port,
-                    List<String> manualHosts, Listener listener) throws GeneralSecurityException {
-        this.key = new SecretKeySpec(deriveKey(pairingCode), "AES");
+    public SyncCore(byte[] groupKey, String deviceId, String deviceName, int port,
+                    List<String> manualHosts, Listener listener) {
+        this.keyBytes = groupKey;
+        this.key = new SecretKeySpec(groupKey, "AES");
         this.deviceId = deviceId;
         this.deviceName = deviceName;
         this.port = port;
@@ -87,15 +100,31 @@ public final class SyncCore {
         this.listener = listener;
     }
 
-    public static String normalizeCode(String code) {
-        return code.toUpperCase(java.util.Locale.ROOT).replaceAll("[^A-Z0-9]", "");
+    // ---- keys ----
+
+    public static byte[] newKey() { byte[] k = new byte[32]; RANDOM.nextBytes(k); return k; }
+
+    public static String newPin() { return String.format(Locale.ROOT, "%06d", RANDOM.nextInt(1_000_000)); }
+
+    public static String toHex(byte[] b) {
+        StringBuilder s = new StringBuilder();
+        for (byte x : b) s.append(String.format(Locale.ROOT, "%02x", x));
+        return s.toString();
     }
 
+    public static byte[] fromHex(String h) {
+        byte[] b = new byte[h.length() / 2];
+        for (int i = 0; i < b.length; i++) b[i] = (byte) Integer.parseInt(h.substring(2 * i, 2 * i + 2), 16);
+        return b;
+    }
+
+    public static String normalizePin(String pin) { return pin.replaceAll("[^0-9]", ""); }
+
     /** PBKDF2-HMAC-SHA256, one block; written out because older Android lacks the factory. */
-    static byte[] deriveKey(String code) throws GeneralSecurityException {
+    static byte[] pinKey(String pin) throws GeneralSecurityException {
         Mac mac = Mac.getInstance("HmacSHA256");
-        mac.init(new SecretKeySpec(normalizeCode(code).getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
-        mac.update("crossclip-v1".getBytes(StandardCharsets.UTF_8));
+        mac.init(new SecretKeySpec(normalizePin(pin).getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        mac.update("crossclip-pair-v2".getBytes(StandardCharsets.UTF_8));
         byte[] u = mac.doFinal(new byte[] {0, 0, 0, 1});
         byte[] out = u.clone();
         for (int i = 1; i < 100_000; i++) {
@@ -104,6 +133,181 @@ public final class SyncCore {
         }
         return out;
     }
+
+    // ---- packets ----
+
+    private static void writeString(DataOutputStream out, String s) throws IOException {
+        byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
+        out.writeInt(bytes.length);
+        out.write(bytes);
+    }
+
+    private static byte[] readBytes(DataInputStream in) throws IOException {
+        int length = in.readInt();
+        if (length < 0 || length > MAX_PACKET) throw new IOException("bad length");
+        byte[] bytes = new byte[length];
+        in.readFully(bytes);
+        return bytes;
+    }
+
+    private static byte[] seal(byte[] key, byte type, String device, String name, int port, String text, byte[] data)
+            throws IOException, GeneralSecurityException {
+        ByteArrayOutputStream plain = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(plain);
+        byte[] id = new byte[8];
+        RANDOM.nextBytes(id);
+        out.writeByte(type);
+        out.writeLong(System.currentTimeMillis());
+        writeString(out, toHex(id));
+        writeString(out, device);
+        writeString(out, name);
+        out.writeShort(port);
+        writeString(out, text);
+        out.writeInt(data.length);
+        out.write(data);
+        byte[] nonce = new byte[12];
+        RANDOM.nextBytes(nonce);
+        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
+        byte[] body = cipher.doFinal(plain.toByteArray());
+        byte[] packet = new byte[12 + body.length];
+        System.arraycopy(nonce, 0, packet, 0, 12);
+        System.arraycopy(body, 0, packet, 12, body.length);
+        return packet;
+    }
+
+    /** Null for a wrong key or damaged packet. */
+    private static Message open(byte[] key, byte[] packet, int length) {
+        if (length <= 28) return null;
+        try {
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, packet, 0, 12));
+            DataInputStream in = new DataInputStream(new ByteArrayInputStream(cipher.doFinal(packet, 12, length - 12)));
+            Message m = new Message();
+            m.type = in.readByte();
+            m.time = in.readLong();
+            m.id = new String(readBytes(in), StandardCharsets.UTF_8);
+            m.device = new String(readBytes(in), StandardCharsets.UTF_8);
+            m.name = new String(readBytes(in), StandardCharsets.UTF_8);
+            m.port = in.readUnsignedShort();
+            m.text = new String(readBytes(in), StandardCharsets.UTF_8);
+            m.data = readBytes(in);
+            return m;
+        } catch (GeneralSecurityException | IOException e) {
+            return null;
+        }
+    }
+
+    private static boolean fresh(Message m) { return Math.abs(System.currentTimeMillis() - m.time) <= MAX_AGE_MS; }
+
+    private static List<InetAddress> broadcastTargets(List<String> hosts) {
+        List<InetAddress> targets = new ArrayList<>();
+        try {
+            targets.add(InetAddress.getByName("255.255.255.255"));
+            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!nif.isUp() || nif.isLoopback()) continue;
+                for (InterfaceAddress a : nif.getInterfaceAddresses())
+                    if (a.getBroadcast() != null) targets.add(a.getBroadcast());
+            }
+            for (String host : hosts) targets.add(InetAddress.getByName(host));
+        } catch (IOException ignored) { }
+        return targets;
+    }
+
+    // ---- pairing ----
+
+    public interface PairListener {
+        void onPaired(String name, String ip);
+        void onLocked();
+    }
+
+    /** Answers pairing requests for one PIN. Locks itself after 5 wrong tries. */
+    public static final class PairHost {
+        private final byte[] pin, groupKey;
+        private final String device, name;
+        private final int syncPort, pairPort;
+        private final PairListener listener;
+        private DatagramSocket socket;
+        private volatile boolean running;
+
+        public PairHost(String pin, byte[] groupKey, String device, String name, int syncPort, int pairPort,
+                        PairListener listener) throws GeneralSecurityException {
+            this.pin = pinKey(pin);
+            this.groupKey = groupKey; this.device = device; this.name = name;
+            this.syncPort = syncPort; this.pairPort = pairPort; this.listener = listener;
+        }
+
+        public void start() throws IOException {
+            socket = new DatagramSocket(null);
+            socket.setReuseAddress(true);
+            socket.bind(new InetSocketAddress(pairPort));
+            running = true;
+            Thread t = new Thread(this::loop, "pair-host");
+            t.setDaemon(true);
+            t.start();
+        }
+
+        public void stop() { running = false; if (socket != null) socket.close(); }
+
+        private void loop() {
+            byte[] buffer = new byte[2048];
+            int failures = 0;
+            while (running) {
+                try {
+                    DatagramPacket p = new DatagramPacket(buffer, buffer.length);
+                    socket.receive(p);
+                    Message m = open(pin, p.getData(), p.getLength());
+                    if (m == null || m.type != PAIR_REQ || !fresh(m)) {
+                        if (++failures >= 5) { stop(); listener.onLocked(); }
+                        continue;
+                    }
+                    byte[] reply = seal(pin, PAIR_OK, device, name, syncPort, "", groupKey);
+                    socket.send(new DatagramPacket(reply, reply.length, p.getAddress(), p.getPort()));
+                    listener.onPaired(m.name, p.getAddress().getHostAddress());
+                } catch (IOException | GeneralSecurityException e) {
+                    if (!running) return;
+                }
+            }
+        }
+    }
+
+    public static final class Joined {
+        public final byte[] key; public final String name, ip;
+        Joined(byte[] key, String name, String ip) { this.key = key; this.name = name; this.ip = ip; }
+    }
+
+    /** Looks for a host showing this PIN. Returns null when none answered in time. */
+    public static Joined join(String pin, String device, String name, List<String> hosts, int pairPort, long timeoutMs)
+            throws GeneralSecurityException {
+        byte[] pk = pinKey(pin);
+        try (DatagramSocket s = new DatagramSocket()) {
+            s.setBroadcast(true);
+            s.setSoTimeout(300);
+            long end = System.currentTimeMillis() + timeoutMs, nextSend = 0;
+            byte[] buffer = new byte[2048];
+            while (System.currentTimeMillis() < end) {
+                if (System.currentTimeMillis() >= nextSend) {
+                    nextSend = System.currentTimeMillis() + 700;
+                    byte[] req = seal(pk, PAIR_REQ, device, name, PORT, "", new byte[0]);
+                    for (InetAddress t : broadcastTargets(hosts)) {
+                        try { s.send(new DatagramPacket(req, req.length, t, pairPort)); } catch (IOException ignored) { }
+                    }
+                }
+                try {
+                    DatagramPacket p = new DatagramPacket(buffer, buffer.length);
+                    s.receive(p);
+                    Message m = open(pk, p.getData(), p.getLength());
+                    if (m != null && m.type == PAIR_OK && m.data.length == 32)
+                        return new Joined(m.data, m.name, p.getAddress().getHostAddress());
+                } catch (java.net.SocketTimeoutException ignored) { }
+            }
+        } catch (IOException e) {
+            return null;
+        }
+        return null;
+    }
+
+    // ---- sync ----
 
     public synchronized void start() throws IOException {
         if (running) return;
@@ -131,29 +335,58 @@ public final class SyncCore {
         peers.clear();
     }
 
+    public void setHosts(List<String> hosts) { manualHosts = hosts; }
+
+    public List<Peer> peerList() {
+        List<Peer> list = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        for (Peer p : peers.values()) if (now - p.seen < PEER_TTL_MS) list.add(p);
+        return list;
+    }
+
     public List<String> peerNames() {
         List<String> names = new ArrayList<>();
-        long now = System.currentTimeMillis();
-        for (Peer p : peers.values())
-            if (now - p.seen < PEER_TTL_MS) names.add(p.name + " (" + p.address.getAddress().getHostAddress() + ")");
+        for (Peer p : peerList()) names.add(p.name + " (" + p.ip + ")");
         Collections.sort(names);
         return names;
     }
 
-    /** Sends text to every discovered device and every manually entered address. */
+    /** Says hello to one address and waits until it answers. Call off the main thread. */
+    public boolean probe(String ip, long timeoutMs) {
+        long end = System.currentTimeMillis() + timeoutMs;
+        try {
+            InetAddress target = InetAddress.getByName(ip);
+            while (running && System.currentTimeMillis() < end) {
+                for (Peer p : peerList()) if (p.ip.equals(ip)) return true;
+                try { sendHello(target); } catch (IOException ignored) { }
+                Thread.sleep(400);
+            }
+        } catch (Exception ignored) { }
+        for (Peer p : peerList()) if (p.ip.equals(ip)) return true;
+        return false;
+    }
+
     public void send(String text) {
-        if (!running || text.isEmpty() || text.length() > 500_000) return;
+        if (text.isEmpty() || text.length() > 500_000) return;
+        broadcast(CLIP, text, new byte[0]);
+    }
+
+    public void sendImage(String mime, byte[] data) {
+        if (data.length == 0 || data.length > MAX_DATA) return;
+        broadcast(IMAGE, mime, data);
+    }
+
+    private void broadcast(byte type, String text, byte[] data) {
+        if (!running) return;
         workers.execute(() -> {
             Map<String, InetSocketAddress> targets = new LinkedHashMap<>();
-            long now = System.currentTimeMillis();
-            for (Peer p : peers.values())
-                if (now - p.seen < PEER_TTL_MS) targets.put(p.address.getAddress().getHostAddress() + ":" + p.address.getPort(), p.address);
-            for (String host : manualHosts) targets.putIfAbsent(host + ":" + port, new InetSocketAddress(host, port));
+            for (Peer p : peerList()) targets.put(p.ip, new InetSocketAddress(p.ip, p.port));
+            for (String host : manualHosts) targets.putIfAbsent(host, new InetSocketAddress(host, port));
             for (InetSocketAddress target : targets.values()) {
                 workers.execute(() -> {
                     try (Socket socket = new Socket()) {
                         socket.connect(target, 3000);
-                        byte[] packet = seal(CLIP, text);
+                        byte[] packet = seal(keyBytes, type, deviceId, deviceName, port, text, data);
                         DataOutputStream out = new DataOutputStream(socket.getOutputStream());
                         out.writeInt(packet.length);
                         out.write(packet);
@@ -164,6 +397,18 @@ public final class SyncCore {
                 });
             }
         });
+    }
+
+    private Message accept(Message m) {
+        if (m == null || m.device.equals(deviceId)) return null;
+        if (!fresh(m)) {
+            listener.onStatus("Ignored " + m.name + ": check date and time on both devices");
+            return null;
+        }
+        synchronized (seenIds) {
+            if (seenIds.put(m.id, true) != null) return null;
+        }
+        return m;
     }
 
     private void acceptLoop() {
@@ -179,17 +424,16 @@ public final class SyncCore {
 
     private void receive(Socket socket) {
         try (Socket s = socket) {
-            s.setSoTimeout(5000);
+            s.setSoTimeout(15000);
             DataInputStream in = new DataInputStream(s.getInputStream());
             int length = in.readInt();
             if (length <= 12 || length > MAX_PACKET) return;
             byte[] packet = new byte[length];
             in.readFully(packet);
-            Message m = open(packet, length);
-            if (m != null && m.type == CLIP) {
-                remember(m, s.getInetAddress());
-                listener.onClip(m.name, m.text);
-            }
+            Message m = accept(open(keyBytes, packet, length));
+            if (m == null) return;
+            if (m.type == CLIP) { remember(m, s.getInetAddress()); listener.onClip(m.name, m.text); }
+            else if (m.type == IMAGE) { remember(m, s.getInetAddress()); listener.onImage(m.name, m.text, m.data); }
         } catch (IOException ignored) {
         }
     }
@@ -200,11 +444,11 @@ public final class SyncCore {
             try {
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
                 udp.receive(packet);
-                Message m = open(packet.getData(), packet.getLength());
-                if (m == null || m.type != HELLO) continue;
-                boolean isNew = !peers.containsKey(m.device);
+                Message m = open(keyBytes, packet.getData(), packet.getLength());
+                if (m == null || m.type != HELLO || m.device.equals(deviceId) || !fresh(m)) continue;
+                Peer old = peers.get(m.device);
                 remember(m, packet.getAddress());
-                if (isNew) { // answer directly, in case our broadcast does not reach them
+                if (old == null || (System.currentTimeMillis() - old.seen) > PEER_TTL_MS) { // answer directly, in case our broadcast does not reach them
                     sendHello(packet.getAddress());
                     listener.onStatus("Connected: " + m.name);
                 }
@@ -215,99 +459,23 @@ public final class SyncCore {
     }
 
     private void remember(Message m, InetAddress address) {
-        peers.put(m.device, new Peer(m.name, new InetSocketAddress(address, m.port)));
+        Peer p = new Peer(m.device, m.name, address, m.port);
+        Peer old = peers.put(m.device, p);
+        if (old == null || !old.ip.equals(p.ip) || !old.name.equals(p.name)) listener.onPeer(p.id, p.name, p.ip);
     }
 
     private void announce() {
-        try {
-            List<InetAddress> targets = new ArrayList<>();
-            targets.add(InetAddress.getByName("255.255.255.255"));
-            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
-                if (!nif.isUp() || nif.isLoopback()) continue;
-                for (InterfaceAddress a : nif.getInterfaceAddresses())
-                    if (a.getBroadcast() != null) targets.add(a.getBroadcast());
-            }
-            for (String host : manualHosts) targets.add(InetAddress.getByName(host));
-            for (InetAddress target : targets) {
-                try { sendHello(target); } catch (IOException ignored) { }
-            }
-        } catch (Exception e) {
-            listener.onStatus("Discovery error: " + e.getMessage());
+        for (InetAddress target : broadcastTargets(manualHosts)) {
+            try { sendHello(target); } catch (IOException ignored) { }
         }
     }
 
     private void sendHello(InetAddress target) throws IOException {
         try {
-            byte[] packet = seal(HELLO, "");
+            byte[] packet = seal(keyBytes, HELLO, deviceId, deviceName, port, "", new byte[0]);
             udp.send(new DatagramPacket(packet, packet.length, target, port));
         } catch (GeneralSecurityException e) {
             throw new IOException(e);
-        }
-    }
-
-    private static void writeString(DataOutputStream out, String s) throws IOException {
-        byte[] bytes = s.getBytes(StandardCharsets.UTF_8);
-        out.writeInt(bytes.length);
-        out.write(bytes);
-    }
-
-    private static String readString(DataInputStream in) throws IOException {
-        int length = in.readInt();
-        if (length < 0 || length > MAX_PACKET) throw new IOException("bad length");
-        byte[] bytes = new byte[length];
-        in.readFully(bytes);
-        return new String(bytes, StandardCharsets.UTF_8);
-    }
-
-    private byte[] seal(byte type, String text) throws IOException, GeneralSecurityException {
-        ByteArrayOutputStream plain = new ByteArrayOutputStream();
-        DataOutputStream out = new DataOutputStream(plain);
-        byte[] id = new byte[8];
-        random.nextBytes(id);
-        out.writeByte(type);
-        out.writeLong(System.currentTimeMillis());
-        writeString(out, new java.math.BigInteger(1, id).toString(16));
-        writeString(out, deviceId);
-        writeString(out, deviceName);
-        out.writeShort(port);
-        writeString(out, text);
-        byte[] nonce = new byte[12];
-        random.nextBytes(nonce);
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.ENCRYPT_MODE, key, new GCMParameterSpec(128, nonce));
-        byte[] body = cipher.doFinal(plain.toByteArray());
-        byte[] packet = new byte[12 + body.length];
-        System.arraycopy(nonce, 0, packet, 0, 12);
-        System.arraycopy(body, 0, packet, 12, body.length);
-        return packet;
-    }
-
-    /** Returns null for a wrong code, our own packets, old or repeated messages. */
-    private Message open(byte[] packet, int length) {
-        if (length <= 28) return null;
-        try {
-            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, packet, 0, 12));
-            DataInputStream in = new DataInputStream(new java.io.ByteArrayInputStream(cipher.doFinal(packet, 12, length - 12)));
-            Message m = new Message();
-            m.type = in.readByte();
-            m.time = in.readLong();
-            m.id = readString(in);
-            m.device = readString(in);
-            m.name = readString(in);
-            m.port = in.readUnsignedShort();
-            m.text = readString(in);
-            if (m.device.equals(deviceId)) return null;
-            if (Math.abs(System.currentTimeMillis() - m.time) > MAX_AGE_MS) {
-                listener.onStatus("Ignored " + m.name + ": check date and time on both devices");
-                return null;
-            }
-            synchronized (seenIds) {
-                if (seenIds.put(m.id, true) != null) return null;
-            }
-            return m;
-        } catch (GeneralSecurityException | IOException e) {
-            return null;
         }
     }
 }

@@ -57,6 +57,13 @@ class CrossEditorActivity : CrossScreen() {
     private fun open(target: String) = startActivity(Intent(this, CrossEditorActivity::class.java).putExtra(SCREEN, target))
 
     private fun menu() {
+        card("Edit on the keyboard") {
+            toggle("Editor mode", CrossPrefs.editMode) {
+                CrossPrefs.setEditMode(this@CrossEditorActivity, it)
+            }
+            note("While this is on, tapping any key of the real keyboard opens that key for editing instead of typing. " +
+                    "Turn it off here or on the edit screen when you are done.")
+        }
         card("Keys") {
             entry("ABC keys", "Letters and number row") { open(ABC) }
             entry("Function keys", "Shift, delete, language, D-pad, comma, space") { open(FUNCTION) }
@@ -343,40 +350,6 @@ class CrossEditorActivity : CrossScreen() {
 
     private fun LinearLayout.colorButton(name: String, key: String) {
         button(name) { pickColor(name) { saveColor(key, it) } }
-    }
-
-    private val palette = intArrayOf(
-        0xFF666666.toInt(), 0xFF374550.toInt(), 0xFF005C25.toInt(), 0xFF3A7BD5.toInt(), 0xFF000000.toInt(),
-        0xFF2B2B2B.toInt(), 0xFFB00020.toInt(), 0xFFE65100.toInt(), 0xFF6A1B9A.toInt(), 0xFF00796B.toInt(),
-        0xFFFFFBD0.toInt(), 0xFFFFFFFF.toInt(), 0xFFFFD600.toInt(), 0xFF00E676.toInt(), 0xFF40C4FF.toInt())
-
-    private fun swatch(color: Int) = GradientDrawable().apply {
-        setColor(color); cornerRadius = dp(8).toFloat(); setStroke(dp(1), Color.GRAY)
-    }
-
-    /** Palette plus #RRGGBB input. 0 means default. */
-    private fun pickColor(title: String, done: (Int) -> Unit) {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
-        var dialog: AlertDialog? = null
-        palette.toList().chunked(5).forEach { row ->
-            val line = LinearLayout(this)
-            row.forEach { color ->
-                line.addView(View(this).apply {
-                    background = swatch(color)
-                    setOnClickListener { dialog?.dismiss(); done(color) }
-                }, LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
-            }
-            box.addView(line)
-        }
-        val hex = EditText(this).apply { hint = "#RRGGBB" }
-        box.addView(hex)
-        dialog = AlertDialog.Builder(this).setTitle(title).setView(box)
-            .setPositiveButton("Use #") { _, _ ->
-                try { done(Color.parseColor(hex.text.toString().trim()) or 0xFF000000.toInt()) }
-                catch (e: IllegalArgumentException) { Toast.makeText(this, "Not a colour", Toast.LENGTH_SHORT).show() }
-            }
-            .setNeutralButton("Default") { _, _ -> done(0) }
-            .show()
     }
 
     companion object {

@@ -20,6 +20,8 @@ import helium314.keyboard.event.HapticEvent;
 import helium314.keyboard.keyboard.internal.BatchInputArbiter;
 import helium314.keyboard.keyboard.internal.BatchInputArbiter.BatchInputArbiterListener;
 import helium314.keyboard.keyboard.internal.BogusMoveEventDetector;
+import helium314.keyboard.cross.CrossEdit;
+import helium314.keyboard.cross.CrossPrefs;
 import helium314.keyboard.keyboard.internal.DrawingProxy;
 import helium314.keyboard.keyboard.internal.GestureEnabler;
 import helium314.keyboard.keyboard.internal.GestureStrokeDrawingParams;
@@ -1318,6 +1320,12 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         }
 
         final int code = key.getCode();
+        if (CrossPrefs.getEditMode() && !CrossPrefs.getEditPaused() && mKeyboard != null
+                && sDrawingProxy instanceof android.view.View
+                && CrossEdit.INSTANCE.tapped(((android.view.View) sDrawingProxy).getContext(), mKeyboard, key)) {
+            callListenerOnCancelInput();
+            return;
+        }
         callListenerOnCodeInput(key, code, x, y, eventTime, false);
         callListenerOnRelease(key, code, false);
     }

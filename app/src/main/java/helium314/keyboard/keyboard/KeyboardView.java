@@ -363,15 +363,16 @@ public class KeyboardView extends View {
     }
 
     /** The numpad has its own colours, its digits are separate from the number row. */
-    private String colorName(@NonNull final Key key) {
+    private String colorName(@NonNull final Key key) { return crossColorName(key, getKeyboard()); }
+
+    public static String crossColorName(@NonNull final Key key, final Keyboard keyboard) {
         final String name = crossKeyName(key);
-        final Keyboard keyboard = getKeyboard();
         if (name == null || keyboard == null || keyboard.mId.getElement() != KeyboardElement.NUMPAD) return name;
         return "np:" + name;
     }
 
     /** Name used for per-key colours. */
-    private static String crossKeyName(@NonNull final Key key) {
+    public static String crossKeyName(@NonNull final Key key) {
         final int code = key.getCode();
         if (code == Constants.CODE_SPACE) return "space";
         if (code == Constants.CODE_ENTER || key.hasActionKeyBackground()) return "enter";

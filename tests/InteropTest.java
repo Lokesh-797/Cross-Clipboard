@@ -20,16 +20,34 @@ public class InteropTest {
         check(again.suggest("kar", "r", 3).equals(Collections.singletonList("rahe")), "reload");
 
         java.util.concurrent.LinkedBlockingQueue<String> got = new java.util.concurrent.LinkedBlockingQueue<>();
-        SyncCore core = new SyncCore(args[0], "java-device", "Java phone", Integer.parseInt(args[1]),
+        int port = Integer.parseInt(args[1]);
+        byte[] key = SyncCore.newKey();
+        java.util.concurrent.atomic.AtomicBoolean paired = new java.util.concurrent.atomic.AtomicBoolean();
+        SyncCore.PairHost host = new SyncCore.PairHost(args[0], key, "java-device", "Java phone", port, port + 10,
+                new SyncCore.PairListener() {
+            public void onPaired(String name, String ip) { paired.set(true); }
+            public void onLocked() { System.out.println("java: pairing locked"); }
+        });
+        host.start();
+        SyncCore core = new SyncCore(key, "java-device", "Java phone", port,
                 Collections.emptyList(), new SyncCore.Listener() {
             public void onClip(String from, String text) { got.add(text); }
+            public void onImage(String from, String mime, byte[] data) { got.add("image:" + mime + ":" + data.length); }
+            public void onPeer(String id, String name, String ip) { }
             public void onStatus(String s) { System.out.println("java status: " + s); }
         });
         core.start();
         String first = got.poll(15, java.util.concurrent.TimeUnit.SECONDS);
         check(first != null && first.startsWith("from python"), "receive: " + first);
+        String image = got.poll(15, java.util.concurrent.TimeUnit.SECONDS);
+        check("image:image/png:300000".equals(image), "receive image: " + image);
         core.send("reply: नमस्ते 👋\nline two");
-        Thread.sleep(2000);
+        byte[] picture = new byte[200000];
+        new java.util.Random(1).nextBytes(picture);
+        core.sendImage("image/png", picture);
+        Thread.sleep(3000);
+        check(paired.get(), "pairing happened");
+        host.stop();
         core.stop();
         System.out.println("JAVA OK");
         System.exit(0);

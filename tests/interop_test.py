@@ -2,18 +2,28 @@ import os, queue, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "windows"))
 import crossclip
 
-# both sides use one port in real use; on a single machine they need the same number for discovery,
-# so here Python only sends to Java by address and receives Java's reply by TCP.
-got, port = queue.Queue(), int(sys.argv[2])
-core = crossclip.SyncCore(sys.argv[1], "py-device", "PC", port=port + 1, hosts=[],
-                          on_clip=lambda n, t: got.put((n, t)), on_status=lambda s: print("py status:", s))
+# both sides use one port in real use; on a single machine they need different numbers,
+# so Python sends to Java by address and receives Java's replies by TCP.
+pin, port = sys.argv[1], int(sys.argv[2])
+time.sleep(0.5)
+assert crossclip.join("000000" if pin != "000000" else "111111", "py-device", "PC", ["127.0.0.1"], port + 10, 1.5) is None, "wrong PIN must not pair"
+joined = crossclip.join(pin, "py-device", "PC", ["127.0.0.1"], port + 10, 10)
+assert joined and len(joined[0]) == 32 and joined[1] == "Java phone", joined
+print("PAIRING OK")
+got = queue.Queue()
+core = crossclip.SyncCore(joined[0], "py-device", "PC", port=port + 1, hosts=[],
+                          on_clip=lambda n, t: got.put((n, "text", t)), on_image=lambda n, m, d: got.put((n, "image", d)),
+                          on_status=lambda s: print("py status:", s))
 core.start()
 core.peers["java"] = ("Java phone", "127.0.0.1", port, time.time())
-wrong = crossclip.SyncCore("WRONG-CODE-0000", "x", "x", port=port + 2)
+wrong = crossclip.SyncCore(os.urandom(32), "x", "x", port=port + 2)
 wrong.running, wrong.peers = True, dict(core.peers)
 wrong.send("must be ignored")
 time.sleep(1)
 core.send("from python: हैलो")
-name, text = got.get(timeout=10)
+core.send_image("image/png", bytes(300000))
+name, kind, text = got.get(timeout=10)
 assert name == "Java phone" and text == "reply: नमस्ते 👋\nline two", (name, text)
+name, kind, data = got.get(timeout=10)
+assert kind == "image" and len(data) == 200000, (kind, len(data))
 print("PYTHON OK")

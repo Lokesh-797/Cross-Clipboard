@@ -13,6 +13,7 @@ object CrossPrefs {
     const val COLOR_TEXT = "cross_color_text"
     const val COLOR_ACTION = "cross_color_action"
     const val KEY_MAP = "cross_key_map"
+    const val EDIT_MODE = "cross_edit_mode"
     const val GROUP_ABC = "abc"
     const val GROUP_NUMPAD = "np"
     const val KEY_COLORS = "cross_key_colors"
@@ -29,6 +30,19 @@ object CrossPrefs {
     @Volatile @JvmStatic var numbers = 0xFF005C25.toInt(); private set
     @Volatile @JvmStatic var text = 0; private set
     @Volatile private var action = 0
+    /** Editor mode: taps on the keyboard edit the key instead of typing. */
+    @Volatile @JvmStatic var editMode = false; private set
+    /** True while one of our own screens is open, so text can be typed there. */
+    @Volatile @JvmStatic var editPaused = false
+
+    fun setEditMode(context: Context, on: Boolean) {
+        context.prefs().edit().putBoolean(EDIT_MODE, on).apply()
+        editMode = on
+    }
+
+    /** The key that was changed to type [output], or [output] itself. */
+    fun originalOf(group: String, output: String): String =
+        keyMap.entries.firstOrNull { it.key.startsWith("$group\t") && it.value == output }?.key?.substringAfter('\t') ?: output
     @Volatile private var keyMap: Map<String, String> = emptyMap()
     /** Enter key colour, follows the function keys unless chosen separately. */
     @JvmStatic fun action(): Int = if (action != 0) action else functional
@@ -66,6 +80,7 @@ object CrossPrefs {
         numbers = p.getInt(COLOR_NUMBERS, 0xFF005C25.toInt())
         text = p.getInt(COLOR_TEXT, 0)
         action = p.getInt(COLOR_ACTION, 0)
+        editMode = p.getBoolean(EDIT_MODE, false)
         keyMap = (p.getString(KEY_MAP, "") ?: "").lines().mapNotNull { line ->
             val f = line.split('\t')
             if (f.size != 3) null else "${f[0]}\t${f[1]}" to f[2]
