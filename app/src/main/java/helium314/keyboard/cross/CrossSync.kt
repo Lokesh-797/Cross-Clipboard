@@ -52,10 +52,14 @@ object CrossSync {
     /** Finished transfers, newest last, and the one running now. */
     val fileLog = CopyOnWriteArrayList<String>()
     @Volatile var transfer = ""; private set
+    /** -1 = nothing running, -2 = running but the size is not shown (receiving), 0..100 = sending. */
+    @Volatile var transferPercent = -1; private set
+    @Volatile var transferDetail = ""; private set
     private class Incoming(val uri: Uri?, val file: File?, val stream: OutputStream)
     private val incoming = HashMap<OutputStream, Incoming>()
 
     @Volatile var status = "Off"; private set
+    fun note(text: String) { status = text }
     @Volatile var pin = ""; private set
     @Volatile var onChange: (() -> Unit)? = null
 
@@ -224,7 +228,7 @@ object CrossSync {
     // ---- files ----
 
     private fun openIncoming(context: Context, name: String): OutputStream? = try {
-        transfer = "Receiving $name"
+        transfer = "Receiving $name"; transferPercent = -2; transferDetail = "Receiving, please keep the app and WiFi on"
         val item = if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -254,7 +258,7 @@ object CrossSync {
                 else context.contentResolver.delete(item.uri, null, null)
             } else if (!ok) item.file?.delete()
         } catch (e: Exception) { Log.w(TAG, "could not finish file", e) }
-        transfer = ""
+        transfer = ""; transferPercent = -1; transferDetail = ""
         val text = if (ok) "Received $name (${formatSize(size)}) from $from, saved in Downloads/CrossClipboard" else "Receiving $name failed"
         fileLog.add(text)
         status = text
@@ -290,7 +294,9 @@ object CrossSync {
                     stream.use {
                         val ok = running.sendFile(device.ip, name, size, it) { doneBytes, total ->
                             val seconds = ((System.currentTimeMillis() - begin) / 1000.0).coerceAtLeast(0.1)
-                            transfer = "Sending $name  ${if (total > 0) doneBytes * 100 / total else 0}%  ${formatSize((doneBytes / seconds).toLong())}/s"
+                            val pct = if (total > 0) (doneBytes * 100 / total).toInt() else 0
+                            transfer = "Sending $name"; transferPercent = pct
+                            transferDetail = "$pct%  ·  ${formatSize(doneBytes)} of ${formatSize(total)}  ·  ${formatSize((doneBytes / seconds).toLong())}/s"
                         }
                         if (ok) sent++
                         fileLog.add(if (ok) "Sent $name (${formatSize(size)}) to ${device.name}" else "Sending $name to ${device.name} failed")
@@ -299,7 +305,7 @@ object CrossSync {
                     fileLog.add("Sending $name failed: ${e.message}")
                 }
             }
-            transfer = ""
+            transfer = ""; transferPercent = -1; transferDetail = ""
             main.post { done("Sent $sent of ${uris.size} to ${device.name}") }
         }.start()
     }

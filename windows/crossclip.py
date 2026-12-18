@@ -143,8 +143,9 @@ def join(pin, device, name, hosts=(), pair_port=PAIR_PORT, timeout=12):
 
 class SyncCore:
     def __init__(self, key, device_id, name, port=PORT, hosts=(), on_clip=print, on_image=print, on_peer=None, on_status=print,
-                 on_file_open=None, on_file_done=None):
+                 on_file_open=None, on_file_done=None, on_file_progress=None):
         self.on_file_open, self.on_file_done = on_file_open, on_file_done
+        self.on_file_progress = on_file_progress
         self.key, self.id, self.name, self.port, self.hosts = key, device_id, name, port, list(hosts)
         self.on_clip, self.on_image, self.on_peer, self.on_status = on_clip, on_image, on_peer, on_status
         self.peers = {}  # device id -> (name, ip, port, last seen)
@@ -261,6 +262,7 @@ class SyncCore:
             conn.settimeout(30)
             aes = AESGCM(self._file_key(msg[2]))
             counter = got = 0
+            begin, shown = time.time(), 0.0
             while True:
                 (n,) = struct.unpack(">I", read(4))
                 if n == 0:
@@ -273,6 +275,9 @@ class SyncCore:
                 got += len(plain)
                 if got > size:
                     raise OSError("too much data")
+                if self.on_file_progress and time.time() - shown > 0.25:
+                    shown = time.time()
+                    self.on_file_progress(msg[4], name, got, size, got / max(shown - begin, 0.1))
             ok = got == size
             conn.sendall(b"\x01" if ok else b"\x00")
         except Exception as e:
@@ -564,7 +569,8 @@ def main():
 
     root = tk.Tk()
     root.title("Cross Clipboard")
-    root.geometry("460x720")
+    root.geometry("900x580")
+    root.minsize(780, 520)
     BG, CARD, FG, DIM, ACCENT = "#0f0f11", "#1d1d21", "#f5f5f7", "#a2a2ab", "#3a82f7"
     root.configure(bg=BG)
     style = ttk.Style()
@@ -574,19 +580,32 @@ def main():
     style.configure("Accent.TButton", background=ACCENT)
     style.map("Accent.TButton", background=[("active", "#5a9bff")])
     style.configure("TCheckbutton", background=BG, foreground=FG)
+    style.configure("Bar.Horizontal.TProgressbar", troughcolor="#33333a", background=ACCENT, borderwidth=0, thickness=10)
+
+    # two columns that share the width; the window can grow without stretching oddly
+    root.columnconfigure(0, weight=1, uniform="col")
+    root.columnconfigure(1, weight=1, uniform="col")
+    root.rowconfigure(1, weight=1)
+    left = tk.Frame(root, bg=BG)
+    right = tk.Frame(root, bg=BG)
+    left.grid(row=1, column=0, sticky="nsew", padx=(14, 7))
+    right.grid(row=1, column=1, sticky="nsew", padx=(7, 14))
 
     def label(parent, text="", size=10, color=FG, **kw):
         return tk.Label(parent, text=text, bg=parent["bg"], fg=color, font=("Segoe UI", size), anchor="w", **kw)
 
-    def card(title):
-        label(root, title, 10, ACCENT).pack(fill="x", padx=18, pady=(10, 2))
-        c = tk.Frame(root, bg=CARD, padx=12, pady=10)
-        c.pack(fill="x", padx=14)
+    def card(title, parent=None, grow=False):
+        parent = parent or left
+        label(parent, title, 10, ACCENT).pack(fill="x", padx=4, pady=(10, 2))
+        c = tk.Frame(parent, bg=CARD, padx=12, pady=10)
+        c.pack(fill="both" if grow else "x", expand=grow)
         return c
 
     status = tk.StringVar(value="Starting...")
-    top = card("Status")
-    label(top, textvariable=status, wraplength=400, justify="left").pack(fill="x")
+    top = tk.Frame(root, bg=CARD, padx=14, pady=10)
+    top.grid(row=0, column=0, columnspan=2, sticky="ew", padx=14, pady=(12, 0))
+    tk.Label(top, textvariable=status, bg=CARD, fg=FG, font=("Segoe UI", 11), anchor="w", wraplength=820, justify="left").pack(fill="x")
+    top.bind("<Configure>", lambda e: [w.configure(wraplength=max(e.width - 30, 200)) for w in top.winfo_children() if isinstance(w, tk.Label)])
 
     pair = card("Pair a new device")
     pin_var = tk.StringVar(value=state["pin"])
@@ -599,18 +618,22 @@ def main():
                      insertbackground=FG, relief="flat", justify="center")
     entry.pack(fill="x", pady=(0, 6), ipady=4)
 
-    saved_card = card("Saved devices (click to connect)")
+    saved_card = card("Saved devices (click to connect)", right, grow=True)
     listbox = tk.Listbox(saved_card, height=5, bg="#2a2a30", fg=FG, selectbackground=ACCENT, relief="flat",
                          font=("Segoe UI", 10), activestyle="none", exportselection=False)
-    listbox.pack(fill="x")
+    listbox.pack(fill="both", expand=True)
     ip_card = card("If a device is not found")
     hosts_var = tk.StringVar(value=config["hosts"])
     tk.Entry(ip_card, textvariable=hosts_var, bg="#33333a", fg=FG, insertbackground=FG, relief="flat").pack(fill="x", ipady=4)
     label(ip_card, "Other device's IP, separate several with spaces", 9, DIM).pack(fill="x")
 
-    files_card = card("Send files")
+    files_card = card("Send files", right)
     file_row = tk.Frame(files_card, bg=CARD)
     file_row.pack(fill="x")
+    bar = ttk.Progressbar(files_card, style="Bar.Horizontal.TProgressbar", maximum=100)
+    bar.pack(fill="x", pady=(10, 2))
+    bar_text = tk.StringVar(value="No transfer running")
+    tk.Label(files_card, textvariable=bar_text, bg=CARD, fg=DIM, font=("Segoe UI", 10), anchor="w", justify="left", wraplength=380).pack(fill="x")
 
     def send_files():
         from tkinter import filedialog
@@ -637,11 +660,11 @@ def main():
 
                 def progress(done, total, path=path, begin=begin):
                     speed = done / max(time.time() - begin, 0.1)
-                    events.put(("progress", f"Sending {os.path.basename(path)}  {done * 100 // max(total, 1)}%  {format_size(int(speed))}/s"))
+                    events.put(("progress", f"Sending {os.path.basename(path)}", done * 100 // max(total, 1), f"{format_size(done)} of {format_size(total)}  ·  {format_size(int(speed))}/s"))
                 with open(path, "rb", buffering=1 << 20) as src:
                     if core.send_file(target, os.path.basename(path), size, src, progress):
                         sent += 1
-            events.put(("status", f"Sent {sent} of {len(paths)} file(s)"))
+            events.put(("sent", f"Sent {sent} of {len(paths)} file(s)"))
         threading.Thread(target=work, daemon=True).start()
 
     def open_received():
@@ -656,7 +679,8 @@ def main():
 
     def toggle_startup():
         set_autostart(startup.get())
-    ttk.Checkbutton(root, text="Start with Windows (in the tray)", variable=startup, command=toggle_startup).pack(anchor="w", padx=16, pady=8)
+    ttk.Checkbutton(root, text="Start with Windows (in the tray)", variable=startup, command=toggle_startup).grid(
+        row=2, column=0, columnspan=2, sticky="w", padx=18, pady=8)
 
     tray = {"icon": None}
 
@@ -692,6 +716,8 @@ def main():
                         on_peer=lambda i, n, ip: events.put(("peer", i, n, ip)),
                         on_status=lambda s: events.put(("status", s)),
                         on_file_open=lambda f, n, size: FileSink(n),
+                        on_file_progress=lambda f, n, got, size, speed: events.put(
+                            ("progress", f"Receiving {n} from {f}", got * 100 // max(size, 1), f"{format_size(got)} of {format_size(size)}  ·  {format_size(int(speed))}/s")),
                         on_file_done=lambda f, n, size, ok, sink: events.put(("filedone", f, n, size, ok, sink.path)))
         try:
             core.start()
@@ -808,9 +834,12 @@ def main():
                 except Exception as e:
                     status.set(f"Could not copy the picture: {e}")
             elif kind == "progress":
-                status.set(event[1])
+                bar["value"] = event[2]
+                bar_text.set(f"{event[1]}\n{event[2]}%  ·  {event[3]}")
             elif kind == "filedone":
                 if event[4]:
+                    bar["value"] = 100
+                    bar_text.set(f"Received {event[2]}\n{format_size(event[3])} from {event[1]}")
                     toast(f"Received {event[2]} ({format_size(event[3])}) from {event[1]}")
                 else:
                     toast(f"Receiving {event[2]} failed")
@@ -818,6 +847,10 @@ def main():
                         os.remove(event[5])
                     except OSError:
                         pass
+            elif kind == "sent":
+                bar["value"] = 100 if "Sent 0" not in event[1] else 0
+                bar_text.set(event[1])
+                toast(event[1])
             elif kind == "peer":
                 save_device(event[1], event[2], event[3])
             elif kind == "status":

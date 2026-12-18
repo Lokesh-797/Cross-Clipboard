@@ -492,6 +492,7 @@ public class LatinIME extends InputMethodService implements
         CrossPrefs.load(this);
         CrossPrefs.loadLearned(this);
         CrossSync.restart(this);
+        helium314.keyboard.cross.CrossScreenshots.INSTANCE.restart(this);
         KeyboardIconsSet.Companion.getInstance().loadIcons(this);
         mRichImm = RichInputMethodManager.getInstance();
         AudioAndHapticFeedbackManager.init(this);
@@ -620,6 +621,7 @@ public class LatinIME extends InputMethodService implements
     @Override
     public void onDestroy() {
         CrossSync.stop(this);
+        helium314.keyboard.cross.CrossScreenshots.INSTANCE.stop(this);
         CrossPrefs.saveLearned(true);
         mClipboardHistoryManager.onDestroy();
         mDictionaryFacilitator.closeDictionaries();

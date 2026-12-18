@@ -1155,6 +1155,17 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
 
     public void onLongPressed() {
         sTimerProxy.cancelLongPressTimersOf(this);
+        if (CrossPrefs.getEditMode() && !CrossPrefs.getEditPaused()) {
+            // editor mode: a tap edits the key, a long press does what the key normally does
+            final Key held = getKey();
+            if (held != null) {
+                final int heldCode = held.getCode();
+                sListener.onCodeInput(heldCode, Constants.NOT_A_COORDINATE, Constants.NOT_A_COORDINATE, false);
+                cancelKeyTracking();
+                sListener.onReleaseKey(heldCode, false);
+            }
+            return;
+        }
         if (isShowingPopupKeysPanel()) {
             return;
         }
@@ -1267,6 +1278,10 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         sTimerProxy.cancelLongPressAlphaSymbolKeyTimer();
         if (sInGesture) return;
         if (key == null) return;
+        if (CrossPrefs.getEditMode() && !CrossPrefs.getEditPaused()) {
+            sTimerProxy.startLongPressTimerOf(this, 450);
+            return;
+        }
         if (!key.isLongPressEnabled()) return;
         // Caveat: Please note that isLongPressEnabled() can be true even if the current key
         // doesn't have its popup keys. (e.g. spacebar, globe key) If we are in the dragging finger

@@ -57,6 +57,14 @@ class CrossSyncActivity : CrossScreen() {
         }
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 2) {
+            if (CrossScreenshots.allowed(this)) CrossScreenshots.restart(this)
+            else { prefs().edit().putBoolean(CrossScreenshots.PREF, false).apply(); toast("Photo permission is needed"); rebuild() }
+        }
+    }
+
     override fun content() {
         val prefs = prefs()
         deviceViews.clear()
@@ -69,6 +77,13 @@ class CrossSyncActivity : CrossScreen() {
             }
             statusView = note(CrossSync.status)
             note("Text and screenshots are shared.")
+            toggle("Copy new screenshots automatically", prefs.getBoolean(CrossScreenshots.PREF, false)) {
+                prefs.edit().putBoolean(CrossScreenshots.PREF, it).apply()
+                if (it && !CrossScreenshots.allowed(this@CrossSyncActivity)) requestPermissions(arrayOf(CrossScreenshots.permission()), 2)
+                else CrossScreenshots.restart(this@CrossSyncActivity)
+            }
+            note("Each screenshot you take is put on the clipboard, saved in the clipboard history and sent to your other devices. " +
+                    "Needs permission to see photos.")
         }
 
         card("Pair a new device") {

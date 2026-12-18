@@ -36,17 +36,29 @@ object CrossPrefs {
     /** Space between keys: sideways in dp, up and down in percent of the key height. */
     @Volatile @JvmStatic var gapH = 1; private set
     @Volatile @JvmStatic var gapV = 5; private set
-    class KeySize(val width: Int, val height: Int) // percent
+    class KeySize(val width: Int, val height: Int, val gapH: Int = -1, val gapV: Int = -1) // percent; gaps -1 = same as all keys
     @Volatile private var sizes: Map<String, KeySize> = emptyMap()
 
     @JvmStatic fun widthScale(name: String?): Float = (if (name == null) null else sizes[name])?.width?.div(100f) ?: 1f
     @JvmStatic fun heightScale(name: String?): Float = (if (name == null) null else sizes[name])?.height?.div(100f) ?: 1f
     fun size(name: String): KeySize = sizes[name] ?: KeySize(100, 100)
 
-    fun setSize(context: Context, name: String, width: Int, height: Int) {
+    @JvmStatic fun gapHFor(name: String?): Int = (if (name == null) null else sizes[name])?.gapH?.takeIf { it >= 0 } ?: gapH
+    @JvmStatic fun gapVFor(name: String?): Int = (if (name == null) null else sizes[name])?.gapV?.takeIf { it >= 0 } ?: gapV
+
+    fun setSize(context: Context, name: String, width: Int, height: Int) = store(context, name, width, height, size(name).gapH, size(name).gapV)
+
+    /** Gap of one key only. */
+    fun setKeyGap(context: Context, name: String, horizontal: Int, vertical: Int) =
+        store(context, name, size(name).width, size(name).height,
+            if (horizontal < 0) -1 else horizontal.coerceIn(0, 12), if (vertical < 0) -1 else vertical.coerceIn(0, 30))
+
+    private fun store(context: Context, name: String, width: Int, height: Int, gh: Int, gv: Int) {
         val map = sizes.toMutableMap()
-        if (width == 100 && height == 100) map.remove(name) else map[name] = KeySize(width.coerceIn(40, 250), height.coerceIn(40, 130))
-        context.prefs().edit().putString(KEY_SIZES, map.entries.joinToString("\n") { "${it.key}\t${it.value.width}\t${it.value.height}" }).apply()
+        if (width == 100 && height == 100 && gh < 0 && gv < 0) map.remove(name)
+        else map[name] = KeySize(width.coerceIn(50, 300), height.coerceIn(40, 130), gh, gv)
+        context.prefs().edit().putString(KEY_SIZES, map.entries.joinToString("\n") {
+            "${it.key}\t${it.value.width}\t${it.value.height}\t${it.value.gapH}\t${it.value.gapV}" }).apply()
         load(context)
     }
 
@@ -109,7 +121,8 @@ object CrossPrefs {
         gapV = p.getInt(GAP_V, 5)
         sizes = (p.getString(KEY_SIZES, "") ?: "").lines().mapNotNull { line ->
             val f = line.split('\t')
-            if (f.size != 3) null else f[0] to KeySize(f[1].toIntOrNull() ?: 100, f[2].toIntOrNull() ?: 100)
+            if (f.size < 3) null else f[0] to KeySize(f[1].toIntOrNull() ?: 100, f[2].toIntOrNull() ?: 100,
+                f.getOrNull(3)?.toIntOrNull() ?: -1, f.getOrNull(4)?.toIntOrNull() ?: -1)
         }.toMap()
         keyMap = (p.getString(KEY_MAP, "") ?: "").lines().mapNotNull { line ->
             val f = line.split('\t')

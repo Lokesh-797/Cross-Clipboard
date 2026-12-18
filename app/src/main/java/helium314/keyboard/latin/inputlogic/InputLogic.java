@@ -1423,6 +1423,12 @@ public final class InputLogic {
     }
 
     private void restartSuggestionsAfterDelete(InputTransaction inputTransaction) {
+        // Re-opening the word next to the cursor as composing text makes some apps (Samsung, browsers,
+        // chat apps) put back letters that were just deleted, so after a delete we only reset the strip.
+        if (true) {
+            mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
+            return;
+        }
         if (mConnection.hasSlowInputConnection()) {
             mSuggestionStripViewAccessor.setNeutralSuggestionStrip();
         } else if (inputTransaction.getSettingsValues().needsToLookupSuggestions()

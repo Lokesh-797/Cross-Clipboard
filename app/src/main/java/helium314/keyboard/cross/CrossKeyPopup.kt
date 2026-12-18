@@ -87,8 +87,9 @@ class CrossKeyPopup(private val anchor: View) {
     private fun place(keyboardTop: Int) {
         val width = anchor.width
         box.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
-        val height = minOf(box.measuredHeight + dp(4), (keyboardTop - dp(30)).coerceAtLeast(dp(120)))
-        window.update(0, (keyboardTop - height).coerceAtLeast(0), width, height)
+        val lift = dp(70) // keep clear of the number row and the toolbar above the keyboard
+        val height = minOf(box.measuredHeight + dp(4), (keyboardTop - lift - dp(30)).coerceAtLeast(dp(120)))
+        window.update(0, (keyboardTop - lift - height).coerceAtLeast(0), width, height)
     }
 
     // ---- typing into the key by tapping the keyboard ----
@@ -134,6 +135,7 @@ class CrossKeyPopup(private val anchor: View) {
         val t = target ?: return
         CrossPrefs.setKeyColor(context, t.name, 0, 0)
         CrossPrefs.setSize(context, t.name, 100, 100)
+        CrossPrefs.setKeyGap(context, t.name, -1, -1)
         if (t.kind == "map") CrossPrefs.setMapped(context, t.group, t.original, null)
         dismiss()
         refresh()
@@ -185,14 +187,17 @@ class CrossKeyPopup(private val anchor: View) {
         }
 
         val size = CrossPrefs.size(t.name)
-        box.addView(stepper("Width", "${size.width}%", { CrossPrefs.setSize(context, t.name, size.width - 10, size.height); refresh() },
-            { CrossPrefs.setSize(context, t.name, size.width + 10, size.height); refresh() }))
+        box.addView(stepper("Width", "${size.width}%", { CrossPrefs.setSize(context, t.name, size.width - 25, size.height); refresh() },
+            { CrossPrefs.setSize(context, t.name, size.width + 25, size.height); refresh() }))
         box.addView(stepper("Height", "${size.height}%", { CrossPrefs.setSize(context, t.name, size.width, size.height - 10); refresh() },
             { CrossPrefs.setSize(context, t.name, size.width, size.height + 10); refresh() }))
-        box.addView(stepper("Gap side", "${CrossPrefs.gapH}", { CrossPrefs.setGap(context, CrossPrefs.gapH - 1, CrossPrefs.gapV); refresh() },
-            { CrossPrefs.setGap(context, CrossPrefs.gapH + 1, CrossPrefs.gapV); refresh() }))
-        box.addView(stepper("Gap up/down", "${CrossPrefs.gapV}", { CrossPrefs.setGap(context, CrossPrefs.gapH, CrossPrefs.gapV - 2); refresh() },
-            { CrossPrefs.setGap(context, CrossPrefs.gapH, CrossPrefs.gapV + 2); refresh() }))
+        val gh = CrossPrefs.gapHFor(t.name)
+        val gv = CrossPrefs.gapVFor(t.name)
+        box.addView(stepper("Gap side", "$gh", { CrossPrefs.setKeyGap(context, t.name, gh - 1, gv); refresh() },
+            { CrossPrefs.setKeyGap(context, t.name, gh + 1, gv); refresh() }))
+        box.addView(stepper("Gap up/down", "$gv", { CrossPrefs.setKeyGap(context, t.name, gh, gv - 2); refresh() },
+            { CrossPrefs.setKeyGap(context, t.name, gh, gv + 2); refresh() }))
+        box.addView(label("Width, height and gaps change this key only. Long press a key to use it (e.g. !#1) while editing.", 11f, 0xFFA2A2AB.toInt()))
 
         val custom = CrossPrefs.keyColor(t.name)
         box.addView(label("Key colour", 12f, 0xFFA2A2AB.toInt()))

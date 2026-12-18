@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 
@@ -16,11 +17,20 @@ class CrossFilesActivity : CrossScreen() {
     private var selected: String? = null
     private val pending = mutableListOf<Uri>()
     private var progress: TextView? = null
+    private var detail: TextView? = null
+    private var bar: ProgressBar? = null
     private var log: TextView? = null
     private val ticker = object : Runnable {
         override fun run() {
+            val pct = CrossSync.transferPercent
             progress?.text = CrossSync.transfer.ifEmpty { "No transfer running" }
-            log?.text = CrossSync.fileLog.takeLast(8).reversed().joinToString("\n").ifEmpty { "Nothing yet" }
+            detail?.text = CrossSync.transferDetail
+            bar?.apply {
+                visibility = if (pct == -1) android.view.View.GONE else android.view.View.VISIBLE
+                isIndeterminate = pct == -2
+                if (pct >= 0) progress = pct
+            }
+            log?.text = CrossSync.fileLog.takeLast(8).reversed().joinToString("\n").ifEmpty { "Finished transfers appear here" }
             handler.postDelayed(this, 500)
         }
     }
@@ -94,6 +104,16 @@ class CrossFilesActivity : CrossScreen() {
         }
         card("Progress") {
             progress = text("No transfer running", 15f)
+            detail = note("")
+            bar = ProgressBar(this@CrossFilesActivity, null, android.R.attr.progressBarStyleHorizontal).apply {
+                max = 100
+                visibility = android.view.View.GONE
+                progressTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+                indeterminateTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+            }
+            addView(bar, android.widget.LinearLayout.LayoutParams(-1, dp(10)).apply { topMargin = dp(10) })
+        }
+        card("Recent") {
             log = note("")
         }
     }
