@@ -1,0 +1,39 @@
+; Builds CrossClipboard-Setup.exe from the PyInstaller folder dist\CrossClipboard
+[Setup]
+AppId={{8E0C7F54-2B4A-4B8E-9D55-3C1D7A6F1A11}
+AppName=Cross Clipboard
+AppVersion=2.0
+AppPublisher=Cross Clipboard
+DefaultDirName={autopf}\Cross Clipboard
+DefaultGroupName=Cross Clipboard
+OutputDir=..\installer
+OutputBaseFilename=CrossClipboard-Setup
+Compression=lzma2
+SolidCompression=yes
+PrivilegesRequired=admin
+UninstallDisplayIcon={app}\CrossClipboard.exe
+AppMutex=CrossClipboardSingleInstance
+CloseApplications=force
+WizardStyle=modern
+DisableProgramGroupPage=yes
+
+[Tasks]
+Name: "autostart"; Description: "Start with Windows (runs quietly in the tray)"
+Name: "desktopicon"; Description: "Create a desktop shortcut"
+
+[Files]
+Source: "..\dist\CrossClipboard\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+
+[Icons]
+Name: "{group}\Cross Clipboard"; Filename: "{app}\CrossClipboard.exe"
+Name: "{autodesktop}\Cross Clipboard"; Filename: "{app}\CrossClipboard.exe"; Tasks: desktopicon
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "CrossClipboard"; ValueData: """{app}\CrossClipboard.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
+
+[Run]
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Cross Clipboard"" dir=in action=allow program=""{app}\CrossClipboard.exe"" profile=any"; Flags: runhidden
+Filename: "{app}\CrossClipboard.exe"; Description: "Start Cross Clipboard"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Cross Clipboard"""; Flags: runhidden

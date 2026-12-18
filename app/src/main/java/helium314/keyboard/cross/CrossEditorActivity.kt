@@ -60,9 +60,10 @@ class CrossEditorActivity : CrossScreen() {
         card("Edit on the keyboard") {
             toggle("Editor mode", CrossPrefs.editMode) {
                 CrossPrefs.setEditMode(this@CrossEditorActivity, it)
+                if (!it) CrossEdit.close()
             }
-            note("While this is on, tapping any key of the real keyboard opens that key for editing instead of typing. " +
-                    "Turn it off here or on the edit screen when you are done.")
+            note("While this is on, tapping any key of the real keyboard opens a small editor above the keyboard instead of typing. " +
+                    "Size, gap, colours and what the key types can be changed there and you see the result at once. Turn it off here or with Done.")
         }
         card("Keys") {
             entry("ABC keys", "Letters and number row") { open(ABC) }

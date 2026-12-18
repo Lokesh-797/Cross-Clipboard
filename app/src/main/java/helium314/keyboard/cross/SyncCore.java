@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package helium314.keyboard.cross;
 
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
@@ -49,13 +52,17 @@ public final class SyncCore {
     private static final int MAX_DATA = 28 * 1024 * 1024;
     private static final long MAX_AGE_MS = 15 * 60 * 1000;
     private static final long PEER_TTL_MS = 60 * 1000;
-    private static final byte HELLO = 1, CLIP = 2, PAIR_REQ = 3, PAIR_OK = 4, IMAGE = 5;
+    private static final byte HELLO = 1, CLIP = 2, PAIR_REQ = 3, PAIR_OK = 4, IMAGE = 5, FILE = 6;
+    private static final int CHUNK = 1024 * 1024;
     private static final SecureRandom RANDOM = new SecureRandom();
 
     public interface Listener {
         void onClip(String fromName, String text);
         void onImage(String fromName, String mime, byte[] data);
         void onPeer(String id, String name, String ip);
+        /** Where to write a file that is coming in, or null to refuse it. */
+        OutputStream openFile(String fromName, String name, long size);
+        void fileDone(String fromName, String name, long size, boolean ok, OutputStream stream);
         void onStatus(String status);
     }
 
@@ -152,13 +159,18 @@ public final class SyncCore {
 
     private static byte[] seal(byte[] key, byte type, String device, String name, int port, String text, byte[] data)
             throws IOException, GeneralSecurityException {
-        ByteArrayOutputStream plain = new ByteArrayOutputStream();
-        DataOutputStream out = new DataOutputStream(plain);
         byte[] id = new byte[8];
         RANDOM.nextBytes(id);
+        return seal(key, type, toHex(id), device, name, port, text, data);
+    }
+
+    private static byte[] seal(byte[] key, byte type, String msgId, String device, String name, int port, String text, byte[] data)
+            throws IOException, GeneralSecurityException {
+        ByteArrayOutputStream plain = new ByteArrayOutputStream();
+        DataOutputStream out = new DataOutputStream(plain);
         out.writeByte(type);
         out.writeLong(System.currentTimeMillis());
-        writeString(out, toHex(id));
+        writeString(out, msgId);
         writeString(out, device);
         writeString(out, name);
         out.writeShort(port);
@@ -434,7 +446,114 @@ public final class SyncCore {
             if (m == null) return;
             if (m.type == CLIP) { remember(m, s.getInetAddress()); listener.onClip(m.name, m.text); }
             else if (m.type == IMAGE) { remember(m, s.getInetAddress()); listener.onImage(m.name, m.text, m.data); }
+            else if (m.type == FILE) { remember(m, s.getInetAddress()); receiveFile(s, in, m); }
         } catch (IOException ignored) {
+        }
+    }
+
+    // ---- files: header packet, then 1 MiB chunks, each AES-GCM sealed with a key made for this transfer ----
+
+    private byte[] fileKey(String msgId) throws GeneralSecurityException {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(keyBytes, "HmacSHA256"));
+        return mac.doFinal(("crossclip-file-v2" + msgId).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static byte[] chunkNonce(long counter) {
+        byte[] n = new byte[12];
+        for (int i = 0; i < 8; i++) n[11 - i] = (byte) (counter >>> (8 * i));
+        return n;
+    }
+
+    static String cleanName(String name) {
+        String n = name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1)
+                .replaceAll("[\\p{Cntrl}:*?\"<>|]", "_").trim();
+        if (n.length() > 120) n = n.substring(n.length() - 120);
+        return n.isEmpty() || n.equals(".") || n.equals("..") ? "file" : n;
+    }
+
+    private void receiveFile(Socket socket, DataInputStream in, Message m) {
+        long size = -1;
+        String name = "file";
+        OutputStream out = null;
+        boolean ok = false;
+        try {
+            int tab = m.text.indexOf('\t');
+            size = Long.parseLong(m.text.substring(0, tab));
+            name = cleanName(m.text.substring(tab + 1));
+            if (size < 0) return;
+            out = listener.openFile(m.name, name, size);
+            if (out == null) return;
+            socket.setSoTimeout(30000);
+            socket.setReceiveBufferSize(1 << 20);
+            SecretKeySpec fk = new SecretKeySpec(fileKey(m.id), "AES");
+            long counter = 0, got = 0;
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            byte[] buffer = new byte[CHUNK + 16];
+            while (true) {
+                int length = in.readInt();
+                if (length == 0) break;
+                if (length < 16 || length > CHUNK + 16) throw new IOException("bad chunk");
+                in.readFully(buffer, 0, length);
+                cipher.init(Cipher.DECRYPT_MODE, fk, new GCMParameterSpec(128, chunkNonce(counter++)));
+                byte[] plain = cipher.doFinal(buffer, 0, length);
+                out.write(plain);
+                got += plain.length;
+                if (got > size) throw new IOException("too much data");
+            }
+            ok = got == size;
+            socket.getOutputStream().write(ok ? 1 : 0);
+            socket.getOutputStream().flush();
+        } catch (Exception e) {
+            listener.onStatus("File receive failed: " + e.getMessage());
+        } finally {
+            if (out != null) listener.fileDone(m.name, name, size, ok, out);
+        }
+    }
+
+    public interface Progress { void onProgress(long done, long total); }
+
+    /** Sends one file to a device and waits for its confirmation. Call off the main thread. */
+    public boolean sendFile(String ip, String name, long size, InputStream src, Progress progress) {
+        int targetPort = port;
+        for (Peer p : peerList()) if (p.ip.equals(ip)) targetPort = p.port;
+        try (Socket socket = new Socket()) {
+            socket.setSendBufferSize(1 << 20);
+            socket.connect(new InetSocketAddress(ip, targetPort), 4000);
+            socket.setSoTimeout(60000);
+            byte[] idBytes = new byte[8];
+            RANDOM.nextBytes(idBytes);
+            String msgId = toHex(idBytes);
+            byte[] header = seal(keyBytes, FILE, msgId, deviceId, deviceName, port, size + "\t" + name, new byte[0]);
+            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), 1 << 16));
+            out.writeInt(header.length);
+            out.write(header);
+            SecretKeySpec fk = new SecretKeySpec(fileKey(msgId), "AES");
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            byte[] block = new byte[CHUNK];
+            long counter = 0, sent = 0;
+            while (true) {
+                int filled = 0;
+                while (filled < CHUNK) {
+                    int n = src.read(block, filled, CHUNK - filled);
+                    if (n < 0) break;
+                    filled += n;
+                }
+                if (filled == 0) break;
+                cipher.init(Cipher.ENCRYPT_MODE, fk, new GCMParameterSpec(128, chunkNonce(counter++)));
+                byte[] sealed = cipher.doFinal(block, 0, filled);
+                out.writeInt(sealed.length);
+                out.write(sealed);
+                sent += filled;
+                if (progress != null) progress.onProgress(sent, size);
+                if (filled < CHUNK) break;
+            }
+            out.writeInt(0);
+            out.flush();
+            return socket.getInputStream().read() == 1;
+        } catch (Exception e) {
+            listener.onStatus("File send failed: " + e.getMessage());
+            return false;
         }
     }
 

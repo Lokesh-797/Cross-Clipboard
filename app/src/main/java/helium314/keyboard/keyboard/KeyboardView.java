@@ -417,8 +417,9 @@ public class KeyboardView extends View {
         if (key.isPressed()) color = ColorUtils.blendARGB(color, 0xFFFFFFFF, 0.2f);
         mOneUiPaint.setColor(color);
         final float density = getResources().getDisplayMetrics().density;
-        final float insetX = density * 0.5f;
-        final float insetY = key.getHeight() * 0.025f;
+        final float heightScale = CrossPrefs.heightScale(colorName(key));
+        final float insetX = density * CrossPrefs.getGapH() / 2f;
+        final float insetY = key.getHeight() * (CrossPrefs.getGapV() / 200f + (1f - heightScale) / 2f);
         final String style = mColors.getThemeStyle();
         final int chosen = CrossPrefs.getRadius();
         final float radius = density * (chosen >= 0 ? chosen

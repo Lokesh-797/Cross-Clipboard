@@ -11,9 +11,19 @@ joined = crossclip.join(pin, "py-device", "PC", ["127.0.0.1"], port + 10, 10)
 assert joined and len(joined[0]) == 32 and joined[1] == "Java phone", joined
 print("PAIRING OK")
 got = queue.Queue()
+received, done = {}, {}
+
+
+class Sink:
+    def __init__(self, buf): self.buf = buf
+    def write(self, b): self.buf += b
+    def close(self): pass
+
 core = crossclip.SyncCore(joined[0], "py-device", "PC", port=port + 1, hosts=[],
                           on_clip=lambda n, t: got.put((n, "text", t)), on_image=lambda n, m, d: got.put((n, "image", d)),
-                          on_status=lambda s: print("py status:", s))
+                          on_status=lambda s: print("py status:", s),
+                          on_file_open=lambda f, n, size: (received.__setitem__(n, bytearray()) or Sink(received[n])),
+                          on_file_done=lambda f, n, size, ok, sink: done.__setitem__(n, ok))
 core.start()
 core.peers["java"] = ("Java phone", "127.0.0.1", port, time.time())
 wrong = crossclip.SyncCore(os.urandom(32), "x", "x", port=port + 2)
@@ -26,4 +36,12 @@ name, kind, text = got.get(timeout=10)
 assert name == "Java phone" and text == "reply: नमस्ते 👋\nline two", (name, text)
 name, kind, data = got.get(timeout=10)
 assert kind == "image" and len(data) == 200000, (kind, len(data))
+data = bytes((i * 31 + 7) & 255 for i in range(3_300_000))
+import io
+assert core.send_file("127.0.0.1", "incoming.bin", len(data), io.BytesIO(data)), "python sends file"
+for _ in range(100):
+    if "from-java.bin" in done:
+        break
+    time.sleep(0.1)
+assert done.get("from-java.bin") is True and len(received["from-java.bin"]) == 5_500_000, done
 print("PYTHON OK")

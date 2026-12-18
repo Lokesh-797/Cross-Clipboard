@@ -14,6 +14,9 @@ object CrossPrefs {
     const val COLOR_ACTION = "cross_color_action"
     const val KEY_MAP = "cross_key_map"
     const val EDIT_MODE = "cross_edit_mode"
+    const val KEY_SIZES = "cross_key_sizes"
+    const val GAP_H = "cross_gap_h"
+    const val GAP_V = "cross_gap_v"
     const val GROUP_ABC = "abc"
     const val GROUP_NUMPAD = "np"
     const val KEY_COLORS = "cross_key_colors"
@@ -30,6 +33,27 @@ object CrossPrefs {
     @Volatile @JvmStatic var numbers = 0xFF005C25.toInt(); private set
     @Volatile @JvmStatic var text = 0; private set
     @Volatile private var action = 0
+    /** Space between keys: sideways in dp, up and down in percent of the key height. */
+    @Volatile @JvmStatic var gapH = 1; private set
+    @Volatile @JvmStatic var gapV = 5; private set
+    class KeySize(val width: Int, val height: Int) // percent
+    @Volatile private var sizes: Map<String, KeySize> = emptyMap()
+
+    @JvmStatic fun widthScale(name: String?): Float = (if (name == null) null else sizes[name])?.width?.div(100f) ?: 1f
+    @JvmStatic fun heightScale(name: String?): Float = (if (name == null) null else sizes[name])?.height?.div(100f) ?: 1f
+    fun size(name: String): KeySize = sizes[name] ?: KeySize(100, 100)
+
+    fun setSize(context: Context, name: String, width: Int, height: Int) {
+        val map = sizes.toMutableMap()
+        if (width == 100 && height == 100) map.remove(name) else map[name] = KeySize(width.coerceIn(40, 250), height.coerceIn(40, 130))
+        context.prefs().edit().putString(KEY_SIZES, map.entries.joinToString("\n") { "${it.key}\t${it.value.width}\t${it.value.height}" }).apply()
+        load(context)
+    }
+
+    fun setGap(context: Context, horizontal: Int, vertical: Int) {
+        context.prefs().edit().putInt(GAP_H, horizontal.coerceIn(0, 12)).putInt(GAP_V, vertical.coerceIn(0, 30)).apply()
+        load(context)
+    }
     /** Editor mode: taps on the keyboard edit the key instead of typing. */
     @Volatile @JvmStatic var editMode = false; private set
     /** True while one of our own screens is open, so text can be typed there. */
@@ -42,7 +66,7 @@ object CrossPrefs {
 
     /** The key that was changed to type [output], or [output] itself. */
     fun originalOf(group: String, output: String): String =
-        keyMap.entries.firstOrNull { it.key.startsWith("$group\t") && it.value == output }?.key?.substringAfter('\t') ?: output
+        keyMap.entries.firstOrNull { it.key.startsWith("$group\t") && it.value.equals(output, true) }?.key?.substringAfter('\t') ?: output
     @Volatile private var keyMap: Map<String, String> = emptyMap()
     /** Enter key colour, follows the function keys unless chosen separately. */
     @JvmStatic fun action(): Int = if (action != 0) action else functional
@@ -81,6 +105,12 @@ object CrossPrefs {
         text = p.getInt(COLOR_TEXT, 0)
         action = p.getInt(COLOR_ACTION, 0)
         editMode = p.getBoolean(EDIT_MODE, false)
+        gapH = p.getInt(GAP_H, 1)
+        gapV = p.getInt(GAP_V, 5)
+        sizes = (p.getString(KEY_SIZES, "") ?: "").lines().mapNotNull { line ->
+            val f = line.split('\t')
+            if (f.size != 3) null else f[0] to KeySize(f[1].toIntOrNull() ?: 100, f[2].toIntOrNull() ?: 100)
+        }.toMap()
         keyMap = (p.getString(KEY_MAP, "") ?: "").lines().mapNotNull { line ->
             val f = line.split('\t')
             if (f.size != 3) null else "${f[0]}\t${f[1]}" to f[2]

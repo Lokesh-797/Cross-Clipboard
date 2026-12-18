@@ -21,6 +21,8 @@ public class InteropTest {
 
         java.util.concurrent.LinkedBlockingQueue<String> got = new java.util.concurrent.LinkedBlockingQueue<>();
         int port = Integer.parseInt(args[1]);
+        java.util.Map<String, java.io.ByteArrayOutputStream> files = new java.util.concurrent.ConcurrentHashMap<>();
+        java.util.Map<String, Boolean> fileOk = new java.util.concurrent.ConcurrentHashMap<>();
         byte[] key = SyncCore.newKey();
         java.util.concurrent.atomic.AtomicBoolean paired = new java.util.concurrent.atomic.AtomicBoolean();
         SyncCore.PairHost host = new SyncCore.PairHost(args[0], key, "java-device", "Java phone", port, port + 10,
@@ -34,6 +36,8 @@ public class InteropTest {
             public void onClip(String from, String text) { got.add(text); }
             public void onImage(String from, String mime, byte[] data) { got.add("image:" + mime + ":" + data.length); }
             public void onPeer(String id, String name, String ip) { }
+            public java.io.OutputStream openFile(String from, String name, long size) { files.put(name, new java.io.ByteArrayOutputStream()); return files.get(name); }
+            public void fileDone(String from, String name, long size, boolean ok, java.io.OutputStream s) { fileOk.put(name, ok); }
             public void onStatus(String s) { System.out.println("java status: " + s); }
         });
         core.start();
@@ -47,10 +51,22 @@ public class InteropTest {
         core.sendImage("image/png", picture);
         Thread.sleep(3000);
         check(paired.get(), "pairing happened");
+        byte[] big = new byte[5_500_000];
+        new java.util.Random(7).nextBytes(big);
+        boolean sentOk = core.sendFile("127.0.0.1", "from-java.bin", big.length, new java.io.ByteArrayInputStream(big), null);
+        check(sentOk, "java sends file");
+        Thread.sleep(500);
+        check(files.get("incoming.bin") != null && java.util.Arrays.equals(files.get("incoming.bin").toByteArray(), pyFile()) && Boolean.TRUE.equals(fileOk.get("incoming.bin")), "java received python file");
         host.stop();
         core.stop();
         System.out.println("JAVA OK");
         System.exit(0);
     }
     static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
+
+    static byte[] pyFile() {
+        byte[] b = new byte[3_300_000];
+        for (int i = 0; i < b.length; i++) b[i] = (byte) (i * 31 + 7);
+        return b;
+    }
 }

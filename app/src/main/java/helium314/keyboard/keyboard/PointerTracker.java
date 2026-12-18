@@ -1322,7 +1322,7 @@ public final class PointerTracker implements PointerTrackerQueue.Element,
         final int code = key.getCode();
         if (CrossPrefs.getEditMode() && !CrossPrefs.getEditPaused() && mKeyboard != null
                 && sDrawingProxy instanceof android.view.View
-                && CrossEdit.INSTANCE.tapped(((android.view.View) sDrawingProxy).getContext(), mKeyboard, key)) {
+                && CrossEdit.INSTANCE.tapped((android.view.View) sDrawingProxy, mKeyboard, key)) {
             callListenerOnCancelInput();
             return;
         }

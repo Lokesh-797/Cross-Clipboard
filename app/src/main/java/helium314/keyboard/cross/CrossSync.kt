@@ -3,7 +3,15 @@ package helium314.keyboard.cross
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import android.provider.OpenableColumns
+import android.widget.Toast
+import java.io.OutputStream
+import java.util.concurrent.CopyOnWriteArrayList
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -40,6 +48,12 @@ object CrossSync {
     private var lastText: String? = null
     private var lastImage: String? = null
     private val main = Handler(Looper.getMainLooper())
+
+    /** Finished transfers, newest last, and the one running now. */
+    val fileLog = CopyOnWriteArrayList<String>()
+    @Volatile var transfer = ""; private set
+    private class Incoming(val uri: Uri?, val file: File?, val stream: OutputStream)
+    private val incoming = HashMap<OutputStream, Incoming>()
 
     @Volatile var status = "Off"; private set
     @Volatile var pin = ""; private set
@@ -170,6 +184,9 @@ object CrossSync {
                     override fun onImage(fromName: String, mime: String, data: ByteArray) { main.post { receiveImage(app, fromName, mime, data) } }
                     override fun onPeer(id: String, name: String, ip: String) { saveDevice(app, id, name, ip); main.post { onChange?.invoke() } }
                     override fun onStatus(message: String) { status = message; Log.i(TAG, message) }
+                    override fun openFile(from: String, name: String, size: Long): OutputStream? = openIncoming(app, name)
+                    override fun fileDone(from: String, name: String, size: Long, ok: Boolean, stream: OutputStream) =
+                        finishIncoming(app, from, name, size, ok, stream)
                 })
                 started.start()
                 main.post { attach(app, started) }
@@ -204,6 +221,89 @@ object CrossSync {
         status = "Off"
     }
 
+    // ---- files ----
+
+    private fun openIncoming(context: Context, name: String): OutputStream? = try {
+        transfer = "Receiving $name"
+        val item = if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/CrossClipboard")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+            Incoming(uri, null, java.io.BufferedOutputStream(context.contentResolver.openOutputStream(uri)!!, 1 shl 20))
+        } else {
+            val folder = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "CrossClipboard").apply { mkdirs() }
+            val file = File(folder, name)
+            Incoming(null, file, java.io.BufferedOutputStream(file.outputStream(), 1 shl 20))
+        }
+        synchronized(incoming) { incoming[item.stream] = item }
+        item.stream
+    } catch (e: Exception) {
+        Log.w(TAG, "cannot store incoming file", e)
+        null
+    }
+
+    private fun finishIncoming(context: Context, from: String, name: String, size: Long, ok: Boolean, stream: OutputStream) {
+        val item = synchronized(incoming) { incoming.remove(stream) } ?: return
+        try { stream.close() } catch (e: Exception) { }
+        try {
+            if (item.uri != null) {
+                if (ok) context.contentResolver.update(item.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                else context.contentResolver.delete(item.uri, null, null)
+            } else if (!ok) item.file?.delete()
+        } catch (e: Exception) { Log.w(TAG, "could not finish file", e) }
+        transfer = ""
+        val text = if (ok) "Received $name (${formatSize(size)}) from $from, saved in Downloads/CrossClipboard" else "Receiving $name failed"
+        fileLog.add(text)
+        status = text
+        main.post { Toast.makeText(context, text, Toast.LENGTH_LONG).show(); onChange?.invoke() }
+    }
+
+    fun formatSize(bytes: Long): String = when {
+        bytes >= 1L shl 30 -> "%.1f GB".format(bytes / 1073741824.0)
+        bytes >= 1L shl 20 -> "%.1f MB".format(bytes / 1048576.0)
+        else -> "%d KB".format(bytes / 1024)
+    }
+
+    /** Sends the files one after the other to a device. [done] gets a summary on the main thread. */
+    fun sendFiles(context: Context, device: Saved, uris: List<Uri>, done: (String) -> Unit) {
+        val running = core
+        val app = context.applicationContext
+        if (running == null) { done("Switch sync on first"); return }
+        Thread {
+            var sent = 0
+            for (uri in uris) {
+                var name = uri.lastPathSegment ?: "file"
+                var size = -1L
+                try {
+                    app.contentResolver.query(uri, null, null, null, null)?.use {
+                        if (it.moveToFirst()) {
+                            it.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { i -> i >= 0 }?.let { i -> name = it.getString(i) }
+                            it.getColumnIndex(OpenableColumns.SIZE).takeIf { i -> i >= 0 }?.let { i -> size = it.getLong(i) }
+                        }
+                    }
+                    val stream = app.contentResolver.openInputStream(uri) ?: continue
+                    if (size < 0) size = app.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
+                    val begin = System.currentTimeMillis()
+                    stream.use {
+                        val ok = running.sendFile(device.ip, name, size, it) { doneBytes, total ->
+                            val seconds = ((System.currentTimeMillis() - begin) / 1000.0).coerceAtLeast(0.1)
+                            transfer = "Sending $name  ${if (total > 0) doneBytes * 100 / total else 0}%  ${formatSize((doneBytes / seconds).toLong())}/s"
+                        }
+                        if (ok) sent++
+                        fileLog.add(if (ok) "Sent $name (${formatSize(size)}) to ${device.name}" else "Sending $name to ${device.name} failed")
+                    }
+                } catch (e: Exception) {
+                    fileLog.add("Sending $name failed: ${e.message}")
+                }
+            }
+            transfer = ""
+            main.post { done("Sent $sent of ${uris.size} to ${device.name}") }
+        }.start()
+    }
+
     private fun sha(data: ByteArray) = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
 
     private fun send(context: Context, clipboard: ClipboardManager) {
@@ -211,19 +311,24 @@ object CrossSync {
             val clip = clipboard.primaryClip ?: return
             if (clip.description?.extras?.getBoolean(SENSITIVE) == true) return // passwords stay on this device
             val item = clip.getItemAt(0) ?: return
-            val mime = clip.description?.takeIf { it.mimeTypeCount > 0 }?.getMimeType(0) ?: ""
             val uri = item.uri
+            val description = clip.description
+            val mime = (0 until (description?.mimeTypeCount ?: 0)).map { description!!.getMimeType(it) }.firstOrNull { it.startsWith("image/") }
+                ?: uri?.let { try { context.contentResolver.getType(it) } catch (e: Exception) { null } }?.takeIf { it.startsWith("image/") }
+                ?: ""
             if (mime.startsWith("image/") && uri != null) {
                 Thread {
                     try {
                         val data = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@Thread
-                        if (data.isEmpty() || data.size > MAX_IMAGE) return@Thread
+                        if (data.isEmpty() || data.size > MAX_IMAGE) { status = "Picture too big to share"; return@Thread }
                         val hash = sha(data)
                         if (hash == lastImage) return@Thread
                         lastImage = hash
                         lastText = null
                         core?.sendImage(mime, data)
+                        status = "Picture sent (${formatSize(data.size.toLong())})"
                     } catch (e: Exception) {
+                        status = "Could not read the picture: ${e.message}"
                         Log.w(TAG, "could not read picture", e)
                     }
                 }.start()

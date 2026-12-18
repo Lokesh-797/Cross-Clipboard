@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Cross Clipboard for Windows. Protocol v2 is the same as SyncCore.java in the Android app."""
-import hashlib, io, json, os, queue, secrets, shutil, socket, struct, subprocess, sys, threading, time, uuid
+import hashlib, hmac, io, json, os, queue, secrets, shutil, socket, struct, subprocess, sys, threading, time, uuid
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -9,7 +9,8 @@ MAX_PACKET = 32 * 1024 * 1024
 MAX_DATA = 28 * 1024 * 1024
 MAX_AGE_MS = 15 * 60 * 1000
 PEER_TTL = 60
-HELLO, CLIP, PAIR_REQ, PAIR_OK, IMAGE = 1, 2, 3, 4, 5
+HELLO, CLIP, PAIR_REQ, PAIR_OK, IMAGE, FILE = 1, 2, 3, 4, 5, 6
+CHUNK = 1024 * 1024
 
 
 def new_pin():
@@ -21,10 +22,10 @@ def pin_key(pin):
     return hashlib.pbkdf2_hmac("sha256", clean.encode(), b"crossclip-pair-v2", 100_000, 32)
 
 
-def seal(key, kind, device, name, port, text="", data=b""):
+def seal(key, kind, device, name, port, text="", data=b"", msg_id=None):
     def field(b):
         return struct.pack(">I", len(b)) + b
-    plain = (struct.pack(">Bq", kind, int(time.time() * 1000)) + field(secrets.token_hex(8).encode())
+    plain = (struct.pack(">Bq", kind, int(time.time() * 1000)) + field((msg_id or secrets.token_hex(8)).encode())
              + field(device.encode()) + field(name.encode("utf-8", "replace")) + struct.pack(">H", port)
              + field(text.encode("utf-8", "replace")) + field(data))
     nonce = os.urandom(12)
@@ -141,7 +142,9 @@ def join(pin, device, name, hosts=(), pair_port=PAIR_PORT, timeout=12):
 
 
 class SyncCore:
-    def __init__(self, key, device_id, name, port=PORT, hosts=(), on_clip=print, on_image=print, on_peer=None, on_status=print):
+    def __init__(self, key, device_id, name, port=PORT, hosts=(), on_clip=print, on_image=print, on_peer=None, on_status=print,
+                 on_file_open=None, on_file_done=None):
+        self.on_file_open, self.on_file_done = on_file_open, on_file_done
         self.key, self.id, self.name, self.port, self.hosts = key, device_id, name, port, list(hosts)
         self.on_clip, self.on_image, self.on_peer, self.on_status = on_clip, on_image, on_peer, on_status
         self.peers = {}  # device id -> (name, ip, port, last seen)
@@ -210,6 +213,79 @@ class SyncCore:
         except OSError as e:
             self.on_status(f"Send failed to {target[0]}: {e}")
 
+    def _file_key(self, msg_id):
+        return hmac.new(self.key, b"crossclip-file-v2" + msg_id.encode(), hashlib.sha256).digest()
+
+    @staticmethod
+    def clean_name(name):
+        name = name.replace("\\", "/").rsplit("/", 1)[-1]
+        name = "".join("_" if (ord(c) < 32 or c in ':*?"<>|') else c for c in name).strip()[-120:]
+        return name if name not in ("", ".", "..") else "file"
+
+    def send_file(self, ip, name, size, src, progress=None):
+        """Sends one file (any object with read) and waits for the confirmation. Blocking."""
+        port = next((p[2] for p in self.peers.values() if p[1] == ip), self.port)
+        try:
+            with socket.create_connection((ip, port), timeout=4) as s:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+                s.settimeout(60)
+                msg_id = secrets.token_hex(8)
+                header = seal(self.key, FILE, self.id, self.name, self.port, f"{size}\t{name}", b"", msg_id)
+                s.sendall(struct.pack(">I", len(header)) + header)
+                aes = AESGCM(self._file_key(msg_id))
+                counter = sent = 0
+                while True:
+                    block = src.read(CHUNK)
+                    if not block:
+                        break
+                    sealed = aes.encrypt(b"\0\0\0\0" + struct.pack(">Q", counter), block, None)
+                    counter += 1
+                    s.sendall(struct.pack(">I", len(sealed)) + sealed)
+                    sent += len(block)
+                    if progress:
+                        progress(sent, size)
+                s.sendall(struct.pack(">I", 0))
+                return s.recv(1) == b"\x01"
+        except OSError as e:
+            self.on_status(f"File send failed: {e}")
+            return False
+
+    def _receive_file(self, conn, read, msg):
+        size, _, raw = msg[6].partition("\t")
+        name, sink, ok = self.clean_name(raw), None, False
+        try:
+            size = int(size)
+            sink = self.on_file_open(msg[4], name, size) if self.on_file_open else None
+            if sink is None:
+                return
+            conn.settimeout(30)
+            aes = AESGCM(self._file_key(msg[2]))
+            counter = got = 0
+            while True:
+                (n,) = struct.unpack(">I", read(4))
+                if n == 0:
+                    break
+                if not 16 <= n <= CHUNK + 16:
+                    raise OSError("bad chunk")
+                plain = aes.decrypt(b"\0\0\0\0" + struct.pack(">Q", counter), read(n), None)
+                counter += 1
+                sink.write(plain)
+                got += len(plain)
+                if got > size:
+                    raise OSError("too much data")
+            ok = got == size
+            conn.sendall(b"\x01" if ok else b"\x00")
+        except Exception as e:
+            self.on_status(f"File receive failed: {e}")
+        finally:
+            if sink is not None:
+                try:
+                    sink.close()
+                except OSError:
+                    pass
+                if self.on_file_done:
+                    self.on_file_done(msg[4], name, size if isinstance(size, int) else 0, ok, sink)
+
     def _check(self, msg):
         if not msg or msg[3] == self.id:
             return None
@@ -253,6 +329,10 @@ class SyncCore:
                 if not 12 < n <= MAX_PACKET:
                     return
                 msg = self._check(unseal(self.key, read(n)))
+                if msg and msg[0] == FILE:
+                    self._remember(msg, ip)
+                    self._receive_file(conn, read, msg)
+                    return
         except OSError:
             return
         if not msg:
@@ -293,6 +373,29 @@ class SyncCore:
             time.sleep(8)
 
 
+class FileSink:
+    """A file being received; written to Downloads\\CrossClipboard."""
+    def __init__(self, name):
+        folder = os.path.join(os.path.expanduser("~"), "Downloads", "CrossClipboard")
+        os.makedirs(folder, exist_ok=True)
+        base, ext = os.path.splitext(name)
+        path, n = os.path.join(folder, name), 1
+        while os.path.exists(path):
+            path, n = os.path.join(folder, f"{base} ({n}){ext}"), n + 1
+        self.path = path
+        self.file = open(path, "wb", buffering=1 << 20)
+
+    def write(self, data):
+        self.file.write(data)
+
+    def close(self):
+        self.file.close()
+
+
+def format_size(n):
+    return f"{n / 1073741824:.1f} GB" if n >= 1 << 30 else f"{n / 1048576:.1f} MB" if n >= 1 << 20 else f"{n // 1024} KB"
+
+
 class WindowsClipboard:
     """Text and image clipboard through the Win32 API."""
     def __init__(self):
@@ -307,6 +410,7 @@ class WindowsClipboard:
         k.GlobalUnlock.argtypes = [w.HGLOBAL]
         self.u, self.k = u, k
         # password managers mark secrets with this format
+        self.last_error = ""
         self.private_format = u.RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing")
 
     def sequence(self):
@@ -351,7 +455,8 @@ class WindowsClipboard:
             out = io.BytesIO()
             image.save(out, "PNG")
             return out.getvalue()
-        except Exception:
+        except Exception as e:
+            self.last_error = str(e)
             return None
 
     def _put(self, fmt, data):
@@ -390,7 +495,7 @@ def set_autostart(on):
     import winreg
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
         if on:
-            exe = os.path.join(install_dir(), APP + ".exe") if getattr(sys, "frozen", False) else sys.executable
+            exe = sys.executable
             extra = "" if getattr(sys, "frozen", False) else f' "{os.path.abspath(__file__)}"'
             winreg.SetValueEx(k, APP, 0, winreg.REG_SZ, f'"{exe}"{extra} --minimized')
         else:
@@ -410,38 +515,9 @@ def autostart_enabled():
         return False
 
 
-def make_shortcut(target):
-    start_menu = os.path.join(os.environ.get("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs")
-    link = os.path.join(start_menu, "Cross Clipboard.lnk")
-    script = (f'$s=(New-Object -ComObject WScript.Shell).CreateShortcut("{link}");'
-              f'$s.TargetPath="{target}";$s.Save()')
-    subprocess.run(["powershell", "-NoProfile", "-Command", script], creationflags=0x08000000, check=False)
-
-
-def install_if_needed():
-    """First run of the downloaded exe: copy to AppData, start with Windows, start the copy in the tray."""
-    if not getattr(sys, "frozen", False):
-        return False
-    target = os.path.join(install_dir(), APP + ".exe")
-    if os.path.normcase(os.path.abspath(sys.executable)) == os.path.normcase(target):
-        return False
-    import ctypes
-    os.makedirs(install_dir(), exist_ok=True)
-    try:
-        shutil.copy2(sys.executable, target)
-    except OSError:
-        ctypes.windll.user32.MessageBoxW(0, "Cross Clipboard is already running. Quit it from the tray icon first, "
-                                         "then open this file again to update.", "Cross Clipboard", 0x40)
-        return True
-    set_autostart(True)
-    make_shortcut(target)
-    subprocess.Popen([target], creationflags=0x00000008)  # detached
-    return True
-
-
 def single_instance():
     import ctypes
-    handle = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\CrossClipboardSingleInstance")
+    handle = ctypes.windll.kernel32.CreateMutexW(None, False, "CrossClipboardSingleInstance")
     return ctypes.windll.kernel32.GetLastError() != 183, handle  # 183 = already exists
 
 
@@ -458,8 +534,6 @@ def tray_image():
 def main():
     import tkinter as tk
     from tkinter import ttk
-    if install_if_needed():
-        return
     first, _mutex = single_instance()
     if not first:
         return
@@ -490,7 +564,7 @@ def main():
 
     root = tk.Tk()
     root.title("Cross Clipboard")
-    root.geometry("460x620")
+    root.geometry("460x720")
     BG, CARD, FG, DIM, ACCENT = "#0f0f11", "#1d1d21", "#f5f5f7", "#a2a2ab", "#3a82f7"
     root.configure(bg=BG)
     style = ttk.Style()
@@ -534,6 +608,50 @@ def main():
     tk.Entry(ip_card, textvariable=hosts_var, bg="#33333a", fg=FG, insertbackground=FG, relief="flat").pack(fill="x", ipady=4)
     label(ip_card, "Other device's IP, separate several with spaces", 9, DIM).pack(fill="x")
 
+    files_card = card("Send files")
+    file_row = tk.Frame(files_card, bg=CARD)
+    file_row.pack(fill="x")
+
+    def send_files():
+        from tkinter import filedialog
+        core = state["core"]
+        target = state.get("target")
+        if not core:
+            status.set("Sync is not running")
+            return
+        if not target:
+            online = core.online()
+            if len(online) == 1:
+                target = online[0][2]
+            else:
+                status.set("Click a device in the saved list first")
+                return
+        paths = filedialog.askopenfilenames(title="Choose files to send")
+        if not paths:
+            return
+
+        def work():
+            sent = 0
+            for path in paths:
+                size, begin = os.path.getsize(path), time.time()
+
+                def progress(done, total, path=path, begin=begin):
+                    speed = done / max(time.time() - begin, 0.1)
+                    events.put(("progress", f"Sending {os.path.basename(path)}  {done * 100 // max(total, 1)}%  {format_size(int(speed))}/s"))
+                with open(path, "rb", buffering=1 << 20) as src:
+                    if core.send_file(target, os.path.basename(path), size, src, progress):
+                        sent += 1
+            events.put(("status", f"Sent {sent} of {len(paths)} file(s)"))
+        threading.Thread(target=work, daemon=True).start()
+
+    def open_received():
+        folder = os.path.join(os.path.expanduser("~"), "Downloads", "CrossClipboard")
+        os.makedirs(folder, exist_ok=True)
+        os.startfile(folder)
+
+    ttk.Button(file_row, text="Send files...", style="Accent.TButton", command=send_files).pack(side="left", expand=True, fill="x", padx=(0, 4))
+    ttk.Button(file_row, text="Received files", command=open_received).pack(side="left", expand=True, fill="x")
+
     startup = tk.BooleanVar(value=autostart_enabled())
 
     def toggle_startup():
@@ -572,7 +690,9 @@ def main():
                         on_clip=lambda n, t: events.put(("clip", n, t)),
                         on_image=lambda n, m, d: events.put(("image", n, d)),
                         on_peer=lambda i, n, ip: events.put(("peer", i, n, ip)),
-                        on_status=lambda s: events.put(("status", s)))
+                        on_status=lambda s: events.put(("status", s)),
+                        on_file_open=lambda f, n, size: FileSink(n),
+                        on_file_done=lambda f, n, size, ok, sink: events.put(("filedone", f, n, size, ok, sink.path)))
         try:
             core.start()
         except OSError as e:
@@ -618,6 +738,7 @@ def main():
         if not selection or selection[0] >= len(config["devices"]):
             return
         device = sorted(config["devices"], key=lambda d: d["name"])[selection[0]]
+        state["target"] = device["ip"]
         status.set(f"Connecting to {device['name']}...")
 
         def work():
@@ -686,6 +807,17 @@ def main():
                         status.set(f"Screenshot from {event[1]} copied")
                 except Exception as e:
                     status.set(f"Could not copy the picture: {e}")
+            elif kind == "progress":
+                status.set(event[1])
+            elif kind == "filedone":
+                if event[4]:
+                    toast(f"Received {event[2]} ({format_size(event[3])}) from {event[1]}")
+                else:
+                    toast(f"Receiving {event[2]} failed")
+                    try:
+                        os.remove(event[5])
+                    except OSError:
+                        pass
             elif kind == "peer":
                 save_device(event[1], event[2], event[3])
             elif kind == "status":
@@ -728,6 +860,7 @@ def main():
                 if image:
                     state["last"] = None
                     core.send_image("image/png", image)
+                    status.set(f"Picture sent ({format_size(len(image))})")
         refresh_devices()
         root.after(400, tick)
 

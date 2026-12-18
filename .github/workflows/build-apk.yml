@@ -37,8 +37,10 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install cryptography pyinstaller pillow pystray
-      - run: pyinstaller --onefile --noconsole --hidden-import pystray._win32 --name CrossClipboard windows/crossclip.py
+      - run: pyinstaller --onedir --noconsole --noconfirm --hidden-import pystray._win32 --name CrossClipboard windows/crossclip.py
+      - run: choco install innosetup -y --no-progress
+      - run: '& "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" windows\installer.iss'
       - uses: actions/upload-artifact@v4
         with:
           name: CrossClipboard-windows
-          path: dist/CrossClipboard.exe
+          path: installer/CrossClipboard-Setup.exe

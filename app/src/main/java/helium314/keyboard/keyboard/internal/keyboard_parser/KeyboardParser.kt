@@ -156,7 +156,10 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
                     else 0
                 if (DebugFlags.DEBUG_ENABLED)
                     Log.v(TAG, "adding key ${key.label}, ${key.code}")
-                key.toKeyParams(params, defaultLabelFlags or extraFlags)
+                key.toKeyParams(params, defaultLabelFlags or extraFlags).also { keyParams ->
+                    val scale = CrossPrefs.widthScale((if (element == KeyboardElement.NUMPAD) "np:" else "") + key.label.lowercase())
+                    if (scale != 1f) keyParams.mWidth = (if (keyParams.mWidth == -1f) params.mDefaultKeyWidth else keyParams.mWidth) * scale
+                }
             }
         }
         return setReasonableWidths(baseKeyParams, functionalKeys)

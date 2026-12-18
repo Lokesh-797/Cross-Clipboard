@@ -71,12 +71,17 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
         <activity android:name="helium314.keyboard.cross.CrossSyncActivity"
                 android:windowSoftInputMode="adjustResize"
                 android:exported="false" />
-        <activity android:name="helium314.keyboard.cross.CrossKeyEditActivity"
+        <activity android:name="helium314.keyboard.cross.CrossFilesActivity"
+                android:label="Send to my other device"
                 android:windowSoftInputMode="adjustResize"
-                android:launchMode="singleTask"
-                android:taskAffinity=""
-                android:excludeFromRecents="true"
-                android:exported="false" />
+                android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
         <activity android:name="helium314.keyboard.cross.CrossEditorActivity"
                 android:windowSoftInputMode="adjustResize"
                 android:exported="false" />
