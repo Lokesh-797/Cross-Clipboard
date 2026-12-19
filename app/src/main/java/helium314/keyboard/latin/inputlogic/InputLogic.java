@@ -1274,6 +1274,13 @@ public final class InputLogic {
                     mConnection.getExpectedSelectionEnd(), true /* clearSuggestionStrip */);
             // When we exit this if-clause, mWordComposer.isComposingWord() will return false.
         }
+        if (mWordComposer.isComposingWord() && !mWordComposer.isBatchMode()) {
+            // Editing the composing text and writing it back is what makes some apps (and our own settings
+            // fields) put letters back or add extra ones. Leave the typed text as it is and delete normally.
+            mConnection.finishComposingText();
+            mWordComposer.reset();
+            mLastComposedWord = LastComposedWord.NOT_A_COMPOSED_WORD;
+        }
         if (mWordComposer.isComposingWord()) {
             if (mWordComposer.isBatchMode()) {
                 final String rejectedSuggestion = mWordComposer.getTypedWord();

@@ -79,6 +79,8 @@ public class Key implements Comparable<Key> {
     public static final int LABEL_FLAGS_FOLLOW_FUNCTIONAL_TEXT_COLOR = 0x80000;
     public static final int LABEL_FLAGS_KEEP_BACKGROUND_ASPECT_RATIO = 0x100000;
     public static final int LABEL_FLAGS_DISABLE_HINT_LABEL = 0x40000000;
+    /** Marks a key the user added in the keyboard editor; bits 22-26 hold its number + 1. */
+    public static final int LABEL_FLAGS_CROSS_EXTRA = 0x200000;
 
     /** Icon to display instead of a label. Icon takes precedence over a label */
     @Nullable private final String mIconName;
@@ -473,6 +475,11 @@ public class Key implements Comparable<Key> {
             case BACKGROUND_TYPE_SPACEBAR -> "spacebar";
             default -> null;
         };
+    }
+
+    /** Number of the editor-added key this is, or -1. */
+    public int getCrossExtraIndex() {
+        return (mLabelFlags & LABEL_FLAGS_CROSS_EXTRA) == 0 ? -1 : ((mLabelFlags >> 22) & 31) - 1;
     }
 
     public int getCode() {

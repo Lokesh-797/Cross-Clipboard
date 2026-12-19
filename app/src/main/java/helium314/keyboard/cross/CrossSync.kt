@@ -36,6 +36,8 @@ object CrossSync {
     const val PREF_KEY = "cross_sync_key"
     const val PREF_SAVE_TREE = "cross_save_tree"
     const val PREF_HOSTS = "cross_sync_hosts"
+    const val PREF_SYNC_TEXT = "cross_sync_text"
+    fun syncText(context: Context) = context.prefs().getBoolean(PREF_SYNC_TEXT, true)
     private const val PREF_SAVED = "cross_sync_saved"
     private const val PREF_DEVICE = "cross_sync_device"
     private const val SENSITIVE = "android.content.extra.IS_SENSITIVE"
@@ -57,6 +59,20 @@ object CrossSync {
     /** -1 = nothing running, -2 = running but the size is not shown (receiving), 0..100 = sending. */
     @Volatile var transferPercent = -1; private set
     @Volatile var transferDetail = ""; private set
+    class QueueItem(val name: String, val size: Long, val sending: Boolean) {
+        /** 0 queued, 1 running, 2 done, 3 failed or cancelled */
+        @Volatile var state = 0
+        @Volatile var done = 0L
+    }
+    /** The files of the current or last transfer. */
+    val queue = CopyOnWriteArrayList<QueueItem>()
+    @Volatile var busy = false; private set
+    @Volatile var queueSending = true; private set
+    @Volatile var queueDevice = ""; private set
+    @Volatile var speed = 0L; private set
+    private var receiving: QueueItem? = null
+    fun queueTotal() = queue.sumOf { it.size }
+    fun queueDone() = queue.sumOf { if (it.state == 2) it.size else it.done }
     private class Incoming(val uri: Uri?, val file: File?, val stream: OutputStream, val tree: Boolean = false)
     private val incoming = HashMap<OutputStream, Incoming>()
 
@@ -190,8 +206,9 @@ object CrossSync {
                     override fun onImage(fromName: String, mime: String, data: ByteArray) { main.post { receiveImage(app, fromName, mime, data) } }
                     override fun onPeer(id: String, name: String, ip: String) { saveDevice(app, id, name, ip); main.post { onChange?.invoke() } }
                     override fun onStatus(message: String) { status = message; Log.i(TAG, message) }
-                    override fun openFile(from: String, name: String, size: Long): OutputStream? = openIncoming(app, name)
+                    override fun openFile(from: String, name: String, size: Long): OutputStream? = openIncoming(app, from, name, size)
                     override fun fileProgress(fromName: String, name: String, got: Long, size: Long) {
+                        receiving?.done = got
                         val pct = if (size > 0) (got * 100 / size).toInt() else 0
                         transfer = "Receiving $name"; transferPercent = pct
                         transferDetail = "$pct%  ·  ${formatSize(got)} of ${formatSize(size)}"
@@ -234,8 +251,12 @@ object CrossSync {
 
     // ---- files ----
 
-    private fun openIncoming(context: Context, name: String): OutputStream? = try {
+    private fun openIncoming(context: Context, from: String, name: String, size: Long): OutputStream? = try {
         cancelled = false
+        if (!busy) {
+            queue.clear(); busy = true; queueSending = false; queueDevice = from; speed = 0
+        }
+        receiving = QueueItem(name, size, false).apply { state = 1 }.also { queue.add(it) }
         transfer = "Receiving $name"; transferPercent = -2; transferDetail = "Receiving, please keep the app and WiFi on"
         val tree = context.prefs().getString(PREF_SAVE_TREE, null)?.let { Uri.parse(it) }
         val item = if (tree != null) {
@@ -273,6 +294,9 @@ object CrossSync {
                 else context.contentResolver.delete(item.uri, null, null)
             } else if (!ok) item.file?.delete()
         } catch (e: Exception) { Log.w(TAG, "could not finish file", e) }
+        receiving?.let { it.state = if (ok) 2 else 3; if (ok) it.done = it.size }
+        receiving = null
+        if (!queueSending) busy = false
         transfer = ""; transferPercent = -1; transferDetail = ""
         val text = if (ok) "Received $name (${formatSize(size)}) from $from, saved in ${saveFolderName(context)}" else if (cancelled) "Receiving $name cancelled" else "Receiving $name failed"
         fileLog.add(text)
@@ -301,11 +325,11 @@ object CrossSync {
         val running = core
         val app = context.applicationContext
         if (running == null) { done("Switch sync on first"); return }
+        if (busy) { done("A transfer is already running"); return }
         cancelled = false
+        busy = true
         Thread {
-            var sent = 0
-            for (uri in uris) {
-                if (cancelled) break
+            val items = uris.map { uri ->
                 var name = uri.lastPathSegment ?: "file"
                 var size = -1L
                 try {
@@ -315,24 +339,41 @@ object CrossSync {
                             it.getColumnIndex(OpenableColumns.SIZE).takeIf { i -> i >= 0 }?.let { i -> size = it.getLong(i) }
                         }
                     }
-                    val stream = app.contentResolver.openInputStream(uri) ?: continue
                     if (size < 0) size = app.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
+                } catch (e: Exception) { Log.w(TAG, "cannot read file info", e) }
+                uri to QueueItem(name, size.coerceAtLeast(0), true)
+            }
+            queue.clear(); queue.addAll(items.map { it.second })
+            queueSending = true; queueDevice = device.name; speed = 0
+            var sent = 0
+            for ((uri, item) in items) {
+                if (cancelled) { item.state = 3; continue }
+                item.state = 1
+                try {
+                    val stream = app.contentResolver.openInputStream(uri)
+                    if (stream == null) { item.state = 3; continue }
                     val begin = System.currentTimeMillis()
                     stream.use {
-                        val ok = running.sendFile(device.ip, name, size, it) { doneBytes, total ->
+                        val ok = running.sendFile(device.ip, item.name, item.size, it) { doneBytes, total ->
                             val seconds = ((System.currentTimeMillis() - begin) / 1000.0).coerceAtLeast(0.1)
+                            item.done = doneBytes
+                            speed = (doneBytes / seconds).toLong()
                             val pct = if (total > 0) (doneBytes * 100 / total).toInt() else 0
-                            transfer = "Sending $name"; transferPercent = pct
-                            transferDetail = "$pct%  ·  ${formatSize(doneBytes)} of ${formatSize(total)}  ·  ${formatSize((doneBytes / seconds).toLong())}/s"
+                            transfer = "Sending ${item.name}"; transferPercent = pct
+                            transferDetail = "$pct%  ·  ${formatSize(doneBytes)} of ${formatSize(total)}  ·  ${formatSize(speed)}/s"
                         }
-                        if (ok) sent++
-                        fileLog.add(if (ok) "Sent $name (${formatSize(size)}) to ${device.name}" else if (cancelled) "Sending $name cancelled" else "Sending $name to ${device.name} failed")
+                        item.state = if (ok) 2 else 3
+                        if (ok) { item.done = item.size; sent++ }
+                        fileLog.add(if (ok) "Sent ${item.name} (${formatSize(item.size)}) to ${device.name}" else if (cancelled) "Sending ${item.name} cancelled" else "Sending ${item.name} to ${device.name} failed")
                     }
                 } catch (e: Exception) {
-                    fileLog.add("Sending $name failed: ${e.message}")
+                    item.state = 3
+                    fileLog.add("Sending ${item.name} failed: ${e.message}")
                 }
             }
             transfer = ""; transferPercent = -1; transferDetail = ""
+            speed = 0
+            busy = false
             main.post { done("Sent $sent of ${uris.size} to ${device.name}") }
         }.start()
     }
@@ -367,6 +408,7 @@ object CrossSync {
                 }.start()
                 return
             }
+            if (!syncText(context)) return
             val text = item.text?.toString() ?: return
             if (text.isEmpty() || text == lastText) return
             lastText = text
@@ -377,7 +419,7 @@ object CrossSync {
     }
 
     private fun receive(context: Context, from: String, text: String) {
-        if (core == null) return
+        if (core == null || !syncText(context)) return
         lastText = text // don't send it back
         try {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager

@@ -95,6 +95,7 @@ open class SettingsActivity : ComponentActivity(), SharedPreferences.OnSharedPre
             jobs.add(lifecycleScope.launch(Dispatchers.Default) { KeyboardIconsSet.instance.loadIcons(ctx) }) // otherwise we may crash when displaying toolbar keys
 
         val spellchecker = intent?.getBooleanExtra("spellchecker", false) ?: false
+        val startRoute = intent?.getStringExtra(EXTRA_ROUTE) // lets the Cross Keyboard tab open a settings screen directly
 
         val cv = runBlocking { cvDeferred.await() }
         runBlocking { jobs.joinAll() }
@@ -127,7 +128,7 @@ open class SettingsActivity : ComponentActivity(), SharedPreferences.OnSharedPre
                     else if (showWelcomeWizard) {
                         WelcomeWizard(close = { showWelcomeWizard = false }, finish = this::finish)
                     } else {
-                        SettingsNavHost(onClickBack = { this.finish() })
+                        SettingsNavHost(onClickBack = { this.finish() }, startDestination = startRoute)
                         if (crashReports.isNotEmpty()) {
                             val ctx = LocalContext.current
                             ConfirmationDialog(
@@ -240,6 +241,7 @@ open class SettingsActivity : ComponentActivity(), SharedPreferences.OnSharedPre
         // but it's small enough to not care
         lateinit var settingsContainer: SettingsContainer
 
+        const val EXTRA_ROUTE = "cross_route"
         var forceNight: Boolean? = null
         var forceTheme: String? = null
     }

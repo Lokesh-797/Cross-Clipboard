@@ -2,40 +2,54 @@
 package helium314.keyboard.cross
 
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.View
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import helium314.keyboard.latin.R
 import helium314.keyboard.latin.utils.prefs
 
-/** Connecting devices: pair with a 6 digit code, saved devices, clipboard sync switch. */
+/** Clipboard sync tab: switches, pairing with a 6 digit code, saved devices. */
 class CrossSyncActivity : CrossScreen() {
     override val heading = "Clipboard sync"
+    override val tab get() = 1
     private val handler = Handler(Looper.getMainLooper())
-    private var statusView: TextView? = null
-    private var codeField: android.widget.EditText? = null
-    private val deviceViews = mutableListOf<Pair<CrossSync.Saved, TextView>>()
+    private var chip: TextView? = null
+    private var codeBoxes: DigitBoxes? = null
+    private var devicesBox: LinearLayout? = null
+    private var devicesSignature = ""
+    private var troubleshootOpen = false
+    private var failedDevice: CrossSync.Saved? = null
+
     private val ticker = object : Runnable {
         override fun run() {
-            val peers = CrossSync.peers()
-            statusView?.text = if (peers.isEmpty()) CrossSync.status else "Connected: ${peers.joinToString()}"
-            val online = CrossSync.onlineIps()
-            deviceViews.forEach { (device, view) -> view.text = state(device, online) }
+            updateChip()
+            val signature = CrossSync.onlineIps().sorted().joinToString() + "|" + CrossSync.saved(this@CrossSyncActivity).joinToString { it.id + it.ip }
+            if (signature != devicesSignature) fillDevices()
             handler.postDelayed(this, 1000)
         }
     }
 
-    private fun state(device: CrossSync.Saved, online: Set<String>) =
-        "${device.ip}  ·  ${if (device.ip in online) "online" else "offline"}"
-
     override fun onResume() {
         super.onResume()
-        CrossSync.onChange = { if (!isFinishing && codeField?.text.isNullOrEmpty()) rebuild() }
+        CrossSync.onChange = { if (!isFinishing && codeBoxes?.code().isNullOrEmpty()) rebuild() }
         CrossSync.startPairing(this) { if (!isFinishing) rebuild() }
         rebuild() // shows the new code
         handler.post(ticker)
@@ -65,100 +79,301 @@ class CrossSyncActivity : CrossScreen() {
         }
     }
 
+    // ---- pieces ----
+
+    private fun headerIcon(res: Int, action: (View) -> Unit) = icon(res, TEXT, 24).apply {
+        setPadding(dp(8), dp(8), dp(8), dp(8))
+        layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+        setOnClickListener { action(this) }
+    }
+
+    override fun tabHeader(): View = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(4), dp(10), 0, dp(8))
+        addView(label("Clipboard sync", 26f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(headerIcon(R.drawable.ic_cross_refresh) {
+            CrossSync.restart(this@CrossSyncActivity); failedDevice = null; toast("Searching for devices…")
+        })
+        addView(headerIcon(R.drawable.ic_cross_help) { showHelp() })
+        addView(headerIcon(R.drawable.ic_cross_more) { menu(it) })
+    }
+
+    private fun showHelp() {
+        AlertDialog.Builder(this).setTitle("How to connect")
+            .setMessage("1. Put both devices on the same WiFi or hotspot.\n" +
+                    "2. On one device keep this screen open: it shows a 6 digit code.\n" +
+                    "3. On the other device enter the code under \"Join Another Device\".\n\n" +
+                    "After that the devices connect by themselves. Cross Keyboard must be the default keyboard on the phone. " +
+                    "Things marked as private (like passwords) are never sent.")
+            .setPositiveButton("OK", null).show()
+    }
+
+    private fun menu(anchor: View) {
+        PopupMenu(this, anchor).apply {
+            menu.add(0, 1, 0, "New pairing code")
+            menu.add(0, 2, 1, "Forget all devices")
+            setOnMenuItemClickListener {
+                when (it.itemId) {
+                    1 -> { CrossSync.startPairing(this@CrossSyncActivity) { rebuild() }; rebuild() }
+                    2 -> AlertDialog.Builder(this@CrossSyncActivity).setTitle("Forget all saved devices?")
+                        .setPositiveButton("Forget") { _, _ ->
+                            CrossSync.saved(this@CrossSyncActivity).forEach { d -> CrossSync.forget(this@CrossSyncActivity, d) }
+                            rebuild()
+                        }.setNegativeButton("Cancel", null).show()
+                }
+                true
+            }
+        }.show()
+    }
+
+    private fun styledSwitch(checked: Boolean, changed: (Boolean) -> Unit) = Switch(this).apply {
+        isChecked = checked
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        thumbTintList = ColorStateList(states, intArrayOf(Color.WHITE, 0xFFD0D0D4.toInt()))
+        trackTintList = ColorStateList(states, intArrayOf(0xFF2E86E6.toInt(), 0xFF4A4F63.toInt()))
+        trackTintMode = android.graphics.PorterDuff.Mode.SRC_IN
+        setOnCheckedChangeListener { _, on -> changed(on) }
+    }
+
+    private fun makeCard(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        background = glassDrawable(20)
+        setPadding(dp(14), dp(12), dp(14), dp(14))
+    }
+
+    private fun smallButton(text: String, iconRes: Int? = null, action: () -> Unit) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER
+        setPadding(dp(10), dp(8), dp(10), dp(8))
+        background = glassDrawable(12, 0x33FFFFFF, 0x44FFFFFF)
+        isClickable = true
+        setOnClickListener { action() }
+        addView(label(text, 14f, TEXT))
+        if (iconRes != null) addView(icon(iconRes, TEXT, 16).apply { (layoutParams as LinearLayout.LayoutParams).leftMargin = dp(6) })
+    }
+
+    private fun updateChip() {
+        val view = chip ?: return
+        val enabled = prefs().getBoolean(CrossSync.PREF_ENABLED, false)
+        val peers = CrossSync.peers()
+        val failed = failedDevice
+        when {
+            !enabled -> { view.text = "Sync is off"; view.setTextColor(SECONDARY); view.background = rounded(0x33FFFFFF, 12); view.setOnClickListener(null) }
+            peers.isNotEmpty() -> {
+                failedDevice = null
+                view.text = "●  Connected to ${peers.joinToString()}"; view.setTextColor(0xFF4CD27A.toInt()); view.background = rounded(0x3322AA55, 12)
+                view.setOnClickListener(null)
+            }
+            failed != null -> {
+                view.text = "⚠  Connection failed to ${failed.name} (${failed.ip})  ·  Tap to retry  ⟳"
+                view.setTextColor(0xFFFFC857.toInt()); view.background = glassDrawable(12, 0x33FFA000, 0xFFB8860B.toInt())
+                view.setOnClickListener { connect(failed) }
+            }
+            else -> {
+                view.text = "●  ${CrossSync.status}"; view.setTextColor(0xFF6CB8FF.toInt()); view.background = rounded(0x223A82F7, 12)
+                view.setOnClickListener(null)
+            }
+        }
+    }
+
+    private fun connect(device: CrossSync.Saved) {
+        toast("Connecting to ${device.name}…")
+        CrossSync.connectTo(device) { ok ->
+            failedDevice = if (ok) null else device
+            toast(if (ok) "${device.name} connected" else "${device.name} is offline")
+            updateChip(); fillDevices()
+        }
+    }
+
+    private fun looksLikePhone(name: String) = Regex("^(SM-|Pixel|Galaxy|Redmi|POCO|CPH|RMX|moto|OnePlus|vivo|TECNO|Infinix)", RegexOption.IGNORE_CASE).containsMatchIn(name) ||
+            Regex("^[A-Z]{1,3}\\d{2,}").containsMatchIn(name)
+
+    private fun fillDevices() {
+        val box = devicesBox ?: return
+        val devices = CrossSync.saved(this)
+        val online = CrossSync.onlineIps()
+        devicesSignature = online.sorted().joinToString() + "|" + devices.joinToString { it.id + it.ip }
+        box.removeAllViews()
+        if (devices.isEmpty()) box.addView(label("Devices you connect with appear here.", 13f, SECONDARY).apply { setPadding(0, dp(8), 0, 0) })
+        devices.forEachIndexed { index, device ->
+            val isOn = device.ip in online
+            val line = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, dp(10)) }
+            line.addView(iconTile(if (looksLikePhone(device.name)) R.drawable.ic_cross_phone else R.drawable.ic_cross_laptop, size = 48))
+            val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(6), 0) }
+            info.addView(label(device.name, 16f, TEXT).apply { setTypeface(typeface, Typeface.BOLD); maxLines = 1 })
+            val sub = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            sub.addView(label("${device.ip}  ·  ", 12f, SECONDARY))
+            sub.addView(if (isOn) pill("Online", 0xFF4CD27A.toInt(), 0x3322AA55, 11f) else pill("Offline", 0xFFFF6B6B.toInt(), 0x33B00020, 11f))
+            info.addView(sub)
+            line.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
+            line.addView(smallButton("Connect") { connect(device) }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
+            line.addView(smallButton("Forget") {
+                AlertDialog.Builder(this).setTitle("Forget ${device.name}?")
+                    .setPositiveButton("Forget") { _, _ -> CrossSync.forget(this, device); rebuild() }
+                    .setNegativeButton("Cancel", null).show()
+            })
+            if (index > 0) box.addView(View(this).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1))
+            box.addView(line)
+        }
+        (box.parent as? LinearLayout)?.let { parent ->
+            (parent.getChildAt(0) as? LinearLayout)?.let { head -> (head.getChildAt(0) as? TextView)?.text = "Saved Devices (${devices.size})" }
+        }
+    }
+
+    // ---- screen ----
+
     override fun content() {
         val prefs = prefs()
-        deviceViews.clear()
+        codeBoxes = null
 
-        card {
-            toggle("Sync clipboard", prefs.getBoolean(CrossSync.PREF_ENABLED, false)) {
+        // master card
+        list.addSpaced(makeCard().apply {
+            val head = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            head.addView(label("Clipboard Sync", 20f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
+            head.addView(styledSwitch(prefs.getBoolean(CrossSync.PREF_ENABLED, false)) {
                 prefs.edit().putBoolean(CrossSync.PREF_ENABLED, it).apply()
                 requestNetworkPermission()
                 CrossSync.restart(this@CrossSyncActivity)
-            }
-            statusView = note(CrossSync.status)
-            note("Text and screenshots are shared.")
-            toggle("Copy new screenshots automatically", prefs.getBoolean(CrossScreenshots.PREF, false)) {
+                failedDevice = null
+                updateChip()
+            })
+            addView(head)
+            chip = label("", 13f, SECONDARY).apply { setPadding(dp(12), dp(10), dp(12), dp(10)) }
+            addSpaced(chip!!, 10)
+            addView(View(context).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1).apply { topMargin = dp(12); bottomMargin = dp(12) })
+            val toggles = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            val left = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            left.addView(icon(R.drawable.ic_cross_link, 0xFF8FA6C9.toInt(), 22))
+            left.addView(label("Sync Text & Links", 14f, TEXT).apply { setPadding(dp(8), 0, dp(6), 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+            left.addView(styledSwitch(prefs.getBoolean(CrossSync.PREF_SYNC_TEXT, true)) { prefs.edit().putBoolean(CrossSync.PREF_SYNC_TEXT, it).apply() })
+            val right = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            right.addView(icon(R.drawable.ic_cross_screenshot, 0xFF8FA6C9.toInt(), 22))
+            right.addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(8), 0, dp(6), 0)
+                addView(label("Auto-Sync Screenshots", 14f, TEXT))
+                addView(label("Shares new screenshots instantly", 11f, SECONDARY))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            right.addView(styledSwitch(prefs.getBoolean(CrossScreenshots.PREF, false)) {
                 prefs.edit().putBoolean(CrossScreenshots.PREF, it).apply()
                 if (it && !CrossScreenshots.allowed(this@CrossSyncActivity)) requestPermissions(arrayOf(CrossScreenshots.permission()), 2)
                 else CrossScreenshots.restart(this@CrossSyncActivity)
-            }
-            note("Each screenshot you take is put on the clipboard, saved in the clipboard history and sent to your other devices. " +
-                    "Needs permission to see photos.")
-        }
+            })
+            toggles.addView(left, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
+            toggles.addView(right, LinearLayout.LayoutParams(0, -2, 1.2f))
+            addView(toggles)
+        }, 4)
+        updateChip()
 
-        card("Pair a new device") {
-            text(CrossSync.pin.ifEmpty { "······" }, 34f).apply {
-                gravity = Gravity.CENTER; typeface = Typeface.MONOSPACE; letterSpacing = 0.2f
-            }
-            note("On the other phone or PC choose \"Join another device\" and enter this code. " +
-                    "It works only while this screen is open.")
-            button("New code") { CrossSync.startPairing(this@CrossSyncActivity) { rebuild() }; rebuild() }
+        // pairing: code on this device, code from the other one
+        val sideBySide = resources.configuration.screenWidthDp >= 400
+        val pairCard = makeCard().apply {
+            val head = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            head.addView(label("Your Pairing Code", 16f, 0xFF4FD8FF.toInt()).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
+            head.addView(icon(R.drawable.ic_cross_link, 0xFF4FD8FF.toInt(), 20))
+            addView(head)
+            val pin = CrossSync.pin
+            val shown = if (pin.length == 6) pin.substring(0, 3) + "  " + pin.substring(3) else "······"
+            addSpaced(label(shown, 30f, 0xFF4FD8FF.toInt()).apply {
+                gravity = Gravity.CENTER; typeface = Typeface.MONOSPACE
+                setPadding(0, dp(12), 0, dp(12))
+                background = glassDrawable(14, 0x22406CFF, 0xFF3A82F7.toInt())
+            }, 10)
+            val buttons = LinearLayout(context)
+            buttons.addView(smallButton("New code", R.drawable.ic_cross_refresh) {
+                CrossSync.startPairing(this@CrossSyncActivity) { rebuild() }; rebuild()
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+            buttons.addView(smallButton("Copy", R.drawable.ic_cross_copy) {
+                if (pin.isEmpty()) return@smallButton
+                val clip = ClipData.newPlainText("Cross pairing code", pin)
+                if (Build.VERSION.SDK_INT >= 24) clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+                toast("Code copied")
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
+            addSpaced(buttons, 10)
+            addSpaced(label("Enter this code on another device to link instantly. It works only while this screen is open.", 12f, SECONDARY), 10)
         }
-
-        card("Join another device") {
-            val code = field("6 digit code of the other device", "")
-            codeField = code
-            code.inputType = InputType.TYPE_CLASS_NUMBER
-            code.filters = arrayOf(android.text.InputFilter.LengthFilter(6))
-            button("Join", primary = true) {
-                val entered = code.text.toString()
+        val joinCard = makeCard().apply {
+            val head = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+            head.addView(label("Join Another Device", 16f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
+            head.addView(icon(R.drawable.ic_cross_link, SECONDARY, 20))
+            addView(head)
+            addSpaced(label("6-digit code of the other device", 12f, SECONDARY), 8)
+            val boxes = DigitBoxes(context)
+            codeBoxes = boxes
+            addSpaced(boxes, 12)
+            addSpaced(fancyButton("Join Device  →") {
+                val entered = boxes.code()
                 if (entered.length != 6) toast("Enter the 6 digit code")
                 else {
                     toast("Looking for the device…")
                     requestNetworkPermission()
                     CrossSync.join(this@CrossSyncActivity, entered) { name ->
                         if (name == null) toast("No device found with this code")
-                        else { toast("Connected with $name"); rebuild() }
+                        else { toast("Connected with $name"); boxes.clear(); rebuild() }
                     }
                 }
-            }
+            }, 16)
+        }
+        if (sideBySide) {
+            list.addSpaced(LinearLayout(this).apply {
+                addView(pairCard, LinearLayout.LayoutParams(0, -1, 1f).apply { rightMargin = dp(6) })
+                addView(joinCard, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = dp(6) })
+            }, 14)
+        } else {
+            list.addSpaced(pairCard, 14)
+            list.addSpaced(joinCard, 12)
         }
 
-        card("Saved devices") {
-            val devices = CrossSync.saved(this@CrossSyncActivity)
-            if (devices.isEmpty()) note("Devices you connect with appear here.")
-            val online = CrossSync.onlineIps()
-            devices.forEach { device ->
-                val summary = label(state(device, online), 13f, SECONDARY)
-                deviceViews.add(device to summary)
-                addView(android.widget.LinearLayout(context).apply {
-                    orientation = android.widget.LinearLayout.VERTICAL
-                    background = rounded(BUTTON, 14)
-                    setPadding(dp(14), dp(10), dp(14), dp(10))
-                    addView(label(device.name, 16f, TEXT))
-                    addView(summary)
-                    setOnClickListener {
-                        toast("Connecting to ${device.name}…")
-                        CrossSync.connectTo(device) { ok ->
-                            toast(if (ok) "${device.name} connected" else "${device.name} is offline")
-                        }
-                    }
-                    setOnLongClickListener {
-                        AlertDialog.Builder(this@CrossSyncActivity).setTitle("Forget ${device.name}?")
-                            .setPositiveButton("Forget") { _, _ -> CrossSync.forget(this@CrossSyncActivity, device); rebuild() }
-                            .setNegativeButton("Cancel", null).show()
-                        true
-                    }
-                }, android.widget.LinearLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-            }
-            if (devices.isNotEmpty()) note("Tap to connect. Hold to forget.")
-        }
+        // saved devices
+        val saved = makeCard()
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(label("Saved Devices (${CrossSync.saved(this).size})", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+        saved.addView(head)
+        devicesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        saved.addSpaced(devicesBox!!, 4)
+        list.addSpaced(saved, 14)
+        fillDevices()
 
-        card("If a device is not found") {
+        // manual address
+        val trouble = makeCard()
+        val titleRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; isClickable = true }
+        titleRow.addView(label("Troubleshoot / Connect via IP", 16f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
+        titleRow.addView(icon(R.drawable.ic_cross_expand, SECONDARY, 24).apply { rotation = if (troubleshootOpen) 0f else 180f })
+        titleRow.setOnClickListener { troubleshootOpen = !troubleshootOpen; rebuild() }
+        trouble.addView(titleRow)
+        if (troubleshootOpen) {
             val addresses = CrossSync.localAddresses()
-            note("This phone's IP: ${if (addresses.isEmpty()) "not on WiFi" else addresses.joinToString()}")
-            val hosts = field("Other device's IP", prefs.getString(CrossSync.PREF_HOSTS, "") ?: "")
-            button("Save IP") {
-                prefs.edit().putString(CrossSync.PREF_HOSTS, hosts.text.toString().trim()).apply()
-                CrossSync.restart(this@CrossSyncActivity)
-                toast("Saved")
+            trouble.addSpaced(label("Phone IP: ${addresses.firstOrNull() ?: "none"}", 14f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, 10)
+            trouble.addSpaced(label(if (addresses.isEmpty()) "Not on Wi-Fi" else "On Wi-Fi", 12f, SECONDARY), 2)
+            val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            val hosts = EditText(this).apply {
+                hint = "Device IP address (e.g. 10.132.197.41)"
+                setText(prefs.getString(CrossSync.PREF_HOSTS, "") ?: "")
+                textSize = 14f
+                setTextColor(TEXT); setHintTextColor(SECONDARY)
+                inputType = InputType.TYPE_CLASS_TEXT
+                background = glassDrawable(12, 0x22000000, 0x44FFFFFF)
+                setPadding(dp(12), dp(12), dp(12), dp(12))
             }
+            row.addView(hosts, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(label("Save IP & Connect", 14f, TEXT).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF2F57D8.toInt(), 0xFF2E86E6.toInt())).apply { cornerRadius = dp(12).toFloat() }
+                setTypeface(typeface, Typeface.BOLD)
+                setOnClickListener {
+                    val text = hosts.text.toString().trim()
+                    prefs.edit().putString(CrossSync.PREF_HOSTS, text).apply()
+                    CrossSync.restart(this@CrossSyncActivity)
+                    toast("Saved, looking for the device…")
+                    text.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }.forEach { ip ->
+                        handler.postDelayed({ if (!isFinishing) connect(CrossSync.Saved("manual:$ip", ip, ip)) }, 2500)
+                    }
+                }
+            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+            trouble.addSpaced(row, 10)
+            trouble.addSpaced(label("Both devices need the same WiFi or hotspot, and Cross Keyboard must be the default keyboard.", 12f, SECONDARY), 10)
         }
-
-        card {
-            note("Both devices need the same WiFi or hotspot, and Cross Keyboard must be the default keyboard. " +
-                    "Passwords marked as private are not sent.")
-        }
+        list.addSpaced(trouble, 14)
     }
 }

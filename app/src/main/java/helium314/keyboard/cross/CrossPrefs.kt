@@ -13,6 +13,7 @@ object CrossPrefs {
     const val COLOR_TEXT = "cross_color_text"
     const val COLOR_ACTION = "cross_color_action"
     const val KEY_MAP = "cross_key_map"
+    const val KEY_EXTRAS = "cross_extra_keys"
     const val EDIT_MODE = "cross_edit_mode"
     const val KEY_SIZES = "cross_key_sizes"
     const val GAP_H = "cross_gap_h"
@@ -42,6 +43,35 @@ object CrossPrefs {
     @JvmStatic fun widthScale(name: String?): Float = (if (name == null) null else sizes[name])?.width?.div(100f) ?: 1f
     @JvmStatic fun heightScale(name: String?): Float = (if (name == null) null else sizes[name])?.height?.div(100f) ?: 1f
     fun size(name: String): KeySize = sizes[name] ?: KeySize(100, 100)
+
+    /** One name for a key, used for its colour, size and gaps (letters by character, others by role or code). */
+    @JvmStatic fun keyNameFor(code: Int, label: String?): String? {
+        if (code == helium314.keyboard.latin.common.Constants.CODE_SPACE) return "space"
+        if (code == helium314.keyboard.latin.common.Constants.CODE_ENTER) return "enter"
+        if (code == helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.SHIFT) return "shift"
+        if (code == helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.DELETE) return "delete"
+        if (code == helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.LANGUAGE_SWITCH) return "lang"
+        if (code == helium314.keyboard.keyboard.internal.keyboard_parser.floris.KeyCode.MULTIPLE_CODE_POINTS && label != null) return label.lowercase()
+        if (code > helium314.keyboard.latin.common.Constants.CODE_SPACE) return String(Character.toChars(Character.toLowerCase(code)))
+        return if (code == 0 || code == -1 && label.isNullOrEmpty()) null else "code$code"
+    }
+
+    /** A key the user added: it sits after the key called [after] and types [value]. */
+    class Extra(val group: String, val after: String, val value: String)
+
+    @JvmStatic var extras: List<Extra> = emptyList(); private set
+
+    private fun saveExtras(context: Context, list: List<Extra>) {
+        context.prefs().edit().putString(KEY_EXTRAS, list.joinToString("\n") { "${it.group}\t${it.after}\t${it.value}" }).apply()
+        load(context)
+    }
+
+    fun addExtra(context: Context, group: String, after: String, value: String) = saveExtras(context, extras + Extra(group, after, value))
+
+    fun setExtraValue(context: Context, index: Int, value: String) =
+        saveExtras(context, extras.mapIndexed { i, e -> if (i == index) Extra(e.group, e.after, value) else e })
+
+    fun removeExtra(context: Context, index: Int) = saveExtras(context, extras.filterIndexed { i, _ -> i != index })
 
     @JvmStatic fun gapHFor(name: String?): Int = (if (name == null) null else sizes[name])?.gapH?.takeIf { it >= 0 } ?: gapH
     @JvmStatic fun gapVFor(name: String?): Int = (if (name == null) null else sizes[name])?.gapV?.takeIf { it >= 0 } ?: gapV
@@ -124,6 +154,10 @@ object CrossPrefs {
             if (f.size < 3) null else f[0] to KeySize(f[1].toIntOrNull() ?: 100, f[2].toIntOrNull() ?: 100,
                 f.getOrNull(3)?.toIntOrNull() ?: -1, f.getOrNull(4)?.toIntOrNull() ?: -1)
         }.toMap()
+        extras = (p.getString(KEY_EXTRAS, "") ?: "").lines().mapNotNull { line ->
+            val f = line.split("\t")
+            if (f.size == 3 && f[2].isNotEmpty()) Extra(f[0], f[1], f[2]) else null
+        }.take(30)
         keyMap = (p.getString(KEY_MAP, "") ?: "").lines().mapNotNull { line ->
             val f = line.split('\t')
             if (f.size != 3) null else "${f[0]}\t${f[1]}" to f[2]

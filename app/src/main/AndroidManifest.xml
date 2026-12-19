@@ -63,12 +63,22 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
                 android:theme="@style/platformActivityTheme"
                 android:icon="@mipmap/ic_launcher"
                 android:windowSoftInputMode="adjustResize"
+                android:exported="true" />
+
+        <!-- the app icon: setup wizard until the keyboard is enabled, then the tabs -->
+        <activity android:name="helium314.keyboard.cross.CrossHomeActivity"
+                android:theme="@android:style/Theme.NoDisplay"
+                android:icon="@mipmap/ic_launcher"
+                android:excludeFromRecents="true"
                 android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name="helium314.keyboard.cross.CrossKeyboardSettingsActivity"
+                android:windowSoftInputMode="adjustResize"
+                android:exported="false" />
 
         <activity android:name="helium314.keyboard.cross.CrossSyncActivity"
                 android:windowSoftInputMode="adjustResize"

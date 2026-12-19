@@ -373,14 +373,8 @@ public class KeyboardView extends View {
 
     /** Name used for per-key colours. */
     public static String crossKeyName(@NonNull final Key key) {
-        final int code = key.getCode();
-        if (code == Constants.CODE_SPACE) return "space";
-        if (code == Constants.CODE_ENTER || key.hasActionKeyBackground()) return "enter";
-        if (code == KeyCode.SHIFT) return "shift";
-        if (code == KeyCode.DELETE) return "delete";
-        if (code == KeyCode.LANGUAGE_SWITCH) return "lang";
-        if (code == KeyCode.MULTIPLE_CODE_POINTS && key.getLabel() != null) return key.getLabel().toLowerCase(Locale.ROOT);
-        return code > Constants.CODE_SPACE ? String.valueOf(Character.toChars(Character.toLowerCase(code))) : null;
+        if (key.hasActionKeyBackground()) return "enter";
+        return CrossPrefs.keyNameFor(key.getCode(), key.getLabel());
     }
 
     private boolean isNumberRowKey(@NonNull final Key key) {

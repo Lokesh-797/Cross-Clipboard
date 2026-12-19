@@ -15,12 +15,15 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.content.Intent
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import helium314.keyboard.latin.utils.prefs
 import kotlin.math.roundToInt
 
 /** Dark card based screens with fixed colours, so switches and buttons stay visible on every phone. */
@@ -37,12 +40,105 @@ abstract class CrossScreen : Activity() {
         CrossPrefs.load(this)
         CrossPrefs.loadLearned(this)
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(32)) }
-        scroll = ScrollView(this).apply { fitsSystemWindows = true; setBackgroundColor(BACKGROUND); addView(list) }
-        setContentView(scroll)
+        scroll = ScrollView(this).apply { isFillViewport = true; addView(list) }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            fitsSystemWindows = true
+            background = if (glass) GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFF070B16.toInt(), 0xFF0B1330.toInt(), 0xFF0A0E1E.toInt())) else rounded(BACKGROUND, 0)
+        }
+        root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        if (tab >= 0) root.addView(bottomBar())
+        setContentView(root)
         rebuild()
     }
 
-    override fun onResume() { super.onResume(); CrossPrefs.editPaused = true } // so keys can be typed in these screens
+    /** 0 File transfer, 1 Clipboard sync, 2 Keyboard settings; -1 for the plain sub screens. */
+    protected open val tab: Int get() = -1
+    protected val glass: Boolean get() = tab >= 0
+    /** Header of a tab screen; the default is just the title. */
+    protected open fun tabHeader(): View? = null
+
+    private fun bottomBar(): View {
+        val tabs = listOf(
+            Triple("File transfer", helium314.keyboard.latin.R.drawable.ic_cross_transfer, CrossFilesActivity::class.java),
+            Triple("Clipboard sync", helium314.keyboard.latin.R.drawable.ic_cross_clipboard, CrossSyncActivity::class.java),
+            Triple("Keyboard setting", helium314.keyboard.latin.R.drawable.ic_cross_keyboard, CrossKeyboardSettingsActivity::class.java))
+        val bar = LinearLayout(this).apply {
+            setBackgroundColor(0xFF0A101F.toInt())
+            setPadding(dp(8), dp(6), dp(8), dp(8))
+        }
+        tabs.forEachIndexed { index, (name, iconRes, target) ->
+            val chosen = index == tab
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                isClickable = true
+                setOnClickListener {
+                    if (!chosen) {
+                        startActivity(Intent(this@CrossScreen, target).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
+                        finish()
+                        overridePendingTransition(0, 0)
+                    }
+                }
+            }
+            val holder = LinearLayout(this).apply {
+                gravity = Gravity.CENTER
+                if (chosen) background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(0xFF2F57D8.toInt(), 0xFF2E86E6.toInt())).apply { cornerRadius = dp(18).toFloat(); setStroke(dp(1), 0xFF5AA2FF.toInt()) }
+                addView(icon(iconRes, if (chosen) 0xFFBFE0FF.toInt() else SECONDARY, 24))
+            }
+            item.addView(holder, LinearLayout.LayoutParams(dp(64), dp(34)))
+            item.addView(label(name, 12f, if (chosen) TEXT else SECONDARY).apply { gravity = Gravity.CENTER; maxLines = 1 },
+                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(3) })
+            bar.addView(item, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+        return bar
+    }
+
+    protected fun icon(res: Int, tint: Int = TEXT, size: Int = 24) = ImageView(this).apply {
+        setImageResource(res)
+        imageTintList = ColorStateList.valueOf(tint)
+        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+    }
+
+    protected fun glassDrawable(radius: Int, fill: Int = GLASS, stroke: Int = GLASS_STROKE) =
+        GradientDrawable().apply { setColor(fill); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke) }
+
+    protected fun pill(text: String, textColor: Int, background: Int, size: Float = 12f) = label(text, size, textColor).apply {
+        setPadding(dp(10), dp(3), dp(10), dp(3))
+        this.background = rounded(background, 12)
+    }
+
+    /** Round icon holder as used for devices and settings rows. */
+    protected fun iconTile(res: Int, tint: Int = 0xFF6CB8FF.toInt(), size: Int = 44, round: Boolean = true) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER
+        background = GradientDrawable().apply {
+            setColor(0x33406CFF); setStroke(dp(1), 0x44406CFF)
+            if (round) shape = GradientDrawable.OVAL else cornerRadius = dp(12).toFloat()
+        }
+        addView(icon(res, tint, size / 2))
+        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+    }
+
+    /** Gradient button as in the mock ups; [danger] gives the red outlined one. */
+    protected fun fancyButton(text: String, iconRes: Int? = null, danger: Boolean = false, action: () -> Unit) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+        background = if (danger) GradientDrawable().apply { setColor(0x33B00020); cornerRadius = dp(14).toFloat(); setStroke(dp(1), 0xFF7A2630.toInt()) }
+        else GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF6A5CF5.toInt(), 0xFF22B8EA.toInt())).apply { cornerRadius = dp(14).toFloat() }
+        isClickable = true
+        setOnClickListener { action() }
+        val color = if (danger) 0xFFFF6B6B.toInt() else Color.WHITE
+        if (iconRes != null) addView(icon(iconRes, color, 20).apply { (layoutParams as LinearLayout.LayoutParams).rightMargin = dp(8) })
+        addView(label(text, 16f, color).apply { setTypeface(typeface, Typeface.BOLD) })
+    }
+
+    override fun onResume() {
+        super.onResume()
+        CrossPrefs.editPaused = true // so keys can be typed in these screens
+        if (tab >= 0) prefs().edit().putInt(LAST_TAB, tab).apply()
+    }
 
     override fun onPause() {
         super.onPause()
@@ -91,7 +187,11 @@ abstract class CrossScreen : Activity() {
     protected fun rebuild() {
         val position = scroll.scrollY
         list.removeAllViews()
-        list.addView(LinearLayout(this).apply {
+        if (tab >= 0) list.addView(tabHeader() ?: LinearLayout(this).apply {
+            setPadding(dp(4), dp(10), 0, dp(8))
+            addView(label(heading, 26f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+        })
+        else list.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(8), 0, dp(8))
             addView(label("‹", 34f, TEXT).apply { setPadding(0, 0, dp(16), dp(4)); setOnClickListener { finish() } })
@@ -110,14 +210,14 @@ abstract class CrossScreen : Activity() {
     private fun pressable(color: Int, radius: Int) =
         RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), rounded(color, radius), rounded(Color.WHITE, radius))
 
-    private fun LinearLayout.addSpaced(view: View, top: Int) =
+    protected fun LinearLayout.addSpaced(view: View, top: Int) =
         addView(view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(top) })
 
     protected fun card(title: String? = null, build: LinearLayout.() -> Unit) {
         if (title != null) list.addSpaced(label(title, 14f, ACCENT).apply { setPadding(dp(8), 0, 0, 0) }, 16)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(CARD, 20)
+            background = if (glass) glassDrawable(20) else rounded(CARD, 20)
             setPadding(dp(14), dp(10), dp(14), dp(14))
             build()
         }
@@ -199,5 +299,8 @@ abstract class CrossScreen : Activity() {
         const val ACCENT = 0xFF3A82F7.toInt()
         const val TEXT = 0xFFF5F5F7.toInt()
         const val SECONDARY = 0xFFA2A2AB.toInt()
+        const val GLASS = 0x99111B33.toInt()
+        const val GLASS_STROKE = 0x663A82F7
+        const val LAST_TAB = "cross_last_tab"
     }
 }

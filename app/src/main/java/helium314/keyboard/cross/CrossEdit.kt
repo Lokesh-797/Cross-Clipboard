@@ -9,7 +9,7 @@ import helium314.keyboard.keyboard.KeyboardView
 
 /** What is being edited: one key of the real keyboard. */
 class EditTarget(val name: String, val kind: String, val group: String, val original: String, val output: String, val page: Int) {
-    val typable get() = kind == "map" || kind == "page"
+    val typable get() = kind == "map" || kind == "page" || kind == "extra"
 }
 
 /** Editor mode: a tap on a key of the real keyboard opens a small editor right above the keyboard. */
@@ -33,6 +33,11 @@ object CrossEdit {
     private fun describe(keyboard: Keyboard, key: Key): EditTarget? {
         val element = keyboard.mId.element
         val label = key.label ?: ""
+        if (key.crossExtraIndex >= 0) {
+            val extra = CrossPrefs.extras.getOrNull(key.crossExtraIndex) ?: return null
+            val prefix = if (extra.group == CrossPrefs.GROUP_NUMPAD) "np:" else ""
+            return EditTarget(prefix + label.lowercase(), "extra", extra.group, key.crossExtraIndex.toString(), label, -1)
+        }
         val functional = key.hasFunctionalBackground() || key.hasActionKeyBackground()
         val typable = label.isNotEmpty() && !functional
         val isDigit = label.length == 1 && label[0] in '0'..'9'
@@ -49,6 +54,7 @@ object CrossEdit {
             else -> "fixed"
         }
         val name = KeyboardView.crossColorName(key, keyboard) ?: label.lowercase().ifEmpty { return null }
+        // arrows and other icon keys have a name from their code, so they can be resized and coloured too
         val original = if (kind == "map") CrossPrefs.originalOf(group, label.lowercase()) else label
         return EditTarget(name, kind, group, original, label, page)
     }

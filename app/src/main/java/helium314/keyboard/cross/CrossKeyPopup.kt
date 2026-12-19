@@ -120,13 +120,15 @@ class CrossKeyPopup(private val anchor: View) {
                 if (i >= 0) { r[i] = value.replace(" ", ""); break }
             }
             context.prefs().edit().putString(CrossPrefs.PAGE_PREFIX + t.page, rows.joinToString("\n") { it.joinToString(" ") }).apply()
+        } else if (t.kind == "extra") {
+            CrossPrefs.setExtraValue(context, t.original.toInt(), value)
         } else {
             CrossPrefs.setMapped(context, t.group, t.original, value)
         }
         target = EditTarget(t.name, t.kind, t.group, t.original, value.take(30), t.page)
         refresh()
         // names of keys follow what they type, so the editor now follows the renamed key
-        val renamed = if (t.kind == "map") (if (t.group == CrossPrefs.GROUP_NUMPAD) "np:" else "") + value.lowercase() else value.lowercase()
+        val renamed = if (t.kind == "map" || t.kind == "extra") (if (t.group == CrossPrefs.GROUP_NUMPAD) "np:" else "") + value.lowercase() else value.lowercase()
         target = EditTarget(renamed, t.kind, t.group, t.original, value, t.page)
         build()
     }
@@ -186,9 +188,21 @@ class CrossKeyPopup(private val anchor: View) {
             }
         }
 
+        if (t.kind == "map") {
+            box.addView(button("＋ Add a new key after this one") {
+                CrossPrefs.addExtra(context, t.group, t.original, "+")
+                refresh()
+            })
+        } else if (t.kind == "extra") {
+            box.addView(button("Delete this key") {
+                CrossPrefs.removeExtra(context, t.original.toInt())
+                dismiss()
+                refresh()
+            })
+        }
         val size = CrossPrefs.size(t.name)
-        box.addView(stepper("Width", "${size.width}%", { CrossPrefs.setSize(context, t.name, size.width - 25, size.height); refresh() },
-            { CrossPrefs.setSize(context, t.name, size.width + 25, size.height); refresh() }))
+        box.addView(stepper("Width", "${size.width}%", { CrossPrefs.setSize(context, t.name, size.width - 10, size.height); refresh() },
+            { CrossPrefs.setSize(context, t.name, size.width + 10, size.height); refresh() }))
         box.addView(stepper("Height", "${size.height}%", { CrossPrefs.setSize(context, t.name, size.width, size.height - 10); refresh() },
             { CrossPrefs.setSize(context, t.name, size.width, size.height + 10); refresh() }))
         val gh = CrossPrefs.gapHFor(t.name)

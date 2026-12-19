@@ -144,6 +144,7 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
                 it
             }
 
+            val row = withExtraKeys(row)
             // build list of functional keys of same size as baseKeys
             val functionalKeysFromTop = functionalKeysTop.getOrNull(i) ?: emptyList()
             val functionalKeysFromBottom = functionalKeysBottom.getOrNull(i - bottomIndexOffset) ?: emptyList()
@@ -279,13 +280,43 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
         // functional keys from top rows are the outermost, if there are some in the same row
         functionalKeysFromTopLeft.addAll(functionalKeysFromBottomLeft)
         functionalKeysFromBottomRight.addAll(functionalKeysFromTopRight)
-        val functionalKeysLeft = functionalKeysFromTopLeft.map { remap(it).toKeyParams(params) }
-        val functionalKeysRight = functionalKeysFromBottomRight.map { remap(it).toKeyParams(params) }
+        val functionalKeysLeft = functionalKeysFromTopLeft.map { scaledFunctional(remap(it)) }
+        val functionalKeysRight = functionalKeysFromBottomRight.map { scaledFunctional(remap(it)) }
         return functionalKeysLeft to functionalKeysRight
+    }
+
+    /** Width set in the keyboard editor for shift, delete, space, arrows and the other non-letter keys. */
+    private fun scaledFunctional(key: KeyData): KeyParams = key.toKeyParams(params).also { keyParams ->
+        if (key.isKeyPlaceholder()) return@also
+        val name = CrossPrefs.keyNameFor(key.code, key.label) ?: return@also
+        val scale = CrossPrefs.widthScale((if (params.mId.element == KeyboardElement.NUMPAD) "np:" else "") + name)
+        if (scale != 1f && keyParams.mWidth > 0f) keyParams.mWidth *= scale
+    }
+
+    /** Adds the keys the user created in the keyboard editor. */
+    private fun withExtraKeys(row: List<KeyData>): List<KeyData> {
+        val element = params.mId.element
+        val group = when {
+            element == KeyboardElement.NUMPAD -> CrossPrefs.GROUP_NUMPAD
+            element.isAlphabet -> CrossPrefs.GROUP_ABC
+            else -> return row
+        }
+        if (CrossPrefs.extras.none { it.group == group }) return row
+        val out = ArrayList<KeyData>()
+        for (key in row) {
+            out.add(key)
+            val original = when (key.label) { "comma" -> ","; "period" -> "."; else -> key.label.lowercase() }
+            CrossPrefs.extras.forEachIndexed { i, extra ->
+                if (extra.group == group && extra.after == original && i < 30)
+                    out.add(TextKeyData(label = extra.value, labelFlags = Key.LABEL_FLAGS_CROSS_EXTRA or ((i + 1) shl 22)))
+            }
+        }
+        return out
     }
 
     /** Applies the user's own key mapping from the keyboard editor. */
     private fun remap(key: KeyData): KeyData {
+        if (key.labelFlags and Key.LABEL_FLAGS_CROSS_EXTRA != 0) return key
         val element = params.mId.element
         val original = when (key.label) {
             "comma" -> ","

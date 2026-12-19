@@ -143,6 +143,7 @@ class CrossKeyboardTest {
     @Test fun screensOpen() {
         Robolectric.buildActivity(CrossSyncActivity::class.java).setup()
         Robolectric.buildActivity(helium314.keyboard.cross.CrossFilesActivity::class.java).setup()
+        Robolectric.buildActivity(helium314.keyboard.cross.CrossKeyboardSettingsActivity::class.java).setup()
         for (screen in listOf("menu", "abc", "function", "action", "numpad", "symbols", "size", "memory"))
             Robolectric.buildActivity(CrossEditorActivity::class.java, Intent().putExtra("screen", screen)).setup()
     }
