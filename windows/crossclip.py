@@ -146,6 +146,7 @@ class SyncCore:
                  on_file_open=None, on_file_done=None, on_file_progress=None):
         self.on_file_open, self.on_file_done = on_file_open, on_file_done
         self.on_file_progress = on_file_progress
+        self.cancel_file = False
         self.key, self.id, self.name, self.port, self.hosts = key, device_id, name, port, list(hosts)
         self.on_clip, self.on_image, self.on_peer, self.on_status = on_clip, on_image, on_peer, on_status
         self.peers = {}  # device id -> (name, ip, port, last seen)
@@ -235,7 +236,10 @@ class SyncCore:
                 s.sendall(struct.pack(">I", len(header)) + header)
                 aes = AESGCM(self._file_key(msg_id))
                 counter = sent = 0
+                self.cancel_file = False
                 while True:
+                    if self.cancel_file:
+                        raise OSError("cancelled")
                     block = src.read(CHUNK)
                     if not block:
                         break
@@ -263,7 +267,10 @@ class SyncCore:
             aes = AESGCM(self._file_key(msg[2]))
             counter = got = 0
             begin, shown = time.time(), 0.0
+            self.cancel_file = False
             while True:
+                if self.cancel_file:
+                    raise OSError("cancelled")
                 (n,) = struct.unpack(">I", read(4))
                 if n == 0:
                     break
@@ -378,10 +385,17 @@ class SyncCore:
             time.sleep(8)
 
 
+SAVE_DIR = {"path": ""}
+
+
+def save_folder():
+    return SAVE_DIR["path"] or os.path.join(os.path.expanduser("~"), "Downloads", "CrossClipboard")
+
+
 class FileSink:
-    """A file being received; written to Downloads\\CrossClipboard."""
+    """A file being received; written to the chosen folder (default Downloads\\CrossClipboard)."""
     def __init__(self, name):
-        folder = os.path.join(os.path.expanduser("~"), "Downloads", "CrossClipboard")
+        folder = save_folder()
         os.makedirs(folder, exist_ok=True)
         base, ext = os.path.splitext(name)
         path, n = os.path.join(folder, name), 1
@@ -554,6 +568,9 @@ def main():
     config.setdefault("id", uuid.uuid4().hex)
     config.setdefault("hosts", "")
     config.setdefault("devices", [])  # saved devices: {id, name, ip, seen}
+    config.setdefault("save_dir", "")
+    config.setdefault("watch_shots", True)
+    SAVE_DIR["path"] = config["save_dir"]
     if "key" not in config:
         config["key"] = secrets.token_hex(32)
 
@@ -569,8 +586,8 @@ def main():
 
     root = tk.Tk()
     root.title("Cross Clipboard")
-    root.geometry("900x580")
-    root.minsize(780, 520)
+    root.geometry("900x640")
+    root.minsize(780, 600)
     BG, CARD, FG, DIM, ACCENT = "#0f0f11", "#1d1d21", "#f5f5f7", "#a2a2ab", "#3a82f7"
     root.configure(bg=BG)
     style = ttk.Style()
@@ -655,7 +672,10 @@ def main():
 
         def work():
             sent = 0
+            state["cancel"] = False
             for path in paths:
+                if state["cancel"]:
+                    break
                 size, begin = os.path.getsize(path), time.time()
 
                 def progress(done, total, path=path, begin=begin):
@@ -664,16 +684,43 @@ def main():
                 with open(path, "rb", buffering=1 << 20) as src:
                     if core.send_file(target, os.path.basename(path), size, src, progress):
                         sent += 1
-            events.put(("sent", f"Sent {sent} of {len(paths)} file(s)"))
+            events.put(("sent", f"Sent {sent} of {len(paths)} file(s)" + (" (cancelled)" if state["cancel"] else "")))
         threading.Thread(target=work, daemon=True).start()
 
     def open_received():
-        folder = os.path.join(os.path.expanduser("~"), "Downloads", "CrossClipboard")
+        folder = save_folder()
         os.makedirs(folder, exist_ok=True)
         os.startfile(folder)
 
+    folder_var = tk.StringVar()
+
+    def show_folder():
+        folder_var.set(f"Saved in: {save_folder()}")
+
+    def choose_folder():
+        from tkinter import filedialog
+        chosen = filedialog.askdirectory(title="Folder for received files")
+        if chosen:
+            config["save_dir"] = chosen
+            SAVE_DIR["path"] = chosen
+            save()
+            show_folder()
+
+    def cancel_transfer():
+        state["cancel"] = True
+        if state["core"]:
+            state["core"].cancel_file = True
+
     ttk.Button(file_row, text="Send files...", style="Accent.TButton", command=send_files).pack(side="left", expand=True, fill="x", padx=(0, 4))
     ttk.Button(file_row, text="Received files", command=open_received).pack(side="left", expand=True, fill="x")
+
+    show_folder()
+    tk.Label(files_card, textvariable=folder_var, bg=CARD, fg=DIM, font=("Segoe UI", 9), anchor="w", justify="left",
+             wraplength=380).pack(fill="x", pady=(6, 0))
+    row2 = tk.Frame(files_card, bg=CARD)
+    row2.pack(fill="x", pady=(6, 0))
+    ttk.Button(row2, text="Choose folder...", command=choose_folder).pack(side="left", expand=True, fill="x", padx=(0, 4))
+    ttk.Button(row2, text="Cancel transfer", command=cancel_transfer).pack(side="left", expand=True, fill="x")
 
     startup = tk.BooleanVar(value=autostart_enabled())
 
@@ -681,6 +728,42 @@ def main():
         set_autostart(startup.get())
     ttk.Checkbutton(root, text="Start with Windows (in the tray)", variable=startup, command=toggle_startup).grid(
         row=2, column=0, columnspan=2, sticky="w", padx=18, pady=8)
+
+    watch = tk.BooleanVar(value=config["watch_shots"])
+
+    def toggle_watch():
+        config["watch_shots"] = watch.get()
+        save()
+    ttk.Checkbutton(root, text="Send screenshots saved by Win+PrtSc to the phone", variable=watch, command=toggle_watch).grid(
+        row=3, column=0, columnspan=2, sticky="w", padx=18, pady=(0, 8))
+
+    shot_dirs = [os.path.join(os.path.expanduser("~"), "Pictures", "Screenshots"),
+                 os.path.join(os.environ.get("OneDrive", ""), "Pictures", "Screenshots")]
+    shots = {"mark": time.time(), "tick": 0}
+
+    def look_for_screenshots(core):
+        shots["tick"] += 1
+        if shots["tick"] % 4 or not core or not watch.get():
+            return
+        for folder in shot_dirs:
+            try:
+                names = [n for n in os.listdir(folder) if n.lower().endswith((".png", ".jpg", ".jpeg"))]
+            except OSError:
+                continue
+            for n in names:
+                full = os.path.join(folder, n)
+                try:
+                    modified = os.path.getmtime(full)
+                    if modified <= shots["mark"] or time.time() - modified < 0.8:
+                        continue
+                    shots["mark"] = max(shots["mark"], modified)
+                    with open(full, "rb") as f:
+                        data = f.read()
+                except OSError:
+                    continue
+                if 0 < len(data) <= 25 * 1024 * 1024:
+                    core.send_image("image/jpeg" if n.lower().endswith((".jpg", ".jpeg")) else "image/png", data)
+                    status.set(f"Screenshot sent ({format_size(len(data))})")
 
     tray = {"icon": None}
 
@@ -894,6 +977,7 @@ def main():
                     state["last"] = None
                     core.send_image("image/png", image)
                     status.set(f"Picture sent ({format_size(len(image))})")
+        look_for_screenshots(core)
         refresh_devices()
         root.after(400, tick)
 

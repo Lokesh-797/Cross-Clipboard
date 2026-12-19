@@ -64,7 +64,13 @@ public final class SyncCore {
         OutputStream openFile(String fromName, String name, long size);
         void fileDone(String fromName, String name, long size, boolean ok, OutputStream stream);
         void onStatus(String status);
+        /** Called now and then while a file is coming in. */
+        default void fileProgress(String fromName, String name, long got, long size) { }
     }
+
+    private volatile boolean cancelFile = false;
+    /** Stops the file that is being sent or received right now. */
+    public void cancelTransfer() { cancelFile = true; }
 
     public static final class Peer {
         public final String id, name, ip;
@@ -488,9 +494,11 @@ public final class SyncCore {
             socket.setReceiveBufferSize(1 << 20);
             SecretKeySpec fk = new SecretKeySpec(fileKey(m.id), "AES");
             long counter = 0, got = 0;
+            cancelFile = false;
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             byte[] buffer = new byte[CHUNK + 16];
             while (true) {
+                if (cancelFile) throw new IOException("cancelled");
                 int length = in.readInt();
                 if (length == 0) break;
                 if (length < 16 || length > CHUNK + 16) throw new IOException("bad chunk");
@@ -500,6 +508,7 @@ public final class SyncCore {
                 out.write(plain);
                 got += plain.length;
                 if (got > size) throw new IOException("too much data");
+                listener.fileProgress(m.name, name, got, size);
             }
             ok = got == size;
             socket.getOutputStream().write(ok ? 1 : 0);
@@ -532,7 +541,9 @@ public final class SyncCore {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             byte[] block = new byte[CHUNK];
             long counter = 0, sent = 0;
+            cancelFile = false;
             while (true) {
+                if (cancelFile) throw new IOException("cancelled");
                 int filled = 0;
                 while (filled < CHUNK) {
                     int n = src.read(block, filled, CHUNK - filled);

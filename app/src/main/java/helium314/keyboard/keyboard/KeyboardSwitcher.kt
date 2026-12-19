@@ -381,6 +381,14 @@ class KeyboardSwitcher private constructor() {
         reloadMainKeyboard()
     }
 
+    /** Rebuilds the keyboard after an edit and stays on the page that was showing (symbols, numpad ...). */
+    fun reloadKeyboardKeepPage() {
+        if (inputView == null) return
+        KeyboardLayoutSet.clearCache()
+        saveKeyboardState() // loadKeyboard restores it instead of going back to ABC
+        reloadKeyboard()
+    }
+
     fun reloadMainKeyboard() {
         // Reload the entire keyboard, and switch to the previous layout
         val wasEmoji = isShowingEmojiPalettes

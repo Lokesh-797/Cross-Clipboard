@@ -52,8 +52,15 @@ object CrossScreenshots {
     private fun newest(context: Context): Pair<Long, Boolean>? = try {
         val columns = arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME,
             MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.RELATIVE_PATH)
-        context.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, columns, null, null,
-            "${MediaStore.Images.Media.DATE_ADDED} DESC LIMIT 1")?.use {
+        // Android 11+ refuses "LIMIT" inside the sort order, so the limit goes in a Bundle
+        val args = android.os.Bundle().apply {
+            putStringArray(android.content.ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.Images.Media.DATE_ADDED))
+            putInt(android.content.ContentResolver.QUERY_ARG_SORT_DIRECTION, android.content.ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
+            putInt(android.content.ContentResolver.QUERY_ARG_LIMIT, 1)
+        }
+        val cursor = if (Build.VERSION.SDK_INT >= 26) context.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, columns, args, null)
+            else context.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, columns, null, null, "${MediaStore.Images.Media.DATE_ADDED} DESC")
+        cursor?.use {
             if (!it.moveToFirst()) return@use null
             val name = (it.getString(1) ?: "").lowercase()
             val path = (it.getString(3) ?: "").lowercase()
@@ -62,6 +69,7 @@ object CrossScreenshots {
         }
     } catch (e: Exception) {
         Log.w(TAG, "cannot read gallery", e)
+        CrossSync.note("Could not look for screenshots: ${e.message}")
         null
     }
 

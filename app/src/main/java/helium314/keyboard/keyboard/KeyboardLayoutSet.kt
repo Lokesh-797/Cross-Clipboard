@@ -223,6 +223,9 @@ class KeyboardLayoutSet internal constructor(private val mContext: Context, priv
             clearSubtypeDisplayNameCache()
         }
 
+        /** Forget built keyboards so changed key sizes or labels show up. */
+        fun clearCache() = clearKeyboardCache()
+
         fun onKeyboardThemeChanged() {
             clearKeyboardCache()
         }

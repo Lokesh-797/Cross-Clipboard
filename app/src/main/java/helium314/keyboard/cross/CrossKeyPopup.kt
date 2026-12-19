@@ -62,7 +62,7 @@ class CrossKeyPopup(private val anchor: View) {
 
     private fun refresh() {
         CrossPrefs.load(context)
-        KeyboardSwitcher.getInstance().reloadKeyboard()
+        KeyboardSwitcher.getInstance().reloadKeyboardKeepPage()
         build()
     }
 

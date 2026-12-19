@@ -7,6 +7,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -33,6 +34,7 @@ object CrossSync {
     private const val TAG = "CrossSync"
     const val PREF_ENABLED = "cross_sync_enabled"
     const val PREF_KEY = "cross_sync_key"
+    const val PREF_SAVE_TREE = "cross_save_tree"
     const val PREF_HOSTS = "cross_sync_hosts"
     private const val PREF_SAVED = "cross_sync_saved"
     private const val PREF_DEVICE = "cross_sync_device"
@@ -55,7 +57,7 @@ object CrossSync {
     /** -1 = nothing running, -2 = running but the size is not shown (receiving), 0..100 = sending. */
     @Volatile var transferPercent = -1; private set
     @Volatile var transferDetail = ""; private set
-    private class Incoming(val uri: Uri?, val file: File?, val stream: OutputStream)
+    private class Incoming(val uri: Uri?, val file: File?, val stream: OutputStream, val tree: Boolean = false)
     private val incoming = HashMap<OutputStream, Incoming>()
 
     @Volatile var status = "Off"; private set
@@ -189,6 +191,11 @@ object CrossSync {
                     override fun onPeer(id: String, name: String, ip: String) { saveDevice(app, id, name, ip); main.post { onChange?.invoke() } }
                     override fun onStatus(message: String) { status = message; Log.i(TAG, message) }
                     override fun openFile(from: String, name: String, size: Long): OutputStream? = openIncoming(app, name)
+                    override fun fileProgress(fromName: String, name: String, got: Long, size: Long) {
+                        val pct = if (size > 0) (got * 100 / size).toInt() else 0
+                        transfer = "Receiving $name"; transferPercent = pct
+                        transferDetail = "$pct%  ·  ${formatSize(got)} of ${formatSize(size)}"
+                    }
                     override fun fileDone(from: String, name: String, size: Long, ok: Boolean, stream: OutputStream) =
                         finishIncoming(app, from, name, size, ok, stream)
                 })
@@ -228,8 +235,14 @@ object CrossSync {
     // ---- files ----
 
     private fun openIncoming(context: Context, name: String): OutputStream? = try {
+        cancelled = false
         transfer = "Receiving $name"; transferPercent = -2; transferDetail = "Receiving, please keep the app and WiFi on"
-        val item = if (Build.VERSION.SDK_INT >= 29) {
+        val tree = context.prefs().getString(PREF_SAVE_TREE, null)?.let { Uri.parse(it) }
+        val item = if (tree != null) {
+            val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            val uri = DocumentsContract.createDocument(context.contentResolver, parent, "application/octet-stream", name)!!
+            Incoming(uri, null, java.io.BufferedOutputStream(context.contentResolver.openOutputStream(uri)!!, 1 shl 20), true)
+        } else if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, name)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/CrossClipboard")
@@ -253,13 +266,15 @@ object CrossSync {
         val item = synchronized(incoming) { incoming.remove(stream) } ?: return
         try { stream.close() } catch (e: Exception) { }
         try {
-            if (item.uri != null) {
+            if (item.tree) {
+                if (!ok) DocumentsContract.deleteDocument(context.contentResolver, item.uri!!)
+            } else if (item.uri != null) {
                 if (ok) context.contentResolver.update(item.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 else context.contentResolver.delete(item.uri, null, null)
             } else if (!ok) item.file?.delete()
         } catch (e: Exception) { Log.w(TAG, "could not finish file", e) }
         transfer = ""; transferPercent = -1; transferDetail = ""
-        val text = if (ok) "Received $name (${formatSize(size)}) from $from, saved in Downloads/CrossClipboard" else "Receiving $name failed"
+        val text = if (ok) "Received $name (${formatSize(size)}) from $from, saved in ${saveFolderName(context)}" else if (cancelled) "Receiving $name cancelled" else "Receiving $name failed"
         fileLog.add(text)
         status = text
         main.post { Toast.makeText(context, text, Toast.LENGTH_LONG).show(); onChange?.invoke() }
@@ -271,14 +286,26 @@ object CrossSync {
         else -> "%d KB".format(bytes / 1024)
     }
 
+    @Volatile private var cancelled = false
+
+    /** Stops the file that is being sent or received, and the rest of the queue. */
+    fun cancelTransfer() { cancelled = true; core?.cancelTransfer() }
+
+    fun saveFolderName(context: Context): String {
+        val tree = context.prefs().getString(PREF_SAVE_TREE, null) ?: return "Downloads/CrossClipboard"
+        return Uri.parse(tree).lastPathSegment?.substringAfter(':')?.ifEmpty { null } ?: "chosen folder"
+    }
+
     /** Sends the files one after the other to a device. [done] gets a summary on the main thread. */
     fun sendFiles(context: Context, device: Saved, uris: List<Uri>, done: (String) -> Unit) {
         val running = core
         val app = context.applicationContext
         if (running == null) { done("Switch sync on first"); return }
+        cancelled = false
         Thread {
             var sent = 0
             for (uri in uris) {
+                if (cancelled) break
                 var name = uri.lastPathSegment ?: "file"
                 var size = -1L
                 try {
@@ -299,7 +326,7 @@ object CrossSync {
                             transferDetail = "$pct%  ·  ${formatSize(doneBytes)} of ${formatSize(total)}  ·  ${formatSize((doneBytes / seconds).toLong())}/s"
                         }
                         if (ok) sent++
-                        fileLog.add(if (ok) "Sent $name (${formatSize(size)}) to ${device.name}" else "Sending $name to ${device.name} failed")
+                        fileLog.add(if (ok) "Sent $name (${formatSize(size)}) to ${device.name}" else if (cancelled) "Sending $name cancelled" else "Sending $name to ${device.name} failed")
                     }
                 } catch (e: Exception) {
                     fileLog.add("Sending $name failed: ${e.message}")
