@@ -217,7 +217,7 @@ class CrossFilesActivity : CrossScreen() {
         cancelButton = fancyButton("Cancel Transfer", R.drawable.ic_cross_cancel, danger = true) { CrossSync.cancelTransfer() }
         list.addSpaced(cancelButton!!, 10)
 
-        note("Files are encrypted and sent straight to the other device over your WiFi. Files from your paired devices are saved without asking.")
+        list.note("Files are encrypted and sent straight to the other device over your WiFi. Files from your paired devices are saved without asking.")
         refresh()
     }
 

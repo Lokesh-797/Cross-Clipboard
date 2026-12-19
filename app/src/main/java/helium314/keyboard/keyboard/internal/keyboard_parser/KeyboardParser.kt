@@ -144,13 +144,13 @@ class KeyboardParser(private val params: KeyboardParams, private val context: Co
                 it
             }
 
-            val row = withExtraKeys(row)
+            val rowWithExtras = withExtraKeys(row)
             // build list of functional keys of same size as baseKeys
             val functionalKeysFromTop = functionalKeysTop.getOrNull(i) ?: emptyList()
             val functionalKeysFromBottom = functionalKeysBottom.getOrNull(i - bottomIndexOffset) ?: emptyList()
             functionalKeys.add(getFunctionalKeysBySide(functionalKeysFromTop, functionalKeysFromBottom))
 
-            row.map { original ->
+            rowWithExtras.map { original ->
                 val key = remap(original)
                 val extraFlags = if (key.label.length > 2 && key.label.codePointCount(0, key.label.length) > 2 && !isEmoji(key.label))
                         Key.LABEL_FLAGS_AUTO_X_SCALE
