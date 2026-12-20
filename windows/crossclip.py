@@ -1502,7 +1502,8 @@ def main():
 
     def go(page_name):
         state["page"] = page_name
-        pages[page_name].tkraise()
+        # Page subclasses tk.Canvas, where .tkraise() is aliased to tag_raise()
+        tk.Misc.tkraise(pages[page_name])
         nav.set_active(page_name)
 
     scrollers = []
