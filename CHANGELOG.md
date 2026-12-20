@@ -10,7 +10,7 @@
 - **Backup**: `allowBackup="false"` so a restored backup cannot bring back a stale/unusable group key.
 - **Concurrent sends**: Java `SyncCore` tracks all active sends in a set (cancel/cancelAll now hit every one, not just the last).
 - **Locking**: `CrossSync.sendFiles()` no longer calls the `done` callback while holding `queueLock`.
-- **CI**: Robolectric unit-test step retries up to 3 times (Maven jar download flake).
+- **CI**: Robolectric unit-test step retries up to 3 times (Maven jar download flake); fixed workflow YAML (quoted step name).
 
 ## 2026-12-20
 
