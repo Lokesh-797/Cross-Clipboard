@@ -9,7 +9,7 @@ MAX_PACKET = 32 * 1024 * 1024
 MAX_DATA = 28 * 1024 * 1024
 MAX_AGE_MS = 15 * 60 * 1000
 PEER_TTL = 60
-HELLO, CLIP, PAIR_REQ, PAIR_OK, IMAGE, FILE, QUEUE = 1, 2, 3, 4, 5, 6, 7
+HELLO, CLIP, PAIR_REQ, PAIR_OK, IMAGE, FILE, QUEUE, CANCEL = 1, 2, 3, 4, 5, 6, 7, 8
 CHUNK = 1024 * 1024
 
 
@@ -143,16 +143,75 @@ def join(pin, device, name, hosts=(), pair_port=PAIR_PORT, timeout=12):
 
 class SyncCore:
     def __init__(self, key, device_id, name, port=PORT, hosts=(), on_clip=print, on_image=print, on_peer=None, on_status=print,
-                 on_file_open=None, on_file_done=None, on_file_progress=None, on_queue=None):
+                 on_file_open=None, on_file_done=None, on_file_progress=None, on_queue=None, on_cancel=None):
         self.on_queue = on_queue
+        self.on_cancel = on_cancel
         self.on_file_open, self.on_file_done = on_file_open, on_file_done
         self.on_file_progress = on_file_progress
-        self.cancel_file = False
+        self._lock = threading.Lock()
+        self._active_send = None
+        self._active_recvs = {}
         self.key, self.id, self.name, self.port, self.hosts = key, device_id, name, port, list(hosts)
         self.on_clip, self.on_image, self.on_peer, self.on_status = on_clip, on_image, on_peer, on_status
         self.peers = {}  # device id -> (name, ip, port, last seen)
         self.seen = {}
         self.running = False
+
+    def peer_ip_by_name(self, name):
+        if not name:
+            return None
+        for n, ip, _, _ in list(self.peers.values()):
+            if n == name:
+                return ip
+        return None
+
+    @staticmethod
+    def _abort_tx(tx):
+        tx["cancelled"] = True
+        conn = tx.get("conn")
+        if conn is not None:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def cancel_all(self):
+        with self._lock:
+            targets = list(self._active_recvs.values())
+            if self._active_send is not None:
+                targets.append(self._active_send)
+        for tx in targets:
+            self._abort_tx(tx)
+
+    def cancel_file_transfer(self, name):
+        clean = self.clean_name(name)
+        with self._lock:
+            targets = [tx for tx in self._active_recvs.values() if tx["name"] == clean]
+            if self._active_send is not None and self._active_send["name"] == clean:
+                targets.append(self._active_send)
+        for tx in targets:
+            self._abort_tx(tx)
+
+    def send_cancel(self, ip, name=None):
+        """Tells the other device to cancel one file (name) or the whole transfer (None). Non-blocking."""
+        if not self.running or not ip:
+            return
+        payload = "ALL" if name is None else f"FILE\t{self.clean_name(name)}"
+        port = next((p[2] for p in list(self.peers.values()) if p[1] == ip), self.port)
+
+        def work():
+            try:
+                with socket.create_connection((ip, port), timeout=3) as s:
+                    s.settimeout(5)
+                    packet = seal(self.key, CANCEL, self.id, self.name, self.port, payload, b"")
+                    s.sendall(struct.pack(">I", len(packet)) + packet)
+            except OSError:
+                pass
+        threading.Thread(target=work, daemon=True).start()
 
     def start(self):
         self.tcp = socket.socket()
@@ -239,8 +298,12 @@ class SyncCore:
     def send_file(self, ip, name, size, src, progress=None):
         """Sends one file (any object with read) and waits for the confirmation. Blocking."""
         port = next((p[2] for p in self.peers.values() if p[1] == ip), self.port)
+        tx = None
         try:
             with socket.create_connection((ip, port), timeout=4) as s:
+                tx = {"name": self.clean_name(name), "conn": s, "cancelled": False}
+                with self._lock:
+                    self._active_send = tx
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
                 s.settimeout(60)
                 msg_id = secrets.token_hex(8)
@@ -248,40 +311,50 @@ class SyncCore:
                 s.sendall(struct.pack(">I", len(header)) + header)
                 aes = AESGCM(self._file_key(msg_id))
                 counter = sent = 0
-                self.cancel_file = False
                 while True:
-                    if self.cancel_file:
+                    if tx["cancelled"]:
                         raise OSError("cancelled")
                     block = src.read(CHUNK)
                     if not block:
                         break
+                    if tx["cancelled"]:
+                        raise OSError("cancelled")
                     sealed = aes.encrypt(b"\0\0\0\0" + struct.pack(">Q", counter), block, None)
                     counter += 1
                     s.sendall(struct.pack(">I", len(sealed)) + sealed)
                     sent += len(block)
-                    if progress:
+                    if progress and not tx["cancelled"]:
                         progress(sent, size)
+                if tx["cancelled"]:
+                    raise OSError("cancelled")
                 s.sendall(struct.pack(">I", 0))
-                return s.recv(1) == b"\x01"
+                return (not tx["cancelled"]) and s.recv(1) == b"\x01" and (not tx["cancelled"])
         except OSError as e:
-            self.on_status(f"File send failed: {e}")
+            if not (tx and tx["cancelled"]):
+                self.on_status(f"File send failed: {e}")
             return False
+        finally:
+            with self._lock:
+                if self._active_send is tx:
+                    self._active_send = None
 
     def _receive_file(self, conn, read, msg):
         size, _, raw = msg[6].partition("\t")
-        name, sink, ok = self.clean_name(raw), None, False
+        name, sink, tx, ok = self.clean_name(raw), None, None, False
         try:
             size = int(size)
             sink = self.on_file_open(msg[4], name, size) if self.on_file_open else None
             if sink is None:
                 return
+            tx = {"name": name, "conn": conn, "cancelled": False}
+            with self._lock:
+                self._active_recvs[sink] = tx
             conn.settimeout(30)
             aes = AESGCM(self._file_key(msg[2]))
             counter = got = 0
             begin, shown = time.time(), 0.0
-            self.cancel_file = False
             while True:
-                if self.cancel_file:
+                if tx["cancelled"]:
                     raise OSError("cancelled")
                 (n,) = struct.unpack(">I", read(4))
                 if n == 0:
@@ -290,25 +363,34 @@ class SyncCore:
                     raise OSError("bad chunk")
                 plain = aes.decrypt(b"\0\0\0\0" + struct.pack(">Q", counter), read(n), None)
                 counter += 1
+                if tx["cancelled"]:
+                    raise OSError("cancelled")
                 sink.write(plain)
                 got += len(plain)
                 if got > size:
                     raise OSError("too much data")
-                if self.on_file_progress and time.time() - shown > 0.25:
+                if self.on_file_progress and not tx["cancelled"] and time.time() - shown > 0.25:
                     shown = time.time()
                     self.on_file_progress(msg[4], name, got, size, got / max(shown - begin, 0.1))
-            ok = got == size
+            if not tx["cancelled"] and got == size:
+                if hasattr(sink, "flush"):
+                    sink.flush()
+                ok = not tx["cancelled"]
             conn.sendall(b"\x01" if ok else b"\x00")
         except Exception as e:
-            self.on_status(f"File receive failed: {e}")
+            if not (tx and tx["cancelled"]):
+                self.on_status(f"File receive failed: {e}")
         finally:
             if sink is not None:
+                with self._lock:
+                    self._active_recvs.pop(sink, None)
                 try:
                     sink.close()
                 except OSError:
                     pass
+                final_ok = ok and not (tx and tx["cancelled"])
                 if self.on_file_done:
-                    self.on_file_done(msg[4], name, size if isinstance(size, int) else 0, ok, sink)
+                    self.on_file_done(msg[4], name, size if isinstance(size, int) else 0, final_ok, sink)
 
     def _check(self, msg):
         if not msg or msg[3] == self.id:
@@ -373,6 +455,14 @@ class SyncCore:
                 if size.isdigit() and raw:
                     items.append((self.clean_name(raw), int(size)))
             self.on_queue(msg[4], items)
+        elif msg[0] == CANCEL and self.on_cancel:
+            if msg[6] == "ALL":
+                self.cancel_all()
+                self.on_cancel(msg[4], None)
+            elif msg[6].startswith("FILE\t"):
+                name = self.clean_name(msg[6][5:])
+                self.cancel_file_transfer(name)
+                self.on_cancel(msg[4], name)
 
     def _udp_loop(self):
         while self.running:
@@ -1011,7 +1101,7 @@ def main():
     clipboard = WindowsClipboard()
     events = queue.Queue()
     state = {"core": None, "host": None, "pin": new_pin(), "sequence": clipboard.sequence(), "last": None,
-             "visible": True, "target": None, "cancel": False, "page": "sync", "skip": set()}
+             "visible": True, "target": None, "cancel": False, "page": "sync", "skip": set(), "refuse_until": 0.0}
     refused = set()  # names of incoming files the user cancelled before they started
     host_name = socket.gethostname()
     W = make_widgets(tk, ttk)
@@ -1059,7 +1149,7 @@ def main():
 
     # ------------------------------------------------------------------ transfer model
     # xf["files"] entries: {name, size, done, state: queued|active|done|failed|cancelled, idx (send only), abort}
-    xf = {"mode": None, "peer": "", "files": [], "state": "idle", "speed": 0.0, "phase": 0.0, "paths": [], "end": 0.0, "touch": 0.0}
+    xf = {"mode": None, "peer": "", "peer_ip": "", "files": [], "state": "idle", "speed": 0.0, "phase": 0.0, "paths": [], "end": 0.0, "touch": 0.0}
     layout = {"wide": None, "wave": True}
     row_sig = {"v": None}
     target_sig = {"v": None}
@@ -1095,11 +1185,18 @@ def main():
         save()
 
     def open_incoming(sender, file_name, size):
-        if file_name in refused:
-            events.put(("rskip", file_name))
+        clean = SyncCore.clean_name(file_name)
+        if clean in refused or time.time() < state["refuse_until"]:
+            refused.discard(clean)
+            events.put(("rskip", clean))
             return None
-        events.put(("rstart", sender, file_name, size))
-        return FileSink(file_name)
+        try:
+            sink = FileSink(clean)
+        except OSError as e:
+            events.put(("status", f"Could not save {clean}: {e}"))
+            return None
+        events.put(("rstart", sender, clean, size))
+        return sink
 
     def start_core():
         if state["core"]:
@@ -1114,6 +1211,7 @@ def main():
                         on_peer=lambda i, n, ip: events.put(("peer", i, n, ip)),
                         on_status=lambda s: events.put(("status", s)),
                         on_queue=lambda f, items: events.put(("rqueue", f, items)),
+                        on_cancel=lambda f, n: events.put(("rcancel", f, n)),
                         on_file_open=open_incoming,
                         on_file_progress=lambda f, n, got, size, speed: events.put(("rprog", f, n, got, size, speed)),
                         on_file_done=lambda f, n, size, ok, sink: events.put(("filedone", f, n, size, ok, sink.path)))
@@ -1248,11 +1346,13 @@ def main():
         paths = list(xf["paths"])
         items = [(f["name"], f["size"]) for f in xf["files"]]
         peer = next((n for _, n, ip in core.online() if ip == target), "")
-        xf.update(mode="send", state="active", peer=peer, speed=0.0, touch=time.time())
+        xf.update(mode="send", state="active", peer=peer, peer_ip=target, speed=0.0, touch=time.time())
         for f in xf["files"]:
             f["state"], f["done"], f["abort"] = "queued", 0, False
         state["cancel"] = False
         state["skip"] = set()
+        refused.clear()
+        state["refuse_until"] = 0.0
 
         def work():
             sent = 0
@@ -1273,12 +1373,22 @@ def main():
                         ok = core.send_file(target, os.path.basename(p), os.path.getsize(p), src, progress)
                 except OSError as e:
                     events.put(("status", f"Could not read {os.path.basename(p)}: {e}"))
+                if state["cancel"] or idx in state["skip"]:
+                    ok = False
                 sent += 1 if ok else 0
                 events.put(("send_end", idx, ok))
             events.put(("sent", sent, len(paths), state["cancel"]))
         threading.Thread(target=work, daemon=True).start()
 
-    def cancel_all():
+    def current_peer_ip():
+        if xf.get("peer_ip"):
+            return xf["peer_ip"]
+        core = state["core"]
+        if core and xf.get("peer"):
+            return core.peer_ip_by_name(xf["peer"])
+        return state["target"]
+
+    def cancel_all(notify=True):
         if xf["state"] != "active":
             return
         state["cancel"] = True
@@ -1286,32 +1396,53 @@ def main():
             if f["state"] == "queued":
                 f["state"] = "cancelled"
                 if xf["mode"] == "recv":
-                    refused.add(f["name"])
+                    refused.add(SyncCore.clean_name(f["name"]))
             elif f["state"] == "active":
                 f["abort"] = True
-        if state["core"]:
-            state["core"].cancel_file = True
+                f["state"] = "cancelled"
+        if xf["mode"] == "recv":
+            state["refuse_until"] = time.time() + 8.0
+        core = state["core"]
+        ip = current_peer_ip() if notify else None
+        if core:
+            core.cancel_all()
+            if ip:
+                core.send_cancel(ip, None)
         hint.set("Cancelling...")
         finalize_receive()
 
-    def cancel_one(f):
+    def cancel_one(f, notify=True):
+        clean = SyncCore.clean_name(f["name"])
+        ip = current_peer_ip() if notify else None
+        core = state["core"]
         if f["state"] == "queued":
             f["state"] = "cancelled"
             if xf["mode"] == "recv":
-                refused.add(f["name"])      # refused when its header arrives
+                refused.add(clean)      # refused when its header arrives
             else:
                 state["skip"].add(f["idx"])
+            if core and ip:
+                core.send_cancel(ip, clean)
             finalize_receive()
         elif f["state"] == "active":
             f["abort"] = True
-            if state["core"]:
-                state["core"].cancel_file = True   # only this file; the next one carries on
+            f["state"] = "cancelled"
+            if xf["mode"] == "send":
+                state["skip"].add(f["idx"])
+            if core:
+                core.cancel_file_transfer(clean)   # only this file; the next one carries on
+                if ip:
+                    core.send_cancel(ip, clean)
+            finalize_receive()
+        if xf["mode"] == "send" and xf["state"] == "active" and not any(x["state"] in ("queued", "active") for x in xf["files"]):
+            state["cancel"] = True
 
     def finalize_receive():
         """A receiving session is over when no file is waiting or running."""
         if xf["mode"] == "recv" and xf["state"] == "active" and not any(f["state"] in ("queued", "active") for f in xf["files"]):
-            xf["state"] = "cancelled" if any(f["state"] == "cancelled" for f in xf["files"]) and not any(f["state"] == "done" for f in xf["files"]) else "done"
+            xf["state"] = "cancelled" if any(f["state"] == "cancelled" for f in xf["files"]) else "done"
             xf["end"] = time.time()
+            xf["speed"] = 0.0
 
     def row_menu(event, f):
         menu = tk.Menu(root, tearoff=0, bg=CARD2, fg=FG, activebackground=INDIGO, activeforeground="#ffffff", bd=0, relief="flat")
@@ -1874,8 +2005,11 @@ def main():
         if not (xf["mode"] == "recv" and xf["state"] == "active"):
             xf.update(mode="recv", state="active", files=[], paths=[], speed=0.0)
             refused.clear()
+            state["refuse_until"] = 0.0
             state["cancel"] = False
-        xf.update(peer=sender, touch=time.time())
+        core = state["core"]
+        ip = core.peer_ip_by_name(sender) if core else None
+        xf.update(peer=sender, peer_ip=ip or xf.get("peer_ip", ""), touch=time.time())
 
     def handle(event):
         kind = event[0]
@@ -1906,6 +2040,19 @@ def main():
                 f["state"], f["size"] = "active", event[3]
             else:
                 xf["files"].append({"name": event[2], "size": event[3], "done": 0, "state": "active"})
+        elif kind == "rcancel":
+            sender, name = event[1], event[2]
+            if name is None:
+                cancel_all(notify=False)
+                toast(f"Transfer cancelled by {sender}")
+            else:
+                clean = SyncCore.clean_name(name)
+                f = find_file(clean, ("queued", "active"))
+                if f:
+                    cancel_one(f, notify=False)
+                elif xf["mode"] == "recv":
+                    refused.add(clean)
+                    finalize_receive()
         elif kind == "rskip":    # a file the user cancelled arrived and was refused
             f = find_file(event[1], ("queued",))
             if f:
@@ -1914,20 +2061,21 @@ def main():
             finalize_receive()
         elif kind == "rprog":
             f = find_file(event[2], ("active",))
-            if f:
+            if f and not f.get("abort"):
                 f["done"], f["size"] = event[3], event[4]
                 xf["speed"] = event[5]
                 xf["touch"] = time.time()
         elif kind == "filedone":
-            f = find_file(event[2], ("active",))
-            if event[4]:
+            f = find_file(event[2], ("active",)) or find_file(event[2], ("cancelled",))
+            if event[4] and not (f and (f.get("abort") or f["state"] == "cancelled")):
                 if f:
                     f["state"], f["done"] = "done", f["size"]
                 toast(f"Received {event[2]} ({format_size(event[3])}) from {event[1]}")
             else:
+                was_cancelled = bool(state["cancel"] or (f and (f.get("abort") or f["state"] == "cancelled")))
                 if f:
-                    f["state"] = "cancelled" if (f.get("abort") or state["cancel"]) else "failed"
-                toast(f"Receiving {event[2]} {'cancelled' if f and f['state'] == 'cancelled' else 'failed'}")
+                    f["state"] = "cancelled" if was_cancelled else "failed"
+                toast(f"Receiving {event[2]} {'cancelled' if was_cancelled else 'failed'}")
                 try:
                     os.remove(event[5])
                 except OSError:
@@ -1936,23 +2084,31 @@ def main():
             finalize_receive()
         elif kind == "sbegin":
             if event[1] < len(xf["files"]):
-                xf["files"][event[1]]["state"] = "active"
+                f = xf["files"][event[1]]
+                if not f.get("abort") and f["state"] != "cancelled":
+                    f["state"] = "active"
         elif kind == "sprog":
             if event[1] < len(xf["files"]):
-                xf["files"][event[1]]["done"] = event[2]
-                xf["speed"] = event[4]
+                f = xf["files"][event[1]]
+                if not f.get("abort") and f["state"] != "cancelled":
+                    f["done"] = event[2]
+                    xf["speed"] = event[4]
         elif kind == "send_end":
             if event[1] < len(xf["files"]):
                 f = xf["files"][event[1]]
-                f["state"] = "done" if event[2] else ("cancelled" if (f.get("abort") or state["cancel"] or f["state"] == "cancelled") else "failed")
-                if event[2]:
+                was_cancelled = bool(f.get("abort") or state["cancel"] or f["state"] == "cancelled")
+                if event[2] and not was_cancelled:
+                    f["state"] = "done"
                     f["done"] = f["size"]
+                else:
+                    f["state"] = "cancelled" if was_cancelled else "failed"
         elif kind == "sent":
             for f in xf["files"]:
                 if f["state"] in ("queued", "active"):
                     f["state"] = "cancelled"
-            xf.update(state="cancelled" if event[3] else "done", paths=[], end=time.time())
-            toast(f"Sent {event[1]} of {event[2]} file(s)" + (" (cancelled)" if event[3] else ""))
+            any_cancelled = any(f["state"] == "cancelled" for f in xf["files"])
+            xf.update(state="cancelled" if (event[3] or any_cancelled) else "done", paths=[], end=time.time(), speed=0.0)
+            toast(f"Sent {event[1]} of {event[2]} file(s)" + (" (cancelled)" if (event[3] or any_cancelled) else ""))
         elif kind == "peer":
             save_device(event[1], event[2], event[3])
         elif kind == "status":

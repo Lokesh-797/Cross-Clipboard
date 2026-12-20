@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.widget.Toast
 import java.io.OutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -73,8 +74,11 @@ object CrossSync {
     @Volatile var busy = false; private set
     @Volatile var queueSending = true; private set
     @Volatile var queueDevice = ""; private set
+    @Volatile private var queuePeerIp = ""
     @Volatile var speed = 0L; private set
-    private var receiving: QueueItem? = null
+    private val queueLock = Any()
+    private val refusedFiles = HashSet<String>()
+    private val streamItems = ConcurrentHashMap<OutputStream, QueueItem>()
     /** Bytes of the files that are not cancelled. */
     fun queueTotal() = queue.filter { !it.cancelled }.sumOf { it.size }
     fun queueDone() = queue.filter { !it.cancelled }.sumOf { if (it.state == 2) it.size else it.done }
@@ -84,7 +88,16 @@ object CrossSync {
     private var recvTime = 0L
     private var recvBytes = 0L
 
-    private fun refreshBusy() { if (!queueSending) busy = queue.any { it.active } }
+    private fun peerIp(): String? = queuePeerIp.ifEmpty { core?.peerIpByName(queueDevice) }
+
+    private fun refreshBusy() {
+        val active = queue.any { it.active }
+        if (!queueSending) busy = active
+        if (!active) {
+            speed = 0
+            transfer = ""; transferPercent = -1; transferDetail = ""
+        }
+    }
 
     private fun touch() {
         lastActivity = System.currentTimeMillis()
@@ -93,43 +106,99 @@ object CrossSync {
 
     /** A batch that was announced but never arrived (the other side stopped) must not keep the screen busy. */
     private fun staleCheck() {
-        if (queueSending || !busy || queue.any { it.state == 1 }) return
-        if (System.currentTimeMillis() - lastActivity < 19000) return
-        queue.filter { it.state == 0 }.forEach { it.cancelled = true }
-        refreshBusy()
-        speed = 0
+        synchronized(queueLock) {
+            if (queueSending || !busy || queue.any { it.state == 1 }) return
+            if (System.currentTimeMillis() - lastActivity < 19000) return
+            queue.filter { it.state == 0 }.forEach { it.cancelled = true; it.state = 3 }
+            refreshBusy()
+        }
     }
 
     /** Receiving side: the other device announced the files of a batch. */
     fun onQueue(from: String, names: Array<String>, sizes: LongArray) {
-        if (busy && queueSending) return
-        if (!busy) { queue.clear(); queueSending = false; queueDevice = from; speed = 0 }
-        refuseUntil = 0
-        names.forEachIndexed { i, name -> queue.add(QueueItem(name, sizes[i], false)) }
-        busy = true
-        touch()
+        synchronized(queueLock) {
+            if (busy && queueSending) return
+            if (!busy) {
+                queue.clear()
+                refusedFiles.clear()
+                queueSending = false
+                queueDevice = from
+                queuePeerIp = core?.peerIpByName(from) ?: ""
+                speed = 0
+            }
+            refuseUntil = 0
+            names.forEachIndexed { i, name -> queue.add(QueueItem(SyncCore.cleanName(name), sizes[i], false)) }
+            busy = true
+            touch()
+        }
+        main.post { onChange?.invoke() }
     }
 
     /** Cancels one file: a waiting one is skipped, the running one is aborted, the rest goes on. */
-    fun cancelItem(item: QueueItem) {
-        if (item.state == 1) { item.cancelled = true; core?.cancelTransfer() }
-        else if (item.state == 0) { item.cancelled = true; if (item.sending) item.state = 3 }
-        refreshBusy()
+    fun cancelItem(item: QueueItem, notify: Boolean = true) {
+        val targetIp: String?
+        val cleanName = SyncCore.cleanName(item.name)
+        synchronized(queueLock) {
+            if (item.state == 1) {
+                item.cancelled = true
+                item.state = 3
+                core?.cancelFile(cleanName)
+            } else if (item.state == 0) {
+                item.cancelled = true
+                item.state = 3
+                if (!item.sending) refusedFiles.add(cleanName)
+            }
+            refreshBusy()
+            if (queueSending && queue.none { it.active }) stopAll = true
+            targetIp = if (notify) peerIp() else null
+        }
+        if (targetIp != null) core?.sendCancel(targetIp, cleanName)
+        main.post { onChange?.invoke() }
     }
 
     /** Stops the running file and everything that waits. */
-    fun cancelAll() {
-        stopAll = true
-        var running = false
-        queue.forEach {
-            if (it.state == 1) { it.cancelled = true; running = true }
-            else if (it.state == 0) { it.cancelled = true; if (it.sending) it.state = 3 }
+    fun cancelAll(notify: Boolean = true) {
+        val targetIp: String?
+        synchronized(queueLock) {
+            stopAll = true
+            queue.forEach {
+                if (it.state == 1 || it.state == 0) {
+                    it.cancelled = true
+                    it.state = 3
+                    if (!queueSending) refusedFiles.add(SyncCore.cleanName(it.name))
+                }
+            }
+            if (!queueSending) refuseUntil = System.currentTimeMillis() + 8000
+            core?.cancelAll()
+            refreshBusy()
+            targetIp = if (notify) peerIp() else null
         }
-        if (!queueSending) refuseUntil = System.currentTimeMillis() + 8000
-        if (running) core?.cancelTransfer()
-        refreshBusy()
+        if (targetIp != null) core?.sendCancel(targetIp, null)
+        main.post { onChange?.invoke() }
     }
-    private class Incoming(val uri: Uri?, val file: File?, val stream: OutputStream, val tree: Boolean = false)
+
+    private fun handleRemoteCancel(from: String, name: String?) {
+        if (name == null) {
+            cancelAll(notify = false)
+            status = "Transfer cancelled by $from"
+            return
+        }
+        val clean = SyncCore.cleanName(name)
+        val match = synchronized(queueLock) {
+            queue.firstOrNull { !it.cancelled && (it.state == 0 || it.state == 1) && SyncCore.cleanName(it.name) == clean }
+        }
+        if (match != null) {
+            cancelItem(match, notify = false)
+        } else {
+            synchronized(queueLock) {
+                if (!queueSending) refusedFiles.add(clean)
+                refreshBusy()
+            }
+            main.post { onChange?.invoke() }
+        }
+    }
+
+    private class Incoming(val uri: Uri?, val file: File?, val stream: OutputStream, val queueItem: QueueItem, val tree: Boolean = false)
     private val incoming = HashMap<OutputStream, Incoming>()
 
     @Volatile var status = "Off"; private set
@@ -264,8 +333,11 @@ object CrossSync {
                     override fun onStatus(message: String) { status = message; Log.i(TAG, message) }
                     override fun openFile(from: String, name: String, size: Long): OutputStream? = openIncoming(app, from, name, size)
                     override fun onQueue(fromName: String, names: Array<String>, sizes: LongArray) = this@CrossSync.onQueue(fromName, names, sizes)
-                    override fun fileProgress(fromName: String, name: String, got: Long, size: Long) {
-                        receiving?.done = got
+                    override fun onCancel(fromName: String, name: String?) = handleRemoteCancel(fromName, name)
+                    override fun fileProgress(fromName: String, name: String, got: Long, size: Long, stream: OutputStream) {
+                        val active = streamItems[stream] ?: return
+                        if (active.cancelled || active.state != 1) return
+                        active.done = got
                         val now = System.currentTimeMillis()
                         if (now - recvTime >= 300) {
                             val instant = (got - recvBytes) * 1000.0 / (now - recvTime)
@@ -314,65 +386,98 @@ object CrossSync {
 
     // ---- files ----
 
-    private fun openIncoming(context: Context, from: String, name: String, size: Long): OutputStream? = try {
-        val waiting = queue.firstOrNull { !it.sending && it.state == 0 && it.name == name }
-        if (waiting != null && waiting.cancelled) { // the user skipped this one
-            waiting.state = 3
-            refreshBusy()
-            return null
-        }
-        if (waiting == null && System.currentTimeMillis() < refuseUntil) return null
-        if (!busy) { queue.clear(); busy = true; queueSending = false; queueDevice = from; speed = 0 }
-        val current = waiting ?: QueueItem(name, size, false).also { queue.add(it) }
-        current.state = 1
-        receiving = current
-        recvTime = System.currentTimeMillis(); recvBytes = 0; speed = 0
-        touch()
-        transfer = "Receiving $name"; transferPercent = -2; transferDetail = "Receiving, please keep the app and WiFi on"
-        val tree = context.prefs().getString(PREF_SAVE_TREE, null)?.let { Uri.parse(it) }
-        val item = if (tree != null) {
-            val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-            val uri = DocumentsContract.createDocument(context.contentResolver, parent, "application/octet-stream", name)!!
-            Incoming(uri, null, java.io.BufferedOutputStream(context.contentResolver.openOutputStream(uri)!!, 1 shl 20), true)
-        } else if (Build.VERSION.SDK_INT >= 29) {
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/CrossClipboard")
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
+    private fun openIncoming(context: Context, from: String, name: String, size: Long): OutputStream? {
+        val clean = SyncCore.cleanName(name)
+        val current: QueueItem
+        synchronized(queueLock) {
+            val waiting = queue.firstOrNull { !it.sending && it.state == 0 && it.name == clean }
+            if (waiting != null && waiting.cancelled) { // the user skipped this one
+                waiting.state = 3
+                refreshBusy()
+                return null
             }
-            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
-            Incoming(uri, null, java.io.BufferedOutputStream(context.contentResolver.openOutputStream(uri)!!, 1 shl 20))
-        } else {
-            val folder = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "CrossClipboard").apply { mkdirs() }
-            val file = File(folder, name)
-            Incoming(null, file, java.io.BufferedOutputStream(file.outputStream(), 1 shl 20))
+            if (waiting == null && (clean in refusedFiles || System.currentTimeMillis() < refuseUntil)) {
+                refusedFiles.remove(clean)
+                return null
+            }
+            if (!busy) {
+                queue.clear()
+                refusedFiles.clear()
+                busy = true
+                queueSending = false
+                queueDevice = from
+                queuePeerIp = core?.peerIpByName(from) ?: ""
+                speed = 0
+            } else if (queuePeerIp.isEmpty()) {
+                queuePeerIp = core?.peerIpByName(from) ?: ""
+            }
+            current = waiting ?: QueueItem(clean, size, false).also { queue.add(it) }
+            current.state = 1
+            recvTime = System.currentTimeMillis(); recvBytes = 0; speed = 0
+            touch()
+            transfer = "Receiving $clean"; transferPercent = -2; transferDetail = "Receiving, please keep the app and WiFi on"
         }
-        synchronized(incoming) { incoming[item.stream] = item }
-        item.stream
-    } catch (e: Exception) {
-        Log.w(TAG, "cannot store incoming file", e)
-        null
+        return try {
+            val tree = context.prefs().getString(PREF_SAVE_TREE, null)?.let { Uri.parse(it) }
+            val item = if (tree != null) {
+                val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+                val uri = DocumentsContract.createDocument(context.contentResolver, parent, "application/octet-stream", clean)!!
+                Incoming(uri, null, java.io.BufferedOutputStream(context.contentResolver.openOutputStream(uri)!!, 1 shl 20), current, true)
+            } else if (Build.VERSION.SDK_INT >= 29) {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, clean)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/CrossClipboard")
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+                Incoming(uri, null, java.io.BufferedOutputStream(context.contentResolver.openOutputStream(uri)!!, 1 shl 20), current)
+            } else {
+                val folder = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "CrossClipboard").apply { mkdirs() }
+                val file = File(folder, clean)
+                Incoming(null, file, java.io.BufferedOutputStream(file.outputStream(), 1 shl 20), current)
+            }
+            synchronized(incoming) { incoming[item.stream] = item }
+            streamItems[item.stream] = current
+            // Cancel may have arrived while creating the file
+            if (current.cancelled) {
+                finishIncoming(context, from, clean, size, false, item.stream)
+                return null
+            }
+            item.stream
+        } catch (e: Exception) {
+            Log.w(TAG, "cannot store incoming file", e)
+            synchronized(queueLock) {
+                current.state = 3
+                refreshBusy()
+            }
+            null
+        }
     }
 
     private fun finishIncoming(context: Context, from: String, name: String, size: Long, ok: Boolean, stream: OutputStream) {
+        streamItems.remove(stream)
         val item = synchronized(incoming) { incoming.remove(stream) } ?: return
+        val finished = item.queueItem
+        val actuallyOk = ok && !finished.cancelled
         try { stream.close() } catch (e: Exception) { }
         try {
             if (item.tree) {
-                if (!ok) DocumentsContract.deleteDocument(context.contentResolver, item.uri!!)
+                if (!actuallyOk) DocumentsContract.deleteDocument(context.contentResolver, item.uri!!)
             } else if (item.uri != null) {
-                if (ok) context.contentResolver.update(item.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+                if (actuallyOk) context.contentResolver.update(item.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 else context.contentResolver.delete(item.uri, null, null)
-            } else if (!ok) item.file?.delete()
+            } else if (!actuallyOk) item.file?.delete()
         } catch (e: Exception) { Log.w(TAG, "could not finish file", e) }
-        val finished = receiving
-        finished?.let { it.state = if (ok) 2 else 3; if (ok) it.done = it.size }
-        receiving = null
-        speed = 0
-        refreshBusy()
-        touch()
-        transfer = ""; transferPercent = -1; transferDetail = ""
-        val text = if (ok) "Received $name (${formatSize(size)}) from $from, saved in ${saveFolderName(context)}" else if (finished?.cancelled == true) "Receiving $name cancelled" else "Receiving $name failed"
+        synchronized(queueLock) {
+            finished.state = if (actuallyOk) 2 else 3
+            if (actuallyOk) finished.done = finished.size
+            speed = 0
+            refreshBusy()
+            touch()
+        }
+        val text = if (actuallyOk) "Received $name (${formatSize(size)}) from $from, saved in ${saveFolderName(context)}"
+        else if (finished.cancelled) "Receiving $name cancelled"
+        else "Receiving $name failed"
         fileLog.add(text)
         status = text
         main.post { Toast.makeText(context, text, Toast.LENGTH_LONG).show(); onChange?.invoke() }
@@ -415,12 +520,23 @@ object CrossSync {
                 } catch (e: Exception) { Log.w(TAG, "cannot read file info", e) }
                 uri to QueueItem(name, size.coerceAtLeast(0), true)
             }
-            queue.clear(); queue.addAll(items.map { it.second })
-            queueSending = true; queueDevice = device.name; speed = 0
+            synchronized(queueLock) {
+                queue.clear()
+                refusedFiles.clear()
+                queue.addAll(items.map { it.second })
+                queueSending = true
+                queueDevice = device.name
+                queuePeerIp = device.ip
+                speed = 0
+            }
             running.sendQueue(device.ip, items.map { it.second.name }.toTypedArray(), items.map { it.second.size }.toLongArray())
             var sent = 0
             for ((uri, item) in items) {
-                if (stopAll || item.cancelled) { item.cancelled = true; item.state = 3; continue }
+                if (stopAll || item.cancelled) {
+                    item.cancelled = true
+                    item.state = 3
+                    continue
+                }
                 item.state = 1
                 try {
                     val stream = app.contentResolver.openInputStream(uri)
@@ -428,6 +544,7 @@ object CrossSync {
                     val begin = System.currentTimeMillis()
                     stream.use {
                         val ok = running.sendFile(device.ip, item.name, item.size, it) { doneBytes, total ->
+                            if (item.cancelled || stopAll) return@sendFile
                             val seconds = ((System.currentTimeMillis() - begin) / 1000.0).coerceAtLeast(0.1)
                             item.done = doneBytes
                             speed = (doneBytes / seconds).toLong()
@@ -435,9 +552,11 @@ object CrossSync {
                             transfer = "Sending ${item.name}"; transferPercent = pct
                             transferDetail = "$pct%  ·  ${formatSize(doneBytes)} of ${formatSize(total)}  ·  ${formatSize(speed)}/s"
                         }
-                        item.state = if (ok) 2 else 3
-                        if (ok) { item.done = item.size; sent++ }
-                        fileLog.add(if (ok) "Sent ${item.name} (${formatSize(item.size)}) to ${device.name}" else if (item.cancelled) "Sending ${item.name} cancelled" else "Sending ${item.name} to ${device.name} failed")
+                        val actuallyOk = ok && !item.cancelled && !stopAll
+                        item.state = if (actuallyOk) 2 else 3
+                        if (actuallyOk) { item.done = item.size; sent++ }
+                        else if (stopAll) item.cancelled = true
+                        fileLog.add(if (actuallyOk) "Sent ${item.name} (${formatSize(item.size)}) to ${device.name}" else if (item.cancelled) "Sending ${item.name} cancelled" else "Sending ${item.name} to ${device.name} failed")
                     }
                 } catch (e: Exception) {
                     item.state = 3

@@ -52,7 +52,7 @@ public final class SyncCore {
     private static final int MAX_DATA = 28 * 1024 * 1024;
     private static final long MAX_AGE_MS = 15 * 60 * 1000;
     private static final long PEER_TTL_MS = 60 * 1000;
-    private static final byte HELLO = 1, CLIP = 2, PAIR_REQ = 3, PAIR_OK = 4, IMAGE = 5, FILE = 6, QUEUE = 7;
+    private static final byte HELLO = 1, CLIP = 2, PAIR_REQ = 3, PAIR_OK = 4, IMAGE = 5, FILE = 6, QUEUE = 7, CANCEL = 8;
     private static final int CHUNK = 1024 * 1024;
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -66,13 +66,49 @@ public final class SyncCore {
         void onStatus(String status);
         /** Called now and then while a file is coming in. */
         default void fileProgress(String fromName, String name, long got, long size) { }
+        /** Called with the exact output stream of the incoming file, so overlapping transfers never mix. */
+        default void fileProgress(String fromName, String name, long got, long size, OutputStream stream) {
+            fileProgress(fromName, name, got, size);
+        }
         /** The other device announces the files it is about to send, so they can be shown as queued. */
         default void onQueue(String fromName, String[] names, long[] sizes) { }
+        /** The other device cancelled one file (clean name) or the whole transfer (name == null). */
+        default void onCancel(String fromName, String name) { }
     }
 
-    private volatile boolean cancelFile = false;
-    /** Stops the file that is being sent or received right now. */
-    public void cancelTransfer() { cancelFile = true; }
+    private static final class ActiveTransfer {
+        final String name;
+        final Socket socket;
+        volatile boolean cancelled;
+        ActiveTransfer(String name, Socket socket) { this.name = name; this.socket = socket; }
+        void abort() {
+            cancelled = true;
+            try { socket.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    private volatile ActiveTransfer activeSend;
+    private final Map<OutputStream, ActiveTransfer> activeRecvs = new ConcurrentHashMap<>();
+
+    /** Stops the file(s) being sent or received right now. */
+    public void cancelTransfer() { cancelAll(); }
+
+    /** Aborts all active send and receive transfers immediately. */
+    public void cancelAll() {
+        ActiveTransfer s = activeSend;
+        if (s != null) s.abort();
+        for (ActiveTransfer r : activeRecvs.values()) r.abort();
+    }
+
+    /** Aborts active send/receive transfer(s) matching [name]. */
+    public void cancelFile(String name) {
+        String clean = cleanName(name);
+        ActiveTransfer s = activeSend;
+        if (s != null && s.name.equals(clean)) s.abort();
+        for (ActiveTransfer r : activeRecvs.values()) {
+            if (r.name.equals(clean)) r.abort();
+        }
+    }
 
     public static final class Peer {
         public final String id, name, ip;
@@ -364,6 +400,12 @@ public final class SyncCore {
         return list;
     }
 
+    public String peerIpByName(String name) {
+        if (name == null || name.isEmpty()) return null;
+        for (Peer p : peers.values()) if (name.equals(p.name)) return p.ip;
+        return null;
+    }
+
     public List<String> peerNames() {
         List<String> names = new ArrayList<>();
         for (Peer p : peerList()) names.add(p.name + " (" + p.ip + ")");
@@ -456,6 +498,7 @@ public final class SyncCore {
             else if (m.type == IMAGE) { remember(m, s.getInetAddress()); listener.onImage(m.name, m.text, m.data); }
             else if (m.type == FILE) { remember(m, s.getInetAddress()); receiveFile(s, in, m); }
             else if (m.type == QUEUE) { remember(m, s.getInetAddress()); receiveQueue(m); }
+            else if (m.type == CANCEL) { remember(m, s.getInetAddress()); receiveCancel(m); }
         } catch (IOException ignored) {
         }
     }
@@ -519,10 +562,45 @@ public final class SyncCore {
         return toHex(idBytes);
     }
 
+    private void receiveCancel(Message m) {
+        if ("ALL".equals(m.text)) {
+            cancelAll();
+            listener.onCancel(m.name, null);
+        } else if (m.text.startsWith("FILE\t")) {
+            String name = cleanName(m.text.substring(5));
+            cancelFile(name);
+            listener.onCancel(m.name, name);
+        }
+    }
+
+    /** Tells the other device to cancel one file (non-null name) or the whole transfer (null). Runs off the main thread. */
+    public void sendCancel(String ip, String name) {
+        if (!running || ip == null || ip.isEmpty()) return;
+        String payload = name == null ? "ALL" : "FILE\t" + cleanName(name);
+        int targetPort = port;
+        for (Peer p : peerList()) if (p.ip.equals(ip)) targetPort = p.port;
+        int finalPort = targetPort;
+        ExecutorService exec = workers;
+        if (exec == null || exec.isShutdown()) return;
+        exec.execute(() -> {
+            try (Socket socket = new Socket()) {
+                socket.connect(new InetSocketAddress(ip, finalPort), 3000);
+                socket.setSoTimeout(5000);
+                byte[] packet = seal(keyBytes, CANCEL, randomId(), deviceId, deviceName, port, payload, new byte[0]);
+                DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+                out.writeInt(packet.length);
+                out.write(packet);
+                out.flush();
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
     private void receiveFile(Socket socket, DataInputStream in, Message m) {
         long size = -1;
         String name = "file";
         OutputStream out = null;
+        ActiveTransfer tx = null;
         boolean ok = false;
         try {
             int tab = m.text.indexOf('\t');
@@ -531,33 +609,40 @@ public final class SyncCore {
             if (size < 0) return;
             out = listener.openFile(m.name, name, size);
             if (out == null) return;
+            tx = new ActiveTransfer(name, socket);
+            activeRecvs.put(out, tx);
             socket.setSoTimeout(30000);
             socket.setReceiveBufferSize(1 << 20);
             SecretKeySpec fk = new SecretKeySpec(fileKey(m.id), "AES");
             long counter = 0, got = 0;
-            cancelFile = false;
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             byte[] buffer = new byte[CHUNK + 16];
             while (true) {
-                if (cancelFile) throw new IOException("cancelled");
+                if (tx.cancelled) throw new IOException("cancelled");
                 int length = in.readInt();
                 if (length == 0) break;
                 if (length < 16 || length > CHUNK + 16) throw new IOException("bad chunk");
                 in.readFully(buffer, 0, length);
                 cipher.init(Cipher.DECRYPT_MODE, fk, new GCMParameterSpec(128, chunkNonce(counter++)));
                 byte[] plain = cipher.doFinal(buffer, 0, length);
+                if (tx.cancelled) throw new IOException("cancelled");
                 out.write(plain);
                 got += plain.length;
                 if (got > size) throw new IOException("too much data");
-                listener.fileProgress(m.name, name, got, size);
+                listener.fileProgress(m.name, name, got, size, out);
             }
-            ok = got == size;
+            if (!tx.cancelled && got == size) {
+                out.flush();
+                ok = !tx.cancelled;
+            }
             socket.getOutputStream().write(ok ? 1 : 0);
             socket.getOutputStream().flush();
         } catch (Exception e) {
-            listener.onStatus("File receive failed: " + e.getMessage());
+            if (tx == null || !tx.cancelled) listener.onStatus("File receive failed: " + e.getMessage());
         } finally {
-            if (out != null) listener.fileDone(m.name, name, size, ok, out);
+            if (out != null) activeRecvs.remove(out);
+            boolean finalOk = ok && (tx == null || !tx.cancelled);
+            if (out != null) listener.fileDone(m.name, name, size, finalOk, out);
         }
     }
 
@@ -567,7 +652,10 @@ public final class SyncCore {
     public boolean sendFile(String ip, String name, long size, InputStream src, Progress progress) {
         int targetPort = port;
         for (Peer p : peerList()) if (p.ip.equals(ip)) targetPort = p.port;
+        ActiveTransfer tx = null;
         try (Socket socket = new Socket()) {
+            tx = new ActiveTransfer(cleanName(name), socket);
+            activeSend = tx;
             socket.setSendBufferSize(1 << 20);
             socket.connect(new InetSocketAddress(ip, targetPort), 4000);
             socket.setSoTimeout(60000);
@@ -582,9 +670,8 @@ public final class SyncCore {
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             byte[] block = new byte[CHUNK];
             long counter = 0, sent = 0;
-            cancelFile = false;
             while (true) {
-                if (cancelFile) throw new IOException("cancelled");
+                if (tx.cancelled) throw new IOException("cancelled");
                 int filled = 0;
                 while (filled < CHUNK) {
                     int n = src.read(block, filled, CHUNK - filled);
@@ -592,20 +679,24 @@ public final class SyncCore {
                     filled += n;
                 }
                 if (filled == 0) break;
+                if (tx.cancelled) throw new IOException("cancelled");
                 cipher.init(Cipher.ENCRYPT_MODE, fk, new GCMParameterSpec(128, chunkNonce(counter++)));
                 byte[] sealed = cipher.doFinal(block, 0, filled);
                 out.writeInt(sealed.length);
                 out.write(sealed);
                 sent += filled;
-                if (progress != null) progress.onProgress(sent, size);
+                if (progress != null && !tx.cancelled) progress.onProgress(sent, size);
                 if (filled < CHUNK) break;
             }
+            if (tx.cancelled) throw new IOException("cancelled");
             out.writeInt(0);
             out.flush();
-            return socket.getInputStream().read() == 1;
+            return !tx.cancelled && socket.getInputStream().read() == 1 && !tx.cancelled;
         } catch (Exception e) {
-            listener.onStatus("File send failed: " + e.getMessage());
+            if (tx == null || !tx.cancelled) listener.onStatus("File send failed: " + e.getMessage());
             return false;
+        } finally {
+            if (activeSend == tx) activeSend = null;
         }
     }
 

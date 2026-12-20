@@ -288,9 +288,10 @@ class CrossFilesActivity : CrossScreen() {
         eta?.text = when {
             busy && CrossSync.speed > 0 -> "Approx. ${duration(((total - done) / CrossSync.speed).coerceAtLeast(1))} remaining"
             busy && !sending -> "Receiving, keep the app and WiFi on"
-            !busy && counted.isNotEmpty() && counted.all { it.state == 2 } -> "Transfer complete"
+            !busy && counted.isNotEmpty() && counted.all { it.state == 2 } && shown.none { it.cancelled } -> "Transfer complete"
+            !busy && shown.isNotEmpty() && counted.isEmpty() -> "Transfer cancelled"
+            !busy && shown.any { it.cancelled } -> "Transfer cancelled"
             !busy && counted.any { it.state == 3 } -> "Some files did not finish"
-            !busy && shown.isNotEmpty() && counted.isEmpty() -> "Cancelled"
             else -> ""
         }
         wave?.active = busy
@@ -311,7 +312,9 @@ class CrossFilesActivity : CrossScreen() {
     }
 
     private fun fileRow(row: Row, sending: Boolean): View {
-        val pct = if (row.state == 2) 100 else if (row.size > 0) (row.done * 100 / row.size).toInt() else 0
+        val pct = if (row.cancelled) (if (row.size > 0) (row.done * 100 / row.size).toInt() else 0)
+            else if (row.state == 2) 100
+            else if (row.size > 0) (row.done * 100 / row.size).toInt() else 0
         val stateText = when {
             row.cancelled -> "Cancelled"
             row.state == 0 -> "Queued"
@@ -325,12 +328,14 @@ class CrossFilesActivity : CrossScreen() {
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         top.addView(label(row.name, 15f, TEXT).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE },
             LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f))
-        when (row.state) {
-            2 -> {
-                top.addView(icon(R.drawable.ic_cross_check, 0xFF4CD27A.toInt(), 16))
-                top.addView(label(" 100%", 14f, 0xFF4CD27A.toInt()))
+        if (!row.cancelled) {
+            when (row.state) {
+                2 -> {
+                    top.addView(icon(R.drawable.ic_cross_check, 0xFF4CD27A.toInt(), 16))
+                    top.addView(label(" 100%", 14f, 0xFF4CD27A.toInt()))
+                }
+                1 -> top.addView(label("$pct%", 14f, 0xFF6CB8FF.toInt()))
             }
-            1 -> if (!row.cancelled) top.addView(label("$pct%", 14f, 0xFF6CB8FF.toInt()))
         }
         if (!row.cancelled && row.state <= 1 && (row.item != null || row.waiting != null)) {
             val dots = icon(R.drawable.ic_cross_more, SECONDARY, 20)
@@ -354,7 +359,13 @@ class CrossFilesActivity : CrossScreen() {
         middle.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = pct
-            progressTintList = ColorStateList.valueOf(if (row.state == 2) 0xFF35D6F5.toInt() else 0xFF6A5CF5.toInt())
+            progressTintList = ColorStateList.valueOf(
+                when {
+                    row.cancelled || row.state == 3 -> 0xFFFF5252.toInt()
+                    row.state == 2 -> 0xFF35D6F5.toInt()
+                    else -> 0xFF6A5CF5.toInt()
+                }
+            )
             progressBackgroundTintList = ColorStateList.valueOf(0x33FFFFFF)
         }, LinearLayout.LayoutParams(MATCH_PARENT_, dp(6)).apply { topMargin = dp(5) })
         line.addView(middle, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f))
