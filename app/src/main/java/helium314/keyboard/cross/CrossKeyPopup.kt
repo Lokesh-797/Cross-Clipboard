@@ -121,7 +121,7 @@ class CrossKeyPopup(private val anchor: View) {
             }
             context.prefs().edit().putString(CrossPrefs.PAGE_PREFIX + t.page, rows.joinToString("\n") { it.joinToString(" ") }).apply()
         } else if (t.kind == "extra") {
-            CrossPrefs.setExtraValue(context, t.original.toInt(), value)
+            t.original.toIntOrNull()?.let { CrossPrefs.setExtraValue(context, it, value) }
         } else {
             CrossPrefs.setMapped(context, t.group, t.original, value)
         }
@@ -195,7 +195,7 @@ class CrossKeyPopup(private val anchor: View) {
             })
         } else if (t.kind == "extra") {
             box.addView(button("Delete this key") {
-                CrossPrefs.removeExtra(context, t.original.toInt())
+                t.original.toIntOrNull()?.let { CrossPrefs.removeExtra(context, it) }
                 dismiss()
                 refresh()
             })

@@ -37,7 +37,9 @@ object CrossScreenshots {
         val app = context.applicationContext
         lastId = newest(app)?.first ?: -1L
         val watcher = object : ContentObserver(main) {
-            override fun onChange(selfChange: Boolean) { main.postDelayed({ check(app) }, 700) }
+            override fun onChange(selfChange: Boolean) {
+                main.postDelayed({ Thread { check(app) }.start() }, 700)
+            }
         }
         app.contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, watcher)
         observer = watcher
@@ -73,7 +75,9 @@ object CrossScreenshots {
             if (!it.moveToFirst()) return@use null
             val name = (it.getString(1) ?: "").lowercase()
             val path = (it.getString(3) ?: "").lowercase()
-            val fresh = System.currentTimeMillis() / 1000 - it.getLong(2) < 20
+            val addedRaw = it.getLong(2)
+            val addedSec = if (addedRaw > 10_000_000_000L) addedRaw / 1000L else addedRaw
+            val fresh = System.currentTimeMillis() / 1000 - addedSec < 20
             Pair(it.getLong(0), fresh && (name.contains("screenshot") || path.contains("screenshot")))
         }
     } catch (e: Exception) {
@@ -89,9 +93,16 @@ object CrossScreenshots {
         if (!shot) return
         try {
             val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
-            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, "Screenshot", uri))
-            CrossSync.note("Screenshot copied")
+            main.post {
+                try {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, "Screenshot", uri))
+                    CrossSync.note("Screenshot copied")
+                } catch (e: Exception) {
+                    CrossSync.note("Could not copy the screenshot: ${e.message}")
+                    Log.w(TAG, "cannot copy screenshot", e)
+                }
+            }
         } catch (e: Exception) {
             CrossSync.note("Could not copy the screenshot: ${e.message}")
             Log.w(TAG, "cannot copy screenshot", e)

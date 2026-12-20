@@ -334,6 +334,12 @@ public final class SyncCore {
                     long now = System.currentTimeMillis();
                     Message m = open(pin, p.getData(), p.getLength());
                     if (m == null || m.type != PAIR_REQ || !fresh(m)) {
+                        if (lastFailByIp.size() > 256) {
+                            java.util.Iterator<Map.Entry<String, Long>> it = lastFailByIp.entrySet().iterator();
+                            while (it.hasNext()) {
+                                if (now - it.next().getValue() > 60_000) it.remove();
+                            }
+                        }
                         Long prev = lastFailByIp.put(ip, now);
                         // Ignore rapid duplicate retries from the same IP within 350 ms
                         if (prev != null && now - prev < 350) continue;
@@ -346,7 +352,9 @@ public final class SyncCore {
                     lastFailByIp.remove(ip);
                     byte[] reply = seal(pin, PAIR_OK, device, name, syncPort, "", groupKey);
                     socket.send(new DatagramPacket(reply, reply.length, p.getAddress(), p.getPort()));
+                    stop(); // close immediately so this PIN cannot be reused
                     listener.onPaired(m.name, ip);
+                    return;
                 } catch (IOException | GeneralSecurityException e) {
                     if (!running) return;
                 }
@@ -380,7 +388,7 @@ public final class SyncCore {
                     DatagramPacket p = new DatagramPacket(buffer, buffer.length);
                     s.receive(p);
                     Message m = open(pk, p.getData(), p.getLength());
-                    if (m != null && m.type == PAIR_OK && m.data.length == 32)
+                    if (m != null && m.type == PAIR_OK && fresh(m) && m.data.length == 32)
                         return new Joined(m.data, m.name, p.getAddress().getHostAddress());
                 } catch (java.net.SocketTimeoutException ignored) { }
             }
@@ -430,14 +438,15 @@ public final class SyncCore {
     public String peerIpById(String id) {
         if (id == null || id.isEmpty()) return null;
         Peer p = peers.get(id);
-        return p != null ? p.ip : null;
+        return (p != null && System.currentTimeMillis() - p.seen < PEER_TTL_MS) ? p.ip : null;
     }
 
     public String peerIpByName(String name) {
         if (name == null || name.isEmpty()) return null;
+        long now = System.currentTimeMillis();
         Peer best = null;
         for (Peer p : peers.values()) {
-            if (name.equals(p.name) && (best == null || p.seen > best.seen)) best = p;
+            if (now - p.seen < PEER_TTL_MS && name.equals(p.name) && (best == null || p.seen > best.seen)) best = p;
         }
         return best != null ? best.ip : null;
     }
@@ -476,25 +485,36 @@ public final class SyncCore {
 
     private void broadcast(byte type, String text, byte[] data) {
         if (!running) return;
-        workers.execute(() -> {
-            Map<String, InetSocketAddress> targets = new LinkedHashMap<>();
-            for (Peer p : peerList()) targets.put(p.ip, new InetSocketAddress(p.ip, p.port));
-            for (String host : manualHosts) targets.putIfAbsent(host, new InetSocketAddress(host, port));
-            for (InetSocketAddress target : targets.values()) {
-                workers.execute(() -> {
-                    try (Socket socket = new Socket()) {
-                        socket.connect(target, 3000);
-                        byte[] packet = seal(keyBytes, type, deviceId, deviceName, port, text, data);
-                        DataOutputStream out = new DataOutputStream(socket.getOutputStream());
-                        out.writeInt(packet.length);
-                        out.write(packet);
-                        out.flush();
-                    } catch (Exception e) {
-                        listener.onStatus("Send failed to " + target.getHostString() + ": " + e.getMessage());
-                    }
-                });
-            }
-        });
+        ExecutorService exec = workers;
+        if (exec == null || exec.isShutdown()) return;
+        try {
+            exec.execute(() -> {
+                Map<String, InetSocketAddress> targets = new LinkedHashMap<>();
+                for (Peer p : peerList()) targets.put(p.ip, new InetSocketAddress(p.ip, p.port));
+                for (String host : manualHosts) {
+                    if (host == null) continue;
+                    String h = host.trim();
+                    if (!h.isEmpty()) targets.putIfAbsent(h, new InetSocketAddress(h, port));
+                }
+                for (InetSocketAddress target : targets.values()) {
+                    if (!running || exec.isShutdown()) break;
+                    try {
+                        exec.execute(() -> {
+                            try (Socket socket = new Socket()) {
+                                socket.connect(target, 3000);
+                                byte[] packet = seal(keyBytes, type, deviceId, deviceName, port, text, data);
+                                DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+                                out.writeInt(packet.length);
+                                out.write(packet);
+                                out.flush();
+                            } catch (Exception e) {
+                                listener.onStatus("Send failed to " + target.getHostString() + ": " + e.getMessage());
+                            }
+                        });
+                    } catch (java.util.concurrent.RejectedExecutionException ignored) { }
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) { }
     }
 
     private Message accept(Message m) {
@@ -513,7 +533,10 @@ public final class SyncCore {
         while (running) {
             try {
                 Socket socket = server.accept();
-                workers.execute(() -> receive(socket));
+                ExecutorService exec = workers;
+                if (exec != null && !exec.isShutdown()) exec.execute(() -> receive(socket));
+                else socket.close();
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {
             } catch (IOException e) {
                 if (running) listener.onStatus("Receive error: " + e.getMessage());
             }

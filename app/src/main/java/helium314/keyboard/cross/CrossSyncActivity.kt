@@ -36,6 +36,7 @@ class CrossSyncActivity : CrossScreen() {
     private var devicesBox: LinearLayout? = null
     private var devicesSignature = ""
     private var failedDevice: CrossSync.Saved? = null
+    private var resumed = false
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -48,14 +49,16 @@ class CrossSyncActivity : CrossScreen() {
 
     override fun onResume() {
         super.onResume()
-        CrossSync.onChange = { if (!isFinishing && codeBoxes?.code().isNullOrEmpty()) rebuild() }
-        CrossSync.startPairing(this) { if (!isFinishing) rebuild() }
+        resumed = true
+        CrossSync.onChange = { if (resumed && !isFinishing && codeBoxes?.code().isNullOrEmpty()) rebuild() }
+        CrossSync.startPairing(this) { if (resumed && !isFinishing) rebuild() }
         rebuild() // shows the new code
         handler.post(ticker)
     }
 
     override fun onPause() {
         super.onPause()
+        resumed = false
         CrossSync.onChange = null
         CrossSync.stopPairing() // the code is only valid while this screen is open
         handler.removeCallbacks(ticker)
@@ -351,8 +354,9 @@ class CrossSyncActivity : CrossScreen() {
                     toast("Looking for the device…")
                     requestNetworkPermission()
                     CrossSync.join(this@CrossSyncActivity, entered) { name ->
+                        if (isFinishing || isDestroyed) return@join
                         if (name == null) toast("No device found with this code")
-                        else { toast("Connected with $name"); boxes.clear(); rebuild() }
+                        else { toast("Connected with $name"); boxes.clear(); if (resumed) rebuild() }
                     }
                 }
             }, 16)

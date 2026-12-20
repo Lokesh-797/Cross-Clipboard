@@ -31,7 +31,6 @@ class CrossFilesActivity : CrossScreen() {
     private class Pending(val uri: Uri, val name: String, val size: Long)
     private class Row(val name: String, val size: Long, val state: Int, val done: Long, val cancelled: Boolean = false,
                       val item: CrossSync.QueueItem? = null, val waiting: Pending? = null)
-    private val pending = mutableListOf<Pending>()
 
     private var title: TextView? = null
     private var chip: TextView? = null
@@ -111,7 +110,12 @@ class CrossFilesActivity : CrossScreen() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == 6 && resultCode == Activity.RESULT_OK && data?.data != null) {
             val tree = data.data!!
-            contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            try {
+                contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            } catch (e: SecurityException) {
+                Toast.makeText(this, "Could not keep permission for that folder", Toast.LENGTH_SHORT).show()
+                return
+            }
             prefs().edit().putString(CrossSync.PREF_SAVE_TREE, tree.toString()).apply()
             rebuild()
             return
@@ -330,6 +334,7 @@ class CrossFilesActivity : CrossScreen() {
             busy && CrossSync.speed > 0 -> "Approx. ${duration(((total - done) / CrossSync.speed).coerceAtLeast(1))} remaining"
             busy && !sending -> "Receiving, keep the app and WiFi on"
             !busy && counted.isNotEmpty() && counted.all { it.state == 2 } && shown.none { it.cancelled } -> "Transfer complete"
+            !busy && counted.isNotEmpty() && counted.all { it.state == 2 } && shown.any { it.cancelled } -> "Transfer complete (some cancelled)"
             !busy && shown.isNotEmpty() && counted.isEmpty() -> "Transfer cancelled"
             !busy && shown.any { it.cancelled } -> "Transfer cancelled"
             !busy && counted.any { it.state == 3 } -> "Some files did not finish"
@@ -416,5 +421,6 @@ class CrossFilesActivity : CrossScreen() {
     private companion object {
         const val WRAP_CONTENT_ = android.view.ViewGroup.LayoutParams.WRAP_CONTENT
         const val MATCH_PARENT_ = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+        val pending = mutableListOf<Pending>()
     }
 }

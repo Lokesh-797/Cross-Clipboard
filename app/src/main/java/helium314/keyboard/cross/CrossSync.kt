@@ -54,6 +54,7 @@ object CrossSync {
     @Volatile private var pairingGen = 0
     @Volatile private var syncGen = 0
     private val savedLock = Any()
+    @Volatile private var cachedKey: ByteArray? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var listener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var lastText: String? = null
@@ -194,9 +195,11 @@ object CrossSync {
     }
 
     private fun handleRemoteCancel(from: String, name: String?, fromId: String = "", fromIp: String = "") {
-        if (fromIp.isNotEmpty()) {
-            queuePeerId = fromId
-            queuePeerIp = fromIp
+        synchronized(queueLock) {
+            if (fromIp.isNotEmpty() && (!busy || queuePeerIp.isEmpty() || queuePeerIp == fromIp || (fromId.isNotEmpty() && queuePeerId == fromId))) {
+                queuePeerId = fromId
+                queuePeerIp = fromIp
+            }
         }
         if (name == null) {
             cancelAll(notify = false)
@@ -284,23 +287,30 @@ object CrossSync {
                             javax.crypto.spec.GCMParameterSpec(128, SyncCore.fromHex(parts[1]))
                         )
                         val dec = cipher.doFinal(SyncCore.fromHex(parts[2]))
-                        if (dec.size == 32) return dec
+                        if (dec.size == 32) {
+                            cachedKey = dec
+                            return dec
+                        }
                     } catch (e: Exception) {
-                        Log.w(TAG, "failed to unwrap stored key", e)
+                        Log.w(TAG, "failed to unwrap stored key (preserving stored entry)", e)
                     }
                 }
+                // Do NOT overwrite the stored ks: key on a transient Keystore failure
+                return cachedKey ?: SyncCore.newKey()
             } else {
                 return try {
                     SyncCore.fromHex(stored).also { raw ->
+                        cachedKey = raw
                         // Transparently migrate legacy plaintext hex into Android Keystore on API 23+
                         if (Build.VERSION.SDK_INT >= 23 && raw.size == 32) storeKey(prefs, raw)
                     }
                 } catch (e: Exception) {
-                    SyncCore.newKey().also { storeKey(prefs, it) }
+                    SyncCore.newKey().also { cachedKey = it; storeKey(prefs, it) }
                 }
             }
         }
         val created = SyncCore.newKey()
+        cachedKey = created
         storeKey(prefs, created)
         return created
     }
@@ -333,26 +343,32 @@ object CrossSync {
             "${cleanField(it.id)}\t${cleanField(it.name)}\t${cleanField(it.ip)}"
         }).apply()
 
-    private fun saveDevice(context: Context, id: String, name: String, ip: String) = synchronized(savedLock) {
-        val cid = cleanField(id)
-        val cname = cleanField(name).ifEmpty { "Device" }
-        val cip = cleanField(ip)
-        val current = (context.prefs().getString(PREF_SAVED, "") ?: "").lines().mapNotNull {
-            val f = it.split('\t')
-            if (f.size == 3) Saved(f[0], f[1], f[2]) else null
+    private fun saveDevice(context: Context, id: String, name: String, ip: String, updateLastIp: Boolean = false) {
+        synchronized(savedLock) {
+            val cid = cleanField(id)
+            val cname = cleanField(name).ifEmpty { "Device" }
+            val cip = cleanField(ip)
+            val current = (context.prefs().getString(PREF_SAVED, "") ?: "").lines().mapNotNull {
+                val f = it.split('\t')
+                if (f.size == 3) Saved(f[0], f[1], f[2]) else null
+            }
+            val list = current.filter { it.id != cid && it.ip != cip } + Saved(cid, cname, cip)
+            writeSaved(context, list.sortedBy { it.name })
+            if (updateLastIp) markLastIp(context, cip)
         }
-        val list = current.filter { it.id != cid && it.ip != cip } + Saved(cid, cname, cip)
-        writeSaved(context, list.sortedBy { it.name })
-        markLastIp(context, cip)
+        core?.setHosts(hosts(context))
     }
 
-    fun forget(context: Context, device: Saved) = synchronized(savedLock) {
-        val current = (context.prefs().getString(PREF_SAVED, "") ?: "").lines().mapNotNull {
-            val f = it.split('\t')
-            if (f.size == 3) Saved(f[0], f[1], f[2]) else null
+    fun forget(context: Context, device: Saved) {
+        synchronized(savedLock) {
+            val current = (context.prefs().getString(PREF_SAVED, "") ?: "").lines().mapNotNull {
+                val f = it.split('\t')
+                if (f.size == 3) Saved(f[0], f[1], f[2]) else null
+            }
+            writeSaved(context, current.filter { it.id != device.id })
+            if (lastConnectedIp(context) == device.ip) context.prefs().edit().remove(PREF_LAST_IP).apply()
         }
-        writeSaved(context, current.filter { it.id != device.id })
-        if (lastConnectedIp(context) == device.ip) context.prefs().edit().remove(PREF_LAST_IP).apply()
+        core?.setHosts(hosts(context))
     }
 
     /** Prioritizes the last connected device first for fast background auto-connect. */
@@ -388,7 +404,13 @@ object CrossSync {
                 val host = SyncCore.PairHost(currentPin, key(app), deviceId(app), Build.MODEL, SyncCore.PORT, SyncCore.PAIR_PORT,
                     object : SyncCore.PairListener {
                         override fun onPaired(name: String, ip: String) {
-                            saveDevice(app, "pair:$ip", name, ip)
+                            saveDevice(app, "pair:$ip", name, ip, updateLastIp = true)
+                            synchronized(pairLock) {
+                                if (gen == pairingGen) {
+                                    pairHost = null
+                                    pin = ""
+                                }
+                            }
                             main.post { status = "$name joined"; done() }
                         }
                         override fun onLocked() {
@@ -411,7 +433,14 @@ object CrossSync {
                     pairHost = host
                 }
             } catch (e: Exception) {
+                synchronized(pairLock) {
+                    if (gen == pairingGen) {
+                        pairHost = null
+                        pin = ""
+                    }
+                }
                 Log.w(TAG, "pairing not available", e)
+                main.post { done() }
             }
         }.start()
     }
@@ -431,12 +460,15 @@ object CrossSync {
         Thread {
             try {
                 val joined = SyncCore.join(code, deviceId(app), Build.MODEL, hosts(app), SyncCore.PAIR_PORT, 12000)
+                if (joined != null) {
+                    cachedKey = joined.key
+                    storeKey(app.prefs(), joined.key)
+                    app.prefs().edit().putBoolean(PREF_ENABLED, true).apply()
+                    saveDevice(app, "pair:${joined.ip}", joined.name, joined.ip, updateLastIp = true)
+                }
                 main.post {
                     if (joined == null) result(null)
                     else {
-                        storeKey(app.prefs(), joined.key)
-                        app.prefs().edit().putBoolean(PREF_ENABLED, true).apply()
-                        saveDevice(app, "pair:${joined.ip}", joined.name, joined.ip)
                         restart(app)
                         result(joined.name)
                     }
@@ -600,7 +632,14 @@ object CrossSync {
                 Incoming(uri, null, java.io.BufferedOutputStream(context.contentResolver.openOutputStream(uri)!!, 1 shl 20), current)
             } else {
                 val folder = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "CrossClipboard").apply { mkdirs() }
-                val file = File(folder, "$clean.part")
+                val base = clean.substringBeforeLast('.', clean)
+                val ext = if (clean.contains('.')) ".${clean.substringAfterLast('.')}" else ""
+                var file = File(folder, "$clean.part")
+                var n = 1
+                while (!file.createNewFile()) {
+                    file = File(folder, "$base ($n)$ext.part")
+                    n++
+                }
                 Incoming(null, file, java.io.BufferedOutputStream(file.outputStream(), 1 shl 20), current)
             }
             synchronized(incoming) { incoming[item.stream] = item }
@@ -648,7 +687,8 @@ object CrossSync {
                 }
             }
         } catch (e: Exception) { Log.w(TAG, "could not finish file", e) }
-        if (actuallyOk && queuePeerIp.isNotEmpty()) markLastIp(context, queuePeerIp)
+        val peerIpToMark = synchronized(queueLock) { queuePeerIp }
+        if (actuallyOk && peerIpToMark.isNotEmpty()) markLastIp(context, peerIpToMark)
         synchronized(queueLock) {
             finished.state = if (actuallyOk) 2 else 3
             if (actuallyOk) finished.done = finished.size
@@ -685,7 +725,7 @@ object CrossSync {
             app.contentResolver.query(uri, null, null, null, null)?.use {
                 if (it.moveToFirst()) {
                     it.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { i -> i >= 0 }?.let { i -> name = it.getString(i) ?: name }
-                    it.getColumnIndex(OpenableColumns.SIZE).takeIf { i -> i >= 0 }?.let { i -> size = it.getLong(i) }
+                    it.getColumnIndex(OpenableColumns.SIZE).takeIf { i -> i >= 0 && !it.isNull(i) }?.let { i -> size = it.getLong(i) }
                 }
             }
             if (size < 0) size = app.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
@@ -789,6 +829,12 @@ object CrossSync {
                 try {
                     val stream = app.contentResolver.openInputStream(uri)
                     if (stream == null) { item.state = 3; continue }
+                    if (synchronized(queueLock) { stopAll || item.cancelled }) {
+                        try { stream.close() } catch (_: Exception) { }
+                        item.cancelled = true
+                        item.state = 3
+                        continue
+                    }
                     val begin = System.currentTimeMillis()
                     stream.use {
                         val ok = running.sendFile(device.ip, item.name, item.size, it) { doneBytes, total ->
@@ -835,6 +881,7 @@ object CrossSync {
                 ?: uri?.let { try { context.contentResolver.getType(it) } catch (e: Exception) { null } }?.takeIf { it.startsWith("image/") }
                 ?: ""
             if (mime.startsWith("image/") && uri != null) {
+                if (core == null) return
                 Thread {
                     try {
                         val data = context.contentResolver.openInputStream(uri)?.use { stream ->
@@ -890,7 +937,13 @@ object CrossSync {
     private fun receiveImage(context: Context, from: String, mime: String, data: ByteArray) {
         if (core == null) return
         try {
-            val extension = if (mime.contains("jpeg")) "jpg" else "png"
+            val extension = when {
+                mime.contains("jpeg") || mime.contains("jpg") -> "jpg"
+                mime.contains("webp") -> "webp"
+                mime.contains("gif") -> "gif"
+                mime.contains("heic") -> "heic"
+                else -> "png"
+            }
             val folder = File(context.filesDir, "sync").apply { mkdirs() }
             folder.listFiles()?.filter { it.name.startsWith("sync_") }?.sortedBy { it.lastModified() }?.dropLast(3)?.forEach { it.delete() }
             val file = File(folder, "sync_${System.currentTimeMillis()}.$extension")

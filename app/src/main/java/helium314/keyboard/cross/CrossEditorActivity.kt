@@ -272,7 +272,7 @@ class CrossEditorActivity : CrossScreen() {
                             val edited = pageRows(page)
                             val value = replacement?.replace(" ", "")
                                 ?: SymbolPages.defaultText(page).lines().getOrNull(r)?.split(" ")?.getOrNull(c) ?: symbol
-                            edited[r][c] = value
+                            edited.getOrNull(r)?.let { if (c in it.indices) it[c] = value }
                             savePage(page, edited.joinToString("\n") { it.joinToString(" ") })
                         }
                     }

@@ -35,10 +35,11 @@ wrong.send("must be ignored")
 time.sleep(1)
 core.send("from python: हैलो")
 core.send_image("image/png", bytes(300000))
-name, kind, text = got.get(timeout=10)
-assert name == "Java phone" and text == "reply: नमस्ते 👋\nline two", (name, text)
-name, kind, data = got.get(timeout=10)
-assert kind == "image" and len(data) == 200000, (kind, len(data))
+items = [got.get(timeout=10), got.get(timeout=10)]
+text_msg = next((x for x in items if x[1] == "text"), None)
+img_msg = next((x for x in items if x[1] == "image"), None)
+assert text_msg and text_msg[0] == "Java phone" and text_msg[2] == "reply: नमस्ते 👋\nline two", items
+assert img_msg and len(img_msg[2]) == 200000 and any(img_msg[2]), items
 data = bytes((i * 31 + 7) & 255 for i in range(3_300_000))
 import io
 assert core.send_file("127.0.0.1", "incoming.bin", len(data), io.BytesIO(data)), "python sends file"
@@ -54,4 +55,5 @@ evs = [got_events.get(timeout=10) for _ in range(3)]
 assert ("queue", "Java phone", [("jqueued.bin", 5678)]) in evs, evs
 assert ("cancel", "Java phone", "jqueued.bin") in evs, evs
 assert ("cancel", "Java phone", None) in evs, evs
+core.stop()
 print("PYTHON OK")
