@@ -2,6 +2,11 @@
 
 ## 2026-12-20
 
+### Fixed (Windows button line, Cancel popup UI, and smooth Wave animation)
+- [windows/crossclip.py](windows/crossclip.py): Removed the half-height Pillow `outline=(255, 255, 255, 45)` highlight in `_pill_photo()` that replaced pixel alpha and drew a dark horizontal line across `Join Device`, `Choose Files`, and `Send`.
+- [windows/crossclip.py](windows/crossclip.py): Replaced the legacy native `tk.Menu` on queue rows with a custom dark-glass rounded floating popup menu (high-contrast crimson hover, no white Windows border), and disabled/muted already-cancelled files (`Cancelled`) as well as finished/failed ones. Also boosted `Cancel all` danger button hover contrast.
+- [windows/crossclip.py](windows/crossclip.py): Cached `Wave` device badges and added a dedicated ~30 FPS (`33 ms`) `anim_tick()` loop updating only the wave ribbon image in-place so the transfer wave is smooth, fast, and flicker-free.
+
 ### Improved (Windows HD UI redesign)
 - [windows/crossclip.py](windows/crossclip.py): Enabled Windows HiDPI awareness (`SetProcessDpiAwareness`) with DPI-scaled layout metrics so fonts, borders, and icons render sharp instead of blurry bitmap scaling; replaced the default Tk feather window icon with a supersampled gradient clipboard icon.
 - [windows/crossclip.py](windows/crossclip.py): Upgraded `Card`, `Chip`, `Btn`, `Toggle`, `Bar`, `Ring` (with rounded arc caps and outer halo), `Wave` (dual glowing ribbons and vector device badges), `NavBar` (floating pill dock with vector icons), `DigitBoxes`, and `Page` gradient background to anti-aliased Pillow supersampled graphics matching the Android UI.

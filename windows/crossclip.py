@@ -952,10 +952,6 @@ def make_widgets(tk, ttk, scale=1.0):
                 img.paste(grad, (0, 0), mask)
                 if outline:
                     ImageDraw.Draw(img).rounded_rectangle(box, R_, outline=_hex_rgba(outline), width=aa)
-                # Subtle top glossy highlight for HD depth
-                ImageDraw.Draw(img).rounded_rectangle(
-                    (aa + 2, aa + 2, W_ - aa - 3, H_ // 2), max(R_ - 2, 1),
-                    outline=(255, 255, 255, 45), width=max(1, aa // 2))
             else:
                 ImageDraw.Draw(img).rounded_rectangle(
                     box, R_, fill=_hex_rgba(fill, alpha) if fill else None,
@@ -1061,7 +1057,7 @@ def make_widgets(tk, ttk, scale=1.0):
         KINDS = {
             "grad": (INDIGO, "#ffffff", ACCENT, None),
             "ghost": (CARD2, FG, "#1f396f", BORDER),
-            "danger": ("#21101d", "#ff7e88", "#351526", "#c63948"),
+            "danger": ("#24111e", "#ff8d96", "#3d182b", "#d64555"),
             "pill": ("#13264c", DIM, "#1d386d", BORDER),
             "pill_on": ("#173f7a", "#ffffff", "#1e5199", ACCENT),
         }
@@ -1118,6 +1114,8 @@ def make_widgets(tk, ttk, scale=1.0):
                 self._img = _pill_photo(w, h, self.radius, None, a, b, None, self.pbg)
             else:
                 now = hover if self.hover else fill
+                if self.kind == "danger" and self.hover:
+                    fg = "#ffb5bc"
                 self._img = _pill_photo(w, h, self.radius, now, None, None, border, self.pbg)
             self.create_image(0, 0, image=self._img, anchor="nw")
             if self.icon:
@@ -1301,67 +1299,111 @@ def make_widgets(tk, ttk, scale=1.0):
             self.create_text(s // 2, s // 2, text=f"{int(pct)}%", fill=FG, font=("Segoe UI", fsize, "bold"))
 
     class Wave(tk.Canvas):
-        """HD dual ribbon wave between crisp vector device badges."""
+        """Smooth ~30 FPS dual ribbon wave between cached vector device badges."""
         def __init__(self, parent, width=380):
             self.pbg = parent["bg"]
             self.w, self.h = sc(width), sc(76)
             self.last = None
-            self._img = None
+            self._badges_key = None
+            self._left_item = None
+            self._right_item = None
+            self._wave_item = None
+            self._badge_l = None
+            self._badge_r = None
+            self._wave_img = None
+            self._bilin = getattr(Image, "Resampling", Image).BILINEAR
             tk.Canvas.__init__(self, parent, height=self.h, width=self.w,
                                bg=self.pbg, highlightthickness=0, bd=0)
             self.bind("<Configure>", self._on_size)
 
         def _on_size(self, e):
-            self.w = max(e.width, sc(120))
-            if self.last:
-                self.draw(*self.last)
+            nw = max(e.width, sc(120))
+            if nw != self.w:
+                self.w = nw
+                self._badges_key = None
+                if self.last:
+                    self.draw(*self.last)
+
+        def _badge_photo(self, icon_name, diam, active):
+            key = ("wbadge", icon_name, diam, active, self.pbg)
+
+            def build():
+                aa = 2
+                S = diam * aa
+                img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+                d = ImageDraw.Draw(img)
+                pad = max(2, aa)
+                d.ellipse((pad, pad, S - pad, S - pad), fill=_hex_rgba("#12244c"),
+                          outline=_hex_rgba(ACCENT if active else "#315b9e", 225), width=max(2, int(1.6 * aa)))
+                _draw_vector_icon(d, icon_name, S / 2.0, S / 2.0, S * 0.56,
+                                  "#59c6ff" if active else "#6f9bd8", stroke=max(2, int(1.7 * aa)))
+                return _to_photo(img.resize((diam, diam), RS), bg=self.pbg)
+            return _keep(key, build)
 
         def draw(self, phase, sending, active):
             self.last = (phase, sending, active)
             w, h = max(self.w, sc(120)), self.h
-            aa = 2
-            W_, H_ = w * aa, h * aa
-            cy = H_ / 2.0
-            r = int(H_ * 0.37)
-            img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
-            d = ImageDraw.Draw(img)
-            icons = ("laptop", "phone") if sending else ("phone", "laptop")
-            lx, rx = r + 6 * aa, W_ - r - 6 * aa
-            x0, x1 = lx + r + 14 * aa, rx - r - 14 * aa
-            if x1 > x0:
-                if active:
-                    segs = 72
-                    for layer, amp_f, ph_off, width_f, alpha in (
-                        (0, 0.24, 0.0, 2.2, 255),
-                        (1, 0.16, 1.4, 1.5, 130),
-                    ):
-                        prev = None
-                        for i in range(segs + 1):
-                            t = i / segs
-                            x = x0 + (x1 - x0) * t
-                            env = math.sin(math.pi * t)
-                            y = cy + (H_ * amp_f) * env * math.sin(t * 14.0 - phase + ph_off)
-                            if prev:
-                                col = (*_mix_rgb(INDIGO, ACCENT, t), alpha)
-                                d.line([prev, (x, y)], fill=col, width=max(2, int(width_f * aa)))
-                            prev = (x, y)
+            diam = int(h * 0.76)
+            r = diam // 2
+            pad = sc(6)
+            x0 = pad + diam + sc(12)
+            x1 = w - pad - diam - sc(12)
+            bkey = (w, h, sending, active)
+            if bkey != self._badges_key:
+                self._badges_key = bkey
+                icons = ("laptop", "phone") if sending else ("phone", "laptop")
+                self._badge_l = self._badge_photo(icons[0], diam, active)
+                self._badge_r = self._badge_photo(icons[1], diam, active)
+                if self._left_item is None:
+                    self._left_item = self.create_image(pad + r, h // 2, image=self._badge_l)
+                    self._right_item = self.create_image(w - pad - r, h // 2, image=self._badge_r)
                 else:
-                    # Sleek flat gradient line matching Android idle state
-                    segs = 48
-                    for i in range(segs):
-                        t0, t1 = i / segs, (i + 1) / segs
-                        xa, xb = x0 + (x1 - x0) * t0, x0 + (x1 - x0) * t1
-                        col = (*_mix_rgb("#4848aa", "#217da8", t0), 210)
-                        d.line([(xa, cy), (xb, cy)], fill=col, width=max(2, int(2.2 * aa)))
-            # Left and right glowing device badges
-            for cx, icon_name in ((lx, icons[0]), (rx, icons[1])):
-                d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=_hex_rgba("#12244c"),
-                          outline=_hex_rgba(ACCENT if active else "#315b9e", 220), width=max(2, int(1.6 * aa)))
-                _draw_vector_icon(d, icon_name, cx, cy, r * 1.15, "#59c6ff" if active else "#6f9bd8",
-                                  stroke=max(2, int(1.7 * aa)))
-            self._img = _to_photo(img.resize((w, h), RS), bg=self.pbg)
-            self.delete("all")
-            self.create_image(0, 0, image=self._img, anchor="nw")
+                    self.itemconfigure(self._left_item, image=self._badge_l)
+                    self.coords(self._left_item, pad + r, h // 2)
+                    self.itemconfigure(self._right_item, image=self._badge_r)
+                    self.coords(self._right_item, w - pad - r, h // 2)
+            if x1 <= x0 + 8:
+                return
+            ww = x1 - x0
+            aa = 2
+            W_, H_ = ww * aa, h * aa
+            cy = H_ / 2.0
+            bg_rgb = _hex_rgb(self.pbg)
+            img = Image.new("RGB", (W_, H_), bg_rgb)
+            d = ImageDraw.Draw(img)
+            if active:
+                segs = 44
+                for amp_f, ph_off, width_f, blend in (
+                    (0.18, 1.55, 1.8, 0.55),
+                    (0.28, 0.0, 2.8, 1.0),
+                ):
+                    prev = None
+                    for i in range(segs + 1):
+                        t = i / segs
+                        x = W_ * t
+                        env = math.sin(math.pi * t)
+                        y = cy + (H_ * amp_f) * env * math.sin(t * 12.5 - phase + ph_off)
+                        if prev is not None:
+                            base = _mix_rgb(INDIGO, ACCENT, t)
+                            col = (
+                                int(bg_rgb[0] + (base[0] - bg_rgb[0]) * blend),
+                                int(bg_rgb[1] + (base[1] - bg_rgb[1]) * blend),
+                                int(bg_rgb[2] + (base[2] - bg_rgb[2]) * blend),
+                            )
+                            d.line([prev, (x, y)], fill=col, width=max(2, int(width_f * aa)))
+                        prev = (x, y)
+            else:
+                segs = 32
+                for i in range(segs):
+                    t0, t1 = i / segs, (i + 1) / segs
+                    col = _mix_rgb("#4848aa", "#217da8", t0)
+                    d.line([(W_ * t0, cy), (W_ * t1, cy)], fill=col, width=max(2, int(2.2 * aa)))
+            self._wave_img = ImageTk.PhotoImage(img.resize((ww, h), self._bilin))
+            if self._wave_item is None:
+                self._wave_item = self.create_image(x0, 0, image=self._wave_img, anchor="nw")
+            else:
+                self.itemconfigure(self._wave_item, image=self._wave_img)
+                self.coords(self._wave_item, x0, 0)
 
     class NavBar(tk.Canvas):
         """HD floating pill dock with gradient highlight and vector icons."""
@@ -1992,14 +2034,66 @@ def main():
             xf["end"] = time.time()
             xf["speed"] = 0.0
 
+    active_menu = {"win": None}
+
+    def close_menu(_e=None):
+        win = active_menu["win"]
+        if win is not None:
+            active_menu["win"] = None
+            try:
+                win.destroy()
+            except Exception:
+                pass
+
     def row_menu(event, f):
-        menu = tk.Menu(root, tearoff=0, bg=CARD2, fg=FG, activebackground=INDIGO, activeforeground="#ffffff", bd=0, relief="flat")
-        menu.add_command(label="Cancel", command=lambda f=f: cancel_one(f),
-                         state="normal" if f["state"] in ("queued", "active") else "disabled")
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
+        close_menu()
+        enabled = f["state"] in ("queued", "active")
+        label = "Cancel" if enabled else ("Cancelled" if f["state"] == "cancelled" else "Cancel")
+        win = tk.Toplevel(root)
+        active_menu["win"] = win
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg="#2d5190")
+        body = tk.Frame(win, bg="#122347", padx=S(4), pady=S(4))
+        body.pack(fill="both", expand=True, padx=1, pady=1)
+        item_w, item_h = S(138), S(36)
+        item = tk.Canvas(body, width=item_w, height=item_h, bg="#122347",
+                         highlightthickness=0, bd=0, cursor="hand2" if enabled else "arrow")
+        item.pack(fill="x")
+        item._icon = W.make_icon("cancel", 16, "#ff8b94" if enabled else "#5c7094", bg=None)
+        item._hover = False
+
+        def draw_item():
+            item.delete("all")
+            if enabled and item._hover:
+                item.create_rectangle(0, 0, item_w, item_h, fill="#381829", outline="")
+                fg = "#ffb0b8"
+            elif enabled:
+                fg = "#ff8b94"
+            else:
+                fg = "#5c7094"
+            item.create_image(S(18), item_h // 2, image=item._icon)
+            item.create_text(S(36), item_h // 2, text=label, fill=fg, font=font(10, enabled), anchor="w")
+
+        def on_click(_e):
+            if enabled:
+                close_menu()
+                cancel_one(f)
+
+        if enabled:
+            item.bind("<Enter>", lambda e: (setattr(item, "_hover", True), draw_item()))
+            item.bind("<Leave>", lambda e: (setattr(item, "_hover", False), draw_item()))
+            item.bind("<ButtonRelease-1>", on_click)
+        draw_item()
+        win.update_idletasks()
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        mw, mh = win.winfo_reqwidth(), win.winfo_reqheight()
+        x = min(event.x_root - mw + S(12), sw - mw - S(8))
+        y = min(event.y_root + S(6), sh - mh - S(8))
+        win.geometry(f"+{max(S(8), x)}+{max(S(8), y)}")
+        win.bind("<FocusOut>", close_menu)
+        win.bind("<Escape>", close_menu)
+        win.focus_force()
 
     def open_received():
         target = save_folder()
@@ -2053,10 +2147,10 @@ def main():
             stat_var.set("No transfer running")
             eta_var.set("Choose files to send, or wait for a phone to send some")
         ring.set(pct)
-        if active:
-            xf["phase"] += 0.7
-        if layout["wave"]:
-            wave.draw(xf["phase"], xf["mode"] != "recv", active)
+        if layout["wave"] and not active:
+            wave.draw(xf["phase"], xf["mode"] != "recv", False)
+        elif layout["wave"] and active and wave.last and wave.last[1:] != (xf["mode"] != "recv", True):
+            wave.draw(xf["phase"], xf["mode"] != "recv", True)
         name = connected_name()
         set_chip(files_chip, f"Connected to {name}" if name else "No device connected", "ok" if name else "off")
         folder_var.set(save_folder())
@@ -2194,6 +2288,7 @@ def main():
     nav.grid(row=1, column=0, sticky="ew")
 
     def go(page_name):
+        close_menu()
         state["page"] = page_name
         # Page subclasses tk.Canvas, where .tkraise() is aliased to tag_raise()
         tk.Misc.tkraise(pages[page_name])
@@ -2549,6 +2644,7 @@ def main():
         new_pairing()
 
     def hide():
+        close_menu()
         root.withdraw()
         state["visible"] = False
         if state["host"]:  # the pairing code is only active while the window is open
@@ -2759,6 +2855,14 @@ def main():
         render_transfer()
         root.after(400, tick)
 
+    def anim_tick():
+        if state["visible"] and state["page"] == "files" and xf["state"] == "active" and layout["wave"]:
+            xf["phase"] += 0.22
+            wave.draw(xf["phase"], xf["mode"] != "recv", True)
+            root.after(33, anim_tick)
+        else:
+            root.after(150, anim_tick)
+
     new_pairing()
     folder_var.set(save_folder())
     go("sync")
@@ -2766,6 +2870,7 @@ def main():
     if "--minimized" in sys.argv and tray["icon"]:
         hide()
     tick()
+    anim_tick()
     root.mainloop()
 
 
