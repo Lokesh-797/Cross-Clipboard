@@ -50,9 +50,13 @@ public class InteropTest {
         int exitCode = 1;
         try {
             core.start();
-            String first = got.poll(15, java.util.concurrent.TimeUnit.SECONDS);
-            check(first != null && first.startsWith("from python"), "receive: " + first);
-            String image = got.poll(15, java.util.concurrent.TimeUnit.SECONDS);
+            // Concurrent TCP receive threads can deliver initial text and image in either order
+            String a = got.poll(15, java.util.concurrent.TimeUnit.SECONDS);
+            String b = got.poll(15, java.util.concurrent.TimeUnit.SECONDS);
+            check(a != null && b != null, "receive initial messages: " + a + ", " + b);
+            String first = a.startsWith("from python") ? a : b;
+            String image = a.startsWith("image:") ? a : b;
+            check(first.startsWith("from python"), "receive: " + first);
             check("image:image/png:300000".equals(image), "receive image: " + image);
             core.send("reply: नमस्ते 👋\nline two");
             byte[] picture = new byte[200000];

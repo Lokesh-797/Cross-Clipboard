@@ -336,8 +336,8 @@ class CrossFilesActivity : CrossScreen() {
             !busy && counted.isNotEmpty() && counted.all { it.state == 2 } && shown.none { it.cancelled } -> "Transfer complete"
             !busy && counted.isNotEmpty() && counted.all { it.state == 2 } && shown.any { it.cancelled } -> "Transfer complete (some cancelled)"
             !busy && shown.isNotEmpty() && counted.isEmpty() -> "Transfer cancelled"
-            !busy && shown.any { it.cancelled } -> "Transfer cancelled"
             !busy && counted.any { it.state == 3 } -> "Some files did not finish"
+            !busy && shown.any { it.cancelled } -> "Transfer cancelled"
             else -> ""
         }
         wave?.active = busy

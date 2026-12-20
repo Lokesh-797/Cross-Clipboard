@@ -13,7 +13,7 @@ SolidCompression=yes
 PrivilegesRequired=admin
 UninstallDisplayIcon={app}\CrossClipboard.exe
 AppMutex=CrossClipboardSingleInstance
-CloseApplications=yes
+CloseApplications=force
 WizardStyle=modern
 DisableProgramGroupPage=yes
 

@@ -23,8 +23,9 @@ import helium314.keyboard.latin.utils.prefs
 object CrossScreenshots {
     private const val TAG = "CrossScreenshots"
     const val PREF = "cross_auto_screenshots"
-    private var observer: ContentObserver? = null
-    private var lastId = -1L
+    @Volatile private var observer: ContentObserver? = null
+    @Volatile private var lastId = -1L
+    private val checkLock = Any()
     private val main = Handler(Looper.getMainLooper())
 
     fun permission() = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
@@ -38,7 +39,10 @@ object CrossScreenshots {
         lastId = newest(app)?.first ?: -1L
         val watcher = object : ContentObserver(main) {
             override fun onChange(selfChange: Boolean) {
-                main.postDelayed({ Thread { check(app) }.start() }, 700)
+                val active = this
+                main.postDelayed({
+                    if (observer === active) Thread { check(app, active) }.start()
+                }, 700)
             }
         }
         app.contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, watcher)
@@ -86,14 +90,19 @@ object CrossScreenshots {
         null
     }
 
-    private fun check(context: Context) {
-        val (id, shot) = newest(context) ?: return
-        if (id == lastId) return
-        lastId = id
+    private fun check(context: Context, expected: ContentObserver) {
+        val (id, shot) = synchronized(checkLock) {
+            if (observer !== expected) return
+            val info = newest(context) ?: return
+            if (info.first == lastId) return
+            lastId = info.first
+            info
+        }
         if (!shot) return
         try {
             val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
             main.post {
+                if (observer !== expected) return@post
                 try {
                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, "Screenshot", uri))

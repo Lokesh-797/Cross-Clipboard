@@ -79,9 +79,17 @@ class PairHost:
         self.running = False
 
     def start(self):
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR if os.name != "nt" else socket.SO_EXCLUSIVEADDRUSE, 1)
-        self.sock.bind(("", self.pair_port))
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR if os.name != "nt" else socket.SO_EXCLUSIVEADDRUSE, 1)
+            sock.bind(("", self.pair_port))
+        except OSError:
+            try:
+                sock.close()
+            except OSError:
+                pass
+            raise
+        self.sock = sock
         self.running = True
         threading.Thread(target=self._loop, daemon=True).start()
 
@@ -238,25 +246,34 @@ class SyncCore:
 
     def start(self):
         self._tcp_slots = threading.BoundedSemaphore(32)
-        self.tcp = socket.socket()
-        self.tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR if os.name != "nt" else socket.SO_EXCLUSIVEADDRUSE, 1)
-        self.tcp.bind(("", self.port))
-        self.tcp.listen()
-        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        tcp = socket.socket()
         try:
-            self.udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR if os.name != "nt" else socket.SO_EXCLUSIVEADDRUSE, 1)
-            self.udp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-            self.udp.bind(("", self.port))
+            tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR if os.name != "nt" else socket.SO_EXCLUSIVEADDRUSE, 1)
+            tcp.bind(("", self.port))
+            tcp.listen()
         except OSError:
             try:
-                self.udp.close()
-            except OSError:
-                pass
-            try:
-                self.tcp.close()
+                tcp.close()
             except OSError:
                 pass
             raise
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR if os.name != "nt" else socket.SO_EXCLUSIVEADDRUSE, 1)
+            udp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            udp.bind(("", self.port))
+        except OSError:
+            try:
+                udp.close()
+            except OSError:
+                pass
+            try:
+                tcp.close()
+            except OSError:
+                pass
+            raise
+        self.tcp = tcp
+        self.udp = udp
         self.running = True
         for target in (self._accept_loop, self._udp_loop, self._announce_loop):
             threading.Thread(target=target, daemon=True).start()
@@ -438,7 +455,6 @@ class SyncCore:
                 if hasattr(sink, "flush"):
                     sink.flush()
                 ok = not tx["cancelled"]
-            conn.sendall(b"\x01" if ok else b"\x00")
         except Exception as e:
             if not (tx and tx["cancelled"]):
                 self.on_status(f"File receive failed: {e}")
@@ -449,13 +465,18 @@ class SyncCore:
                 try:
                     sink.close()
                 except OSError:
-                    pass
+                    ok = False
                 final_ok = ok and not (tx and tx["cancelled"])
                 if final_ok and hasattr(sink, "commit"):
                     try:
                         sink.commit()
                     except OSError:
                         final_ok = False
+                # Send ACK AFTER close/commit so sender never sees success if disk commit failed
+                try:
+                    conn.sendall(b"\x01" if final_ok else b"\x00")
+                except OSError:
+                    pass
                 if self.on_file_done:
                     self.on_file_done(msg[4], name, size if isinstance(size, int) else 0, final_ok, sink)
 
@@ -1871,13 +1892,19 @@ def main():
 
     def _store_group_key(raw_bytes):
         enc = _dpapi_call(raw_bytes, protect=True)
+        if not enc and os.name == "nt":
+            enc = _dpapi_call(raw_bytes, protect=True)  # retry once on transient DPAPI glitch
         if enc:
             config["key"] = f"dpapi:{enc.hex()}"
-        elif os.name != "nt":
+            return True
+        if os.name != "nt":
             config["key"] = raw_bytes.hex()
-        elif not isinstance(config.get("key"), str) or not config["key"].startswith("dpapi:"):
+            return True
+        if not isinstance(config.get("key"), str) or not config["key"].startswith("dpapi:"):
             # Fallback only when no DPAPI-protected key already exists
             config["key"] = raw_bytes.hex()
+            return True
+        return False
 
     def _load_group_key():
         stored = config.get("key", "")
@@ -2043,17 +2070,27 @@ def main():
 
     def open_incoming(dev_id, sender, ip, file_name, size):
         clean = SyncCore.clean_name(file_name)
+        if xf["mode"] == "send" and xf["state"] == "active":
+            return None
         if clean in refused or time.time() < state["refuse_until"]:
             refused.discard(clean)
             events.put(("rskip", clean))
             return None
         try:
             sink = FileSink(clean)
+            sink._peer_ip = ip
         except OSError as e:
             events.put(("status", f"Could not save {clean}: {e}"))
             return None
         events.put(("rstart", dev_id, sender, ip, clean, size, sink))
         return sink
+
+    def on_queue_incoming(dev_id, sender, ip, items):
+        # Clear stale cancel state only when no transfer is currently active (preserves active per-file cancels)
+        if xf["state"] != "active":
+            refused.clear()
+            state["refuse_until"] = 0.0
+        events.put(("rqueue", dev_id, sender, ip, items))
 
     def start_core():
         if state["core"]:
@@ -2071,14 +2108,14 @@ def main():
                         on_image=lambda n, m, d: events.put(("image", n, d)),
                         on_peer=lambda i, n, ip: events.put(("peer", i, n, ip)),
                         on_status=lambda s: events.put(("status", s)),
-                        on_queue=lambda f, items: events.put(("rqueue", "", f, "", items)),
+                        on_queue=lambda f, items: on_queue_incoming("", f, "", items),
                         on_cancel=lambda f, n: events.put(("rcancel", "", f, "", n)),
                         on_file_open=lambda f, n, size: open_incoming("", f, "", n, size),
                         on_file_progress=lambda f, n, got, size, speed: events.put(("rprog", f, n, got, size, speed, None)),
                         on_file_done=lambda f, n, size, ok, sink: events.put(("filedone", f, n, size, ok, sink.path, sink)))
         core.on_file_open_ex = open_incoming
         core.on_file_progress_ex = lambda f, n, got, size, speed, sink: events.put(("rprog", f, n, got, size, speed, sink))
-        core.on_queue_ex = lambda did, f, ip, items: events.put(("rqueue", did, f, ip, items))
+        core.on_queue_ex = on_queue_incoming
         core.on_cancel_ex = lambda did, f, ip, n: events.put(("rcancel", did, f, ip, n))
         try:
             core.start()
@@ -2205,6 +2242,9 @@ def main():
     send_state = {"alive": False}
 
     def pick_target(core):
+        # During an active send, keep live-append/retry targeting the active transfer peer
+        if xf["mode"] == "send" and xf["state"] == "active" and xf.get("peer_ip"):
+            return xf["peer_ip"]
         target = state["target"] or xf.get("peer_ip")
         if target:
             return target
@@ -2428,7 +2468,7 @@ def main():
                 with send_lock:
                     if f in send_queue:
                         send_queue.remove(f)
-            if core and ip:
+            if core and ip and xf["state"] == "active":
                 core.send_cancel(ip, clean)
             finalize_receive()
         elif f["state"] == "active":
@@ -2699,18 +2739,21 @@ def main():
         if _norm not in _seen_dirs:
             _seen_dirs.add(_norm)
             shot_dirs.append(_sd)
-    shots = {"mark": time.time(), "tick": 0, "was_on": bool(config["watch_shots"] and config["sync_images"])}
+    shots = {"mark": time.time(), "tick": 0, "was_on": bool(config["watch_shots"] and config["sync_images"]), "seen": {}}
 
     def look_for_screenshots(core):
         shots["tick"] += 1
         enabled = bool(core and config["watch_shots"] and config["sync_images"])
         if enabled and not shots["was_on"]:
             shots["mark"] = time.time()  # skip screenshots taken while disabled
+            shots["seen"].clear()
         shots["was_on"] = enabled
         if shots["tick"] % 4 or not enabled:
             return
         prev_mark = shots["mark"]
         new_mark = prev_mark
+        failed_mark = None
+        seen_map = shots["seen"]
         for shot_dir in shot_dirs:
             try:
                 names = [n for n in os.listdir(shot_dir) if n.lower().endswith((".png", ".jpg", ".jpeg"))]
@@ -2720,12 +2763,19 @@ def main():
                 full = os.path.join(shot_dir, n)
                 try:
                     modified = os.path.getmtime(full)
-                    if modified <= prev_mark or time.time() - modified < 0.8:
-                        continue
+                except OSError:
+                    continue
+                if modified <= prev_mark or time.time() - modified < 0.8:
+                    continue
+                if seen_map.get(full) == modified:
+                    continue
+                try:
                     with open(full, "rb") as f:
                         data = f.read(MAX_IMAGE_BYTES + 1)
                 except OSError:
+                    failed_mark = modified if failed_mark is None else min(failed_mark, modified)
                     continue
+                seen_map[full] = modified
                 new_mark = max(new_mark, modified)
                 if 0 < len(data) <= MAX_IMAGE_BYTES:
                     digest = hashlib.sha256(data).hexdigest()
@@ -2734,7 +2784,14 @@ def main():
                     state["last_img_hash"] = digest
                     core.send_image("image/jpeg" if n.lower().endswith((".jpg", ".jpeg")) else "image/png", data)
                     status.set(f"Screenshot sent ({format_size(len(data))})")
-        shots["mark"] = new_mark
+        if failed_mark is not None:
+            # Never rewind shots["mark"] behind prev_mark; seen_map prevents re-sending newer files
+            shots["mark"] = max(prev_mark, min(new_mark, failed_mark - 0.001))
+        else:
+            shots["mark"] = new_mark
+        if len(seen_map) > 200:
+            cutoff = shots["mark"]
+            shots["seen"] = {k: v for k, v in seen_map.items() if v > cutoff}
 
     # ------------------------------------------------------------------ window: pages and the pill navigation
     root.rowconfigure(0, weight=1)
@@ -3179,7 +3236,7 @@ def main():
             stop_pairing()
 
     def _on_map(e):
-        if e.widget is root and root.state() == "normal" and not state["visible"]:
+        if e.widget is root and root.state() in ("normal", "zoomed") and not state["visible"]:
             state["visible"] = True
             if state["page"] == "sync":
                 new_pairing()
@@ -3293,11 +3350,13 @@ def main():
             sink = event[6] if len(event) > 6 else None
             f = (find_file(event[2], ("active",), size=event[3], sink=sink)
                  or find_file(event[2], ("cancelled",), size=event[3], sink=sink))
-            if event[4] and not (f and (f.get("abort") or f["state"] == "cancelled")):
+            # If event[4] is True, SyncCore already committed the file and sent 0x01 ACK: NEVER delete it!
+            if event[4]:
                 if f:
                     f["state"], f["done"] = "done", f["size"]
-                if xf.get("peer_ip"):
-                    config["last_ip"] = xf["peer_ip"]
+                actual_ip = getattr(sink, "_peer_ip", "") or (xf.get("peer_ip") if xf["mode"] == "recv" else "")
+                if actual_ip:
+                    config["last_ip"] = actual_ip
                     save()
                 file_toast(f"Received {event[2]} ({format_size(event[3])}) from {event[1]}")
             else:
@@ -3379,14 +3438,17 @@ def main():
         elif kind == "joined":
             if event[1]:
                 group_key["raw"] = event[1][0]
-                _store_group_key(event[1][0])
+                key_saved = _store_group_key(event[1][0])
                 config["sync_on"] = True
                 save_device("pair:" + event[1][2], event[1][1], event[1][2], update_last_ip=True)
                 save()
                 start_core()
                 new_pairing()
                 join_var.set("")
-                toast(f"Connected with {event[1][1]}")
+                if key_saved:
+                    toast(f"Connected with {event[1][1]}")
+                else:
+                    toast(f"Connected with {event[1][1]} (warning: Windows DPAPI could not save key)")
             else:
                 toast("No device found with this code")
         elif kind == "probe":

@@ -86,6 +86,11 @@ public final class SyncCore {
         default OutputStream openFile(String fromId, String fromName, String fromIp, String name, long size) {
             return openFile(fromName, name, size);
         }
+        /** Closes/commits the file before the receiver sends the ACK byte back to the sender. */
+        default boolean fileDoneAndConfirm(String fromName, String name, long size, boolean ok, OutputStream stream) {
+            fileDone(fromName, name, size, ok, stream);
+            return ok;
+        }
     }
 
     private static final class ActiveTransfer {
@@ -310,9 +315,15 @@ public final class SyncCore {
         }
 
         public void start() throws IOException {
-            socket = new DatagramSocket(null);
-            socket.setReuseAddress(true);
-            socket.bind(new InetSocketAddress(pairPort));
+            DatagramSocket s = new DatagramSocket(null);
+            try {
+                s.setReuseAddress(true);
+                s.bind(new InetSocketAddress(pairPort));
+            } catch (IOException e) {
+                s.close();
+                throw e;
+            }
+            socket = s;
             running = true;
             Thread t = new Thread(this::loop, "pair-host");
             t.setDaemon(true);
@@ -402,13 +413,23 @@ public final class SyncCore {
 
     public synchronized void start() throws IOException {
         if (running) return;
-        server = new ServerSocket();
-        server.setReuseAddress(true);
-        server.bind(new InetSocketAddress(port));
-        udp = new DatagramSocket(null);
-        udp.setReuseAddress(true);
-        udp.bind(new InetSocketAddress(port));
-        udp.setBroadcast(true);
+        ServerSocket srv = null;
+        DatagramSocket u = null;
+        try {
+            srv = new ServerSocket();
+            srv.setReuseAddress(true);
+            srv.bind(new InetSocketAddress(port));
+            u = new DatagramSocket(null);
+            u.setReuseAddress(true);
+            u.bind(new InetSocketAddress(port));
+            u.setBroadcast(true);
+        } catch (IOException e) {
+            if (u != null) u.close();
+            if (srv != null) try { srv.close(); } catch (IOException ignored) { }
+            throw e;
+        }
+        server = srv;
+        udp = u;
         running = true;
         workers = Executors.newCachedThreadPool();
         timer = Executors.newSingleThreadScheduledExecutor();
@@ -642,18 +663,20 @@ public final class SyncCore {
         int finalPort = targetPort;
         ExecutorService exec = workers;
         if (exec == null || exec.isShutdown()) return;
-        exec.execute(() -> {
-            try (Socket socket = new Socket()) {
-                socket.connect(new InetSocketAddress(ip, finalPort), 3000);
-                socket.setSoTimeout(5000);
-                byte[] packet = seal(keyBytes, CANCEL, randomId(), deviceId, deviceName, port, payload, new byte[0]);
-                DataOutputStream out = new DataOutputStream(socket.getOutputStream());
-                out.writeInt(packet.length);
-                out.write(packet);
-                out.flush();
-            } catch (Exception ignored) {
-            }
-        });
+        try {
+            exec.execute(() -> {
+                try (Socket socket = new Socket()) {
+                    socket.connect(new InetSocketAddress(ip, finalPort), 3000);
+                    socket.setSoTimeout(5000);
+                    byte[] packet = seal(keyBytes, CANCEL, randomId(), deviceId, deviceName, port, payload, new byte[0]);
+                    DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+                    out.writeInt(packet.length);
+                    out.write(packet);
+                    out.flush();
+                } catch (Exception ignored) {
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) { }
     }
 
     private void receiveFile(Socket socket, DataInputStream in, Message m, String senderIp) {
@@ -662,6 +685,7 @@ public final class SyncCore {
         OutputStream out = null;
         ActiveTransfer tx = null;
         boolean ok = false;
+        boolean doneNotified = false;
         try {
             int tab = m.text.indexOf('\t');
             size = Long.parseLong(m.text.substring(0, tab));
@@ -695,14 +719,20 @@ public final class SyncCore {
                 out.flush();
                 ok = !tx.cancelled;
             }
-            socket.getOutputStream().write(ok ? 1 : 0);
+            // Close/commit file BEFORE sending ACK byte so sender never sees success if commit fails
+            activeRecvs.remove(out);
+            doneNotified = true;
+            boolean finalOk = listener.fileDoneAndConfirm(m.name, name, size, ok && !tx.cancelled, out);
+            socket.getOutputStream().write(finalOk ? 1 : 0);
             socket.getOutputStream().flush();
         } catch (Exception e) {
             if (tx == null || !tx.cancelled) listener.onStatus("File receive failed: " + e.getMessage());
         } finally {
             if (out != null) activeRecvs.remove(out);
-            boolean finalOk = ok && (tx == null || !tx.cancelled);
-            if (out != null) listener.fileDone(m.name, name, size, finalOk, out);
+            if (out != null && !doneNotified) {
+                boolean finalOk = ok && (tx == null || !tx.cancelled);
+                listener.fileDone(m.name, name, size, finalOk, out);
+            }
         }
     }
 

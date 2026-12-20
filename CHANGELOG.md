@@ -2,6 +2,18 @@
 
 ## 2026-12-20
 
+### Fixed (18-point post-fix audit + diff re-scan fixes)
+- **ACK ordering & file safety**:
+  - [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java) & [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt): Added `Listener.fileDoneAndConfirm()` so Android closes and commits (MediaStore `IS_PENDING = 0` or `.part` rename) **before** sending the `0x01` ACK, deleting orphaned `.part` / pending rows if commit fails.
+  - [windows/crossclip.py](windows/crossclip.py): Moved `0x01`/`0x00` ACK **after** `sink.close()` and `sink.commit()`, and prevented `handle("filedone")` from deleting an already-committed final file if a late Cancel arrives before `tick()`.
+- **Concurrency, races & sockets**:
+  - [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java): Guarded `sendCancel()` against `RejectedExecutionException` on shutdown and closed leaked sockets if `PairHost.start()`/`SyncCore.start()` bind fails.
+  - [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt): Synchronized `busy`/`senderAlive`/`queueSending` in `sendFiles()` with `try/finally` cleanup, cleared stale `refusedFiles` on idle before header checks (respecting `refuseUntil`), synchronized aggregate `recvTime`/`recvBytes`/`speed` across overlapping receives (resetting in both `onQueue` and `openIncoming`), and guarded `openIncoming()`.
+  - [CrossScreenshots.kt](app/src/main/java/helium314/keyboard/cross/CrossScreenshots.kt): Made `observer`/`lastId` `@Volatile`, serialized `check()` with `checkLock`, and skipped post-`stop()` delayed callbacks.
+  - [CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt): Ordered `"Some files did not finish"` ahead of `"Transfer cancelled"` when a batch has both failed and cancelled rows.
+  - [windows/crossclip.py](windows/crossclip.py): Cleared stale `refused`/`refuse_until` on `on_queue_incoming` only when `xf["state"] != "active"` (preserving active per-file cancels), rejected incoming files during active send and attributed `last_ip` to the actual `sink._peer_ip`, locked `pick_target()` to the active send peer during live-append/retry, skipped remote `CANCEL` on unsent `"ready"` files, closed sockets on `PairHost`/`SyncCore` start failure, retried DPAPI once with a warning toast if persisting a new key fails, accepted `"zoomed"` on `_on_map`, tracked `shots["seen"]` + monotonic `shots["mark"]` to retry locked screenshots without re-send loops, and restored `CloseApplications=force` in [windows/installer.iss](windows/installer.iss) so upgrades close the running tray app cleanly (safe with atomic `config.json`).
+  - [tests/InteropTest.java](tests/InteropTest.java): Made initial text/image receive assertions order-independent.
+
 ### Fixed (Deep audit pass — reliability, concurrency, security & installer hardening)
 - **Android build & core**:
   - [app/build.gradle.kts](app/build.gradle.kts): Enabled `isCoreLibraryDesugaringEnabled = true` in `compileOptions` so `LearnedWords.java` API 24+ calls (`merge`, `computeIfAbsent`, `removeIf`, `sort`, `getOrDefault`) run safely on `minSdk = 21`.
