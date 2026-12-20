@@ -52,7 +52,7 @@ public final class SyncCore {
     private static final int MAX_DATA = 28 * 1024 * 1024;
     private static final long MAX_AGE_MS = 15 * 60 * 1000;
     private static final long PEER_TTL_MS = 60 * 1000;
-    private static final byte HELLO = 1, CLIP = 2, PAIR_REQ = 3, PAIR_OK = 4, IMAGE = 5, FILE = 6;
+    private static final byte HELLO = 1, CLIP = 2, PAIR_REQ = 3, PAIR_OK = 4, IMAGE = 5, FILE = 6, QUEUE = 7;
     private static final int CHUNK = 1024 * 1024;
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -66,6 +66,8 @@ public final class SyncCore {
         void onStatus(String status);
         /** Called now and then while a file is coming in. */
         default void fileProgress(String fromName, String name, long got, long size) { }
+        /** The other device announces the files it is about to send, so they can be shown as queued. */
+        default void onQueue(String fromName, String[] names, long[] sizes) { }
     }
 
     private volatile boolean cancelFile = false;
@@ -453,6 +455,7 @@ public final class SyncCore {
             if (m.type == CLIP) { remember(m, s.getInetAddress()); listener.onClip(m.name, m.text); }
             else if (m.type == IMAGE) { remember(m, s.getInetAddress()); listener.onImage(m.name, m.text, m.data); }
             else if (m.type == FILE) { remember(m, s.getInetAddress()); receiveFile(s, in, m); }
+            else if (m.type == QUEUE) { remember(m, s.getInetAddress()); receiveQueue(m); }
         } catch (IOException ignored) {
         }
     }
@@ -476,6 +479,44 @@ public final class SyncCore {
                 .replaceAll("[\\p{Cntrl}:*?\"<>|]", "_").trim();
         if (n.length() > 120) n = n.substring(n.length() - 120);
         return n.isEmpty() || n.equals(".") || n.equals("..") ? "file" : n;
+    }
+
+    private void receiveQueue(Message m) {
+        String[] lines = m.text.split("\n");
+        String[] names = new String[Math.min(lines.length, 500)];
+        long[] sizes = new long[names.length];
+        int count = 0;
+        for (String line : lines) {
+            int tab = line.indexOf('\t');
+            if (tab <= 0 || count >= names.length) continue;
+            try { sizes[count] = Long.parseLong(line.substring(0, tab)); } catch (NumberFormatException e) { continue; }
+            names[count++] = cleanName(line.substring(tab + 1));
+        }
+        listener.onQueue(m.name, java.util.Arrays.copyOf(names, count), java.util.Arrays.copyOf(sizes, count));
+    }
+
+    /** Tells a device which files are coming, before the first one is sent. */
+    public void sendQueue(String ip, String[] names, long[] sizes) {
+        int targetPort = port;
+        for (Peer p : peerList()) if (p.ip.equals(ip)) targetPort = p.port;
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < names.length && i < 500; i++) text.append(sizes[i]).append('\t').append(names[i]).append('\n');
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(ip, targetPort), 3000);
+            socket.setSoTimeout(10000);
+            byte[] packet = seal(keyBytes, QUEUE, randomId(), deviceId, deviceName, port, text.toString(), new byte[0]);
+            DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+            out.writeInt(packet.length);
+            out.write(packet);
+            out.flush();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String randomId() {
+        byte[] idBytes = new byte[8];
+        RANDOM.nextBytes(idBytes);
+        return toHex(idBytes);
     }
 
     private void receiveFile(Socket socket, DataInputStream in, Message m) {

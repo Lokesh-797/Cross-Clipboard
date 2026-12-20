@@ -205,7 +205,9 @@ class CrossSyncActivity : CrossScreen() {
             sub.addView(if (isOn) pill("Online", 0xFF4CD27A.toInt(), 0x3322AA55, 11f) else pill("Offline", 0xFFFF6B6B.toInt(), 0x33B00020, 11f))
             info.addView(sub)
             line.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-            line.addView(smallButton("Connect") { connect(device) }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
+            val connectButton = smallButton(if (isOn) "Connected" else "Connect") { if (!isOn) connect(device) }
+            if (isOn) { connectButton.alpha = 0.4f; connectButton.isEnabled = false; connectButton.isClickable = false }
+            line.addView(connectButton, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
             line.addView(smallButton("Forget") {
                 AlertDialog.Builder(this).setTitle("Forget ${device.name}?")
                     .setPositiveButton("Forget") { _, _ -> CrossSync.forget(this, device); rebuild() }

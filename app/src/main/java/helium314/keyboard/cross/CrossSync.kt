@@ -63,6 +63,10 @@ object CrossSync {
         /** 0 queued, 1 running, 2 done, 3 failed or cancelled */
         @Volatile var state = 0
         @Volatile var done = 0L
+        /** The user cancelled this file (it may still be waiting in state 0 on the receiving side). */
+        @Volatile var cancelled = false
+        /** Still going to be transferred or being transferred now. */
+        val active get() = (state == 0 && !cancelled) || state == 1
     }
     /** The files of the current or last transfer. */
     val queue = CopyOnWriteArrayList<QueueItem>()
@@ -71,8 +75,60 @@ object CrossSync {
     @Volatile var queueDevice = ""; private set
     @Volatile var speed = 0L; private set
     private var receiving: QueueItem? = null
-    fun queueTotal() = queue.sumOf { it.size }
-    fun queueDone() = queue.sumOf { if (it.state == 2) it.size else it.done }
+    /** Bytes of the files that are not cancelled. */
+    fun queueTotal() = queue.filter { !it.cancelled }.sumOf { it.size }
+    fun queueDone() = queue.filter { !it.cancelled }.sumOf { if (it.state == 2) it.size else it.done }
+    @Volatile private var stopAll = false          // sender: stop the loop
+    @Volatile private var refuseUntil = 0L          // receiver: refuse headers until then (after "Cancel all")
+    @Volatile private var lastActivity = 0L
+    private var recvTime = 0L
+    private var recvBytes = 0L
+
+    private fun refreshBusy() { if (!queueSending) busy = queue.any { it.active } }
+
+    private fun touch() {
+        lastActivity = System.currentTimeMillis()
+        main.postDelayed({ staleCheck() }, 20000)
+    }
+
+    /** A batch that was announced but never arrived (the other side stopped) must not keep the screen busy. */
+    private fun staleCheck() {
+        if (queueSending || !busy || queue.any { it.state == 1 }) return
+        if (System.currentTimeMillis() - lastActivity < 19000) return
+        queue.filter { it.state == 0 }.forEach { it.cancelled = true }
+        refreshBusy()
+        speed = 0
+    }
+
+    /** Receiving side: the other device announced the files of a batch. */
+    fun onQueue(from: String, names: Array<String>, sizes: LongArray) {
+        if (busy && queueSending) return
+        if (!busy) { queue.clear(); queueSending = false; queueDevice = from; speed = 0 }
+        refuseUntil = 0
+        names.forEachIndexed { i, name -> queue.add(QueueItem(name, sizes[i], false)) }
+        busy = true
+        touch()
+    }
+
+    /** Cancels one file: a waiting one is skipped, the running one is aborted, the rest goes on. */
+    fun cancelItem(item: QueueItem) {
+        if (item.state == 1) { item.cancelled = true; core?.cancelTransfer() }
+        else if (item.state == 0) { item.cancelled = true; if (item.sending) item.state = 3 }
+        refreshBusy()
+    }
+
+    /** Stops the running file and everything that waits. */
+    fun cancelAll() {
+        stopAll = true
+        var running = false
+        queue.forEach {
+            if (it.state == 1) { it.cancelled = true; running = true }
+            else if (it.state == 0) { it.cancelled = true; if (it.sending) it.state = 3 }
+        }
+        if (!queueSending) refuseUntil = System.currentTimeMillis() + 8000
+        if (running) core?.cancelTransfer()
+        refreshBusy()
+    }
     private class Incoming(val uri: Uri?, val file: File?, val stream: OutputStream, val tree: Boolean = false)
     private val incoming = HashMap<OutputStream, Incoming>()
 
@@ -207,8 +263,15 @@ object CrossSync {
                     override fun onPeer(id: String, name: String, ip: String) { saveDevice(app, id, name, ip); main.post { onChange?.invoke() } }
                     override fun onStatus(message: String) { status = message; Log.i(TAG, message) }
                     override fun openFile(from: String, name: String, size: Long): OutputStream? = openIncoming(app, from, name, size)
+                    override fun onQueue(fromName: String, names: Array<String>, sizes: LongArray) = this@CrossSync.onQueue(fromName, names, sizes)
                     override fun fileProgress(fromName: String, name: String, got: Long, size: Long) {
                         receiving?.done = got
+                        val now = System.currentTimeMillis()
+                        if (now - recvTime >= 300) {
+                            val instant = (got - recvBytes) * 1000.0 / (now - recvTime)
+                            speed = if (speed == 0L) instant.toLong() else (speed * 0.7 + instant * 0.3).toLong()
+                            recvTime = now; recvBytes = got
+                        }
                         val pct = if (size > 0) (got * 100 / size).toInt() else 0
                         transfer = "Receiving $name"; transferPercent = pct
                         transferDetail = "$pct%  ·  ${formatSize(got)} of ${formatSize(size)}"
@@ -252,11 +315,19 @@ object CrossSync {
     // ---- files ----
 
     private fun openIncoming(context: Context, from: String, name: String, size: Long): OutputStream? = try {
-        cancelled = false
-        if (!busy) {
-            queue.clear(); busy = true; queueSending = false; queueDevice = from; speed = 0
+        val waiting = queue.firstOrNull { !it.sending && it.state == 0 && it.name == name }
+        if (waiting != null && waiting.cancelled) { // the user skipped this one
+            waiting.state = 3
+            refreshBusy()
+            return null
         }
-        receiving = QueueItem(name, size, false).apply { state = 1 }.also { queue.add(it) }
+        if (waiting == null && System.currentTimeMillis() < refuseUntil) return null
+        if (!busy) { queue.clear(); busy = true; queueSending = false; queueDevice = from; speed = 0 }
+        val current = waiting ?: QueueItem(name, size, false).also { queue.add(it) }
+        current.state = 1
+        receiving = current
+        recvTime = System.currentTimeMillis(); recvBytes = 0; speed = 0
+        touch()
         transfer = "Receiving $name"; transferPercent = -2; transferDetail = "Receiving, please keep the app and WiFi on"
         val tree = context.prefs().getString(PREF_SAVE_TREE, null)?.let { Uri.parse(it) }
         val item = if (tree != null) {
@@ -294,11 +365,14 @@ object CrossSync {
                 else context.contentResolver.delete(item.uri, null, null)
             } else if (!ok) item.file?.delete()
         } catch (e: Exception) { Log.w(TAG, "could not finish file", e) }
-        receiving?.let { it.state = if (ok) 2 else 3; if (ok) it.done = it.size }
+        val finished = receiving
+        finished?.let { it.state = if (ok) 2 else 3; if (ok) it.done = it.size }
         receiving = null
-        if (!queueSending) busy = false
+        speed = 0
+        refreshBusy()
+        touch()
         transfer = ""; transferPercent = -1; transferDetail = ""
-        val text = if (ok) "Received $name (${formatSize(size)}) from $from, saved in ${saveFolderName(context)}" else if (cancelled) "Receiving $name cancelled" else "Receiving $name failed"
+        val text = if (ok) "Received $name (${formatSize(size)}) from $from, saved in ${saveFolderName(context)}" else if (finished?.cancelled == true) "Receiving $name cancelled" else "Receiving $name failed"
         fileLog.add(text)
         status = text
         main.post { Toast.makeText(context, text, Toast.LENGTH_LONG).show(); onChange?.invoke() }
@@ -310,10 +384,8 @@ object CrossSync {
         else -> "%d KB".format(bytes / 1024)
     }
 
-    @Volatile private var cancelled = false
-
-    /** Stops the file that is being sent or received, and the rest of the queue. */
-    fun cancelTransfer() { cancelled = true; core?.cancelTransfer() }
+    /** Same as [cancelAll]. */
+    fun cancelTransfer() = cancelAll()
 
     fun saveFolderName(context: Context): String {
         val tree = context.prefs().getString(PREF_SAVE_TREE, null) ?: return "Downloads/CrossClipboard"
@@ -326,7 +398,7 @@ object CrossSync {
         val app = context.applicationContext
         if (running == null) { done("Switch sync on first"); return }
         if (busy) { done("A transfer is already running"); return }
-        cancelled = false
+        stopAll = false
         busy = true
         Thread {
             val items = uris.map { uri ->
@@ -345,9 +417,10 @@ object CrossSync {
             }
             queue.clear(); queue.addAll(items.map { it.second })
             queueSending = true; queueDevice = device.name; speed = 0
+            running.sendQueue(device.ip, items.map { it.second.name }.toTypedArray(), items.map { it.second.size }.toLongArray())
             var sent = 0
             for ((uri, item) in items) {
-                if (cancelled) { item.state = 3; continue }
+                if (stopAll || item.cancelled) { item.cancelled = true; item.state = 3; continue }
                 item.state = 1
                 try {
                     val stream = app.contentResolver.openInputStream(uri)
@@ -364,7 +437,7 @@ object CrossSync {
                         }
                         item.state = if (ok) 2 else 3
                         if (ok) { item.done = item.size; sent++ }
-                        fileLog.add(if (ok) "Sent ${item.name} (${formatSize(item.size)}) to ${device.name}" else if (cancelled) "Sending ${item.name} cancelled" else "Sending ${item.name} to ${device.name} failed")
+                        fileLog.add(if (ok) "Sent ${item.name} (${formatSize(item.size)}) to ${device.name}" else if (item.cancelled) "Sending ${item.name} cancelled" else "Sending ${item.name} to ${device.name} failed")
                     }
                 } catch (e: Exception) {
                     item.state = 3

@@ -14,6 +14,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -28,7 +29,8 @@ class CrossFilesActivity : CrossScreen() {
     private var selected: String? = null
 
     private class Pending(val uri: Uri, val name: String, val size: Long)
-    private class Row(val name: String, val size: Long, val state: Int, val done: Long)
+    private class Row(val name: String, val size: Long, val state: Int, val done: Long, val cancelled: Boolean = false,
+                      val item: CrossSync.QueueItem? = null, val waiting: Pending? = null)
     private val pending = mutableListOf<Pending>()
 
     private var title: TextView? = null
@@ -40,6 +42,7 @@ class CrossFilesActivity : CrossScreen() {
     private var count: TextView? = null
     private var rows: LinearLayout? = null
     private var cancelButton: View? = null
+    private var sendButton: View? = null
     private var shownSending = true
 
     private val ticker = object : Runnable {
@@ -211,13 +214,15 @@ class CrossFilesActivity : CrossScreen() {
                 addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"; putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }, 5)
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { rightMargin = dp(6) })
-        buttons.addView(fancyButton("Send", R.drawable.ic_cross_send) { send(devices) },
-            LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { leftMargin = dp(6) })
+        val sendView = fancyButton("Send", R.drawable.ic_cross_send) { send(devices) }
+        sendButton = sendView
+        buttons.addView(sendView, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { leftMargin = dp(6) })
         list.addSpaced(buttons, 14)
-        cancelButton = fancyButton("Cancel Transfer", R.drawable.ic_cross_cancel, danger = true) { CrossSync.cancelTransfer() }
+        cancelButton = fancyButton("Cancel all", R.drawable.ic_cross_cancel, danger = true) { CrossSync.cancelAll(); refresh() }
         list.addSpaced(cancelButton!!, 10)
 
         list.note("Files are encrypted and sent straight to the other device over your WiFi. Files from your paired devices are saved without asking.")
+        list.addView(View(this), LinearLayout.LayoutParams(1, dp(48)))
         refresh()
     }
 
@@ -249,11 +254,12 @@ class CrossFilesActivity : CrossScreen() {
     private fun refresh() {
         val busy = CrossSync.busy
         val sending = CrossSync.queueSending
-        val shown: List<Row> = if (!busy && pending.isNotEmpty()) pending.map { Row(it.name, it.size, 0, 0) }
-            else CrossSync.queue.map { Row(it.name, it.size, it.state, it.done) }
-        val total = shown.sumOf { it.size }
-        val done = shown.sumOf { if (it.state == 2) it.size else it.done }
-        val percent = if (total > 0) done * 100f / total else if (shown.isNotEmpty() && shown.all { it.state == 2 }) 100f else 0f
+        val shown: List<Row> = if (!busy && pending.isNotEmpty()) pending.map { Row(it.name, it.size, 0, 0, waiting = it) }
+            else CrossSync.queue.map { Row(it.name, it.size, it.state, it.done, it.cancelled, it) }
+        val counted = shown.filter { !it.cancelled }
+        val total = counted.sumOf { it.size }
+        val done = counted.sumOf { if (it.state == 2) it.size else it.done }
+        val percent = if (total > 0) done * 100f / total else if (counted.isNotEmpty() && counted.all { it.state == 2 }) 100f else 0f
 
         title?.text = when {
             busy && sending -> "Sending files"
@@ -275,19 +281,26 @@ class CrossFilesActivity : CrossScreen() {
         ring?.centerText = "${percent.toInt()}%"
         summary?.text = when {
             total > 0 -> "${CrossSync.formatSize(done)} of ${CrossSync.formatSize(total)}" +
-                    (if (busy && sending && CrossSync.speed > 0) "  ·  ${CrossSync.formatSize(CrossSync.speed)}/s" else "")
+                    (if (busy && CrossSync.speed > 0) "  ·  ${CrossSync.formatSize(CrossSync.speed)}/s" else "")
             sending -> "Choose files to send"
             else -> "Waiting for files"
         }
         eta?.text = when {
-            busy && sending && CrossSync.speed > 0 -> "Approx. ${duration(((total - done) / CrossSync.speed).coerceAtLeast(1))} remaining"
+            busy && CrossSync.speed > 0 -> "Approx. ${duration(((total - done) / CrossSync.speed).coerceAtLeast(1))} remaining"
             busy && !sending -> "Receiving, keep the app and WiFi on"
-            !busy && shown.isNotEmpty() && shown.all { it.state == 2 } -> "Transfer complete"
-            !busy && shown.any { it.state == 3 } -> "Some files did not finish"
+            !busy && counted.isNotEmpty() && counted.all { it.state == 2 } -> "Transfer complete"
+            !busy && counted.any { it.state == 3 } -> "Some files did not finish"
+            !busy && shown.isNotEmpty() && counted.isEmpty() -> "Cancelled"
             else -> ""
         }
         wave?.active = busy
         cancelButton?.visibility = if (busy) View.VISIBLE else View.GONE
+        sendButton?.apply {
+            val ready = pending.isNotEmpty() && !busy
+            alpha = if (ready) 1f else 0.4f
+            isEnabled = ready
+            isClickable = ready
+        }
         count?.text = "${shown.size} file${if (shown.size == 1) "" else "s"}"
         rows?.let { box ->
             box.removeAllViews()
@@ -299,10 +312,11 @@ class CrossFilesActivity : CrossScreen() {
 
     private fun fileRow(row: Row, sending: Boolean): View {
         val pct = if (row.state == 2) 100 else if (row.size > 0) (row.done * 100 / row.size).toInt() else 0
-        val stateText = when (row.state) {
-            0 -> "Queued"
-            1 -> if (sending) "In progress" else "Receiving"
-            2 -> "Completed"
+        val stateText = when {
+            row.cancelled -> "Cancelled"
+            row.state == 0 -> "Queued"
+            row.state == 1 -> if (sending) "In progress" else "Receiving"
+            row.state == 2 -> "Completed"
             else -> "Failed"
         }
         val line = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
@@ -316,10 +330,27 @@ class CrossFilesActivity : CrossScreen() {
                 top.addView(icon(R.drawable.ic_cross_check, 0xFF4CD27A.toInt(), 16))
                 top.addView(label(" 100%", 14f, 0xFF4CD27A.toInt()))
             }
-            1 -> if (sending || row.size > 0) top.addView(label("$pct%", 14f, 0xFF6CB8FF.toInt()))
+            1 -> if (!row.cancelled) top.addView(label("$pct%", 14f, 0xFF6CB8FF.toInt()))
+        }
+        if (!row.cancelled && row.state <= 1 && (row.item != null || row.waiting != null)) {
+            val dots = icon(R.drawable.ic_cross_more, SECONDARY, 20)
+            dots.setPadding(dp(8), dp(4), dp(2), dp(4))
+            dots.setOnClickListener { anchor ->
+                val menu = PopupMenu(this, anchor)
+                menu.menu.add(0, 1, 0, if (row.item != null) "Cancel" else "Remove")
+                menu.setOnMenuItemClickListener {
+                    val item = row.item
+                    val waiting = row.waiting
+                    if (item != null) CrossSync.cancelItem(item) else if (waiting != null) pending.remove(waiting)
+                    refresh()
+                    true
+                }
+                menu.show()
+            }
+            top.addView(dots)
         }
         middle.addView(top)
-        middle.addView(label("${CrossSync.formatSize(row.size)}  •  $stateText", 12f, if (row.state == 3) 0xFFFF6B6B.toInt() else SECONDARY))
+        middle.addView(label("${CrossSync.formatSize(row.size)}  •  $stateText", 12f, if (row.state == 3 && !row.cancelled) 0xFFFF6B6B.toInt() else SECONDARY))
         middle.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progress = pct

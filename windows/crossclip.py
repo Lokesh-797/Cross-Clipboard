@@ -9,7 +9,7 @@ MAX_PACKET = 32 * 1024 * 1024
 MAX_DATA = 28 * 1024 * 1024
 MAX_AGE_MS = 15 * 60 * 1000
 PEER_TTL = 60
-HELLO, CLIP, PAIR_REQ, PAIR_OK, IMAGE, FILE = 1, 2, 3, 4, 5, 6
+HELLO, CLIP, PAIR_REQ, PAIR_OK, IMAGE, FILE, QUEUE = 1, 2, 3, 4, 5, 6, 7
 CHUNK = 1024 * 1024
 
 
@@ -143,7 +143,8 @@ def join(pin, device, name, hosts=(), pair_port=PAIR_PORT, timeout=12):
 
 class SyncCore:
     def __init__(self, key, device_id, name, port=PORT, hosts=(), on_clip=print, on_image=print, on_peer=None, on_status=print,
-                 on_file_open=None, on_file_done=None, on_file_progress=None):
+                 on_file_open=None, on_file_done=None, on_file_progress=None, on_queue=None):
+        self.on_queue = on_queue
         self.on_file_open, self.on_file_done = on_file_open, on_file_done
         self.on_file_progress = on_file_progress
         self.cancel_file = False
@@ -214,6 +215,17 @@ class SyncCore:
                 s.sendall(struct.pack(">I", len(packet)) + packet)
         except OSError as e:
             self.on_status(f"Send failed to {target[0]}: {e}")
+
+    def send_queue(self, ip, items):
+        """Tells a device which files (name, size) are coming, before the first one is sent."""
+        port = next((p[2] for p in self.peers.values() if p[1] == ip), self.port)
+        text = "".join(f"{size}\t{name}\n" for name, size in items[:500])
+        try:
+            with socket.create_connection((ip, port), timeout=3) as s:
+                packet = seal(self.key, QUEUE, self.id, self.name, self.port, text, b"")
+                s.sendall(struct.pack(">I", len(packet)) + packet)
+        except OSError:
+            pass
 
     def _file_key(self, msg_id):
         return hmac.new(self.key, b"crossclip-file-v2" + msg_id.encode(), hashlib.sha256).digest()
@@ -354,6 +366,13 @@ class SyncCore:
             self.on_clip(msg[4], msg[6])
         elif msg[0] == IMAGE:
             self.on_image(msg[4], msg[6], msg[7])
+        elif msg[0] == QUEUE and self.on_queue:
+            items = []
+            for line in msg[6].split("\n")[:500]:
+                size, _, raw = line.partition("\t")
+                if size.isdigit() and raw:
+                    items.append((self.clean_name(raw), int(size)))
+            self.on_queue(msg[4], items)
 
     def _udp_loop(self):
         while self.running:
