@@ -59,7 +59,7 @@ object CrossPrefs {
     /** A key the user added: it sits after the key called [after] and types [value]. */
     class Extra(val group: String, val after: String, val value: String)
 
-    @JvmStatic var extras: List<Extra> = emptyList(); private set
+    @Volatile @JvmStatic var extras: List<Extra> = emptyList(); private set
 
     private fun saveExtras(context: Context, list: List<Extra>) {
         context.prefs().edit().putString(KEY_EXTRAS, list.joinToString("\n") { "${it.group}\t${it.after}\t${it.value}" }).apply()
@@ -127,7 +127,7 @@ object CrossPrefs {
     @Volatile @JvmStatic var numpadScale = 1f; private set
     @Volatile @JvmStatic var pageCount = 2; private set
     @Volatile private var keys: Map<String, KeyColor> = emptyMap()
-    private var pages = arrayOfNulls<String>(MAX_PAGES)
+    @Volatile private var pages = arrayOfNulls<String>(MAX_PAGES)
 
     /** 0 for the first page of symbols.shifted, 1 and 2 for the additional pages. */
     @JvmStatic var shiftedPage = 0

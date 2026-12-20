@@ -370,11 +370,19 @@ public final class SyncCore {
                                 if (now - it.next().getValue() > 60_000) it.remove();
                             }
                         }
-                        Long prev = lastFailByIp.put(ip, now);
-                        // Ignore rapid duplicate retries from the same IP within 350 ms
+                        Long prev = lastFailByIp.get(ip);
+                        // Ignore rapid duplicate retries from the same IP within 350 ms (do NOT reset prev)
                         if (prev != null && now - prev < 350) continue;
-                        // One noisy device only blocks itself: 12 failures / 60 s per IP (API 21 compatible)
-                        if (failsByIp.size() > 256) failsByIp.clear();
+                        lastFailByIp.put(ip, now);
+                        // Prune only expired entries (NEVER wipe active lockouts on spoofed flood!)
+                        if (failsByIp.size() > 256) {
+                            java.util.Iterator<Map.Entry<String, List<Long>>> fit = failsByIp.entrySet().iterator();
+                            while (fit.hasNext()) {
+                                List<Long> fl = fit.next().getValue();
+                                while (!fl.isEmpty() && now - fl.get(0) > 60_000) fl.remove(0);
+                                if (fl.isEmpty()) fit.remove();
+                            }
+                        }
                         List<Long> mine = failsByIp.get(ip);
                         if (mine == null) { mine = new ArrayList<>(); failsByIp.put(ip, mine); }
                         while (!mine.isEmpty() && now - mine.get(0) > 60_000) mine.remove(0);
@@ -469,6 +477,8 @@ public final class SyncCore {
         if (udp != null) udp.close();
         if (timer != null) timer.shutdownNow();
         if (workers != null) workers.shutdownNow();
+        connectionsByIp.clear();
+        openConnections.set(0);
         peers.clear();
     }
 
@@ -548,6 +558,7 @@ public final class SyncCore {
                         exec.execute(() -> {
                             try (Socket socket = new Socket()) {
                                 socket.connect(target, 3000);
+                                socket.setSoTimeout(10000);
                                 byte[] packet = seal(keyBytes, type, deviceId, deviceName, port, text, data);
                                 DataOutputStream out = new DataOutputStream(socket.getOutputStream());
                                 out.writeInt(packet.length);
@@ -581,24 +592,45 @@ public final class SyncCore {
                 Socket socket = server.accept();
                 ExecutorService exec = workers;
                 String ip = socket.getInetAddress().getHostAddress();
-                java.util.concurrent.atomic.AtomicInteger perIp = connectionsByIp.computeIfAbsent(ip, k -> new java.util.concurrent.atomic.AtomicInteger());
-                if (exec == null || exec.isShutdown() || openConnections.get() >= MAX_CONNECTIONS || perIp.get() >= MAX_CONNECTIONS_PER_IP) {
+                final java.util.concurrent.atomic.AtomicInteger perIp;
+                final boolean accepted;
+                synchronized (connectionsByIp) {
+                    if (exec == null || exec.isShutdown() || openConnections.get() >= MAX_CONNECTIONS) {
+                        perIp = null;
+                        accepted = false;
+                    } else {
+                        java.util.concurrent.atomic.AtomicInteger cur = connectionsByIp.get(ip);
+                        if (cur != null && cur.get() >= MAX_CONNECTIONS_PER_IP) {
+                            perIp = null;
+                            accepted = false;
+                        } else {
+                            if (cur == null) { cur = new java.util.concurrent.atomic.AtomicInteger(); connectionsByIp.put(ip, cur); }
+                            cur.incrementAndGet();
+                            openConnections.incrementAndGet();
+                            perIp = cur;
+                            accepted = true;
+                        }
+                    }
+                }
+                if (!accepted) {
                     socket.close();
                     continue;
                 }
-                openConnections.incrementAndGet();
-                perIp.incrementAndGet();
                 try {
                     exec.execute(() -> {
                         try { receive(socket); }
                         finally {
-                            openConnections.decrementAndGet();
-                            if (perIp.decrementAndGet() <= 0) connectionsByIp.remove(ip, perIp);
+                            synchronized (connectionsByIp) {
+                                openConnections.decrementAndGet();
+                                if (perIp.decrementAndGet() <= 0) connectionsByIp.remove(ip, perIp);
+                            }
                         }
                     });
                 } catch (java.util.concurrent.RejectedExecutionException e) {
-                    openConnections.decrementAndGet();
-                    perIp.decrementAndGet();
+                    synchronized (connectionsByIp) {
+                        openConnections.decrementAndGet();
+                        if (perIp.decrementAndGet() <= 0) connectionsByIp.remove(ip, perIp);
+                    }
                     socket.close();
                 }
             } catch (IOException e) {
@@ -640,11 +672,31 @@ public final class SyncCore {
         return n;
     }
 
+    private static final java.util.Set<String> RESERVED_NAMES = new java.util.HashSet<>(java.util.Arrays.asList(
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    ));
+
+    private static String stripTrailingDotsAndSpaces(String s) {
+        int end = s.length();
+        while (end > 0 && (s.charAt(end - 1) == '.' || s.charAt(end - 1) == ' ')) end--;
+        return s.substring(0, end);
+    }
+
     static String cleanName(String name) {
         String n = name.substring(Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\')) + 1)
                 .replaceAll("[\\p{Cntrl}:*?\"<>|]", "_").trim();
-        if (n.length() > 120) n = n.substring(n.length() - 120);
-        return n.isEmpty() || n.equals(".") || n.equals("..") ? "file" : n;
+        n = stripTrailingDotsAndSpaces(n);
+        if (n.length() > 120) n = stripTrailingDotsAndSpaces(n.substring(n.length() - 120).trim());
+        while (n.getBytes(StandardCharsets.UTF_8).length > 200 && n.length() > 1) {
+            n = stripTrailingDotsAndSpaces(n.substring(1).trim());
+        }
+        if (n.isEmpty() || n.equals(".") || n.equals("..")) return "file";
+        int dot = n.indexOf('.');
+        String stem = (dot >= 0 ? n.substring(0, dot) : n).trim().toUpperCase(Locale.ROOT);
+        if (RESERVED_NAMES.contains(stem)) n = "_" + n;
+        return n;
     }
 
     private void receiveQueue(Message m, String senderIp) {
@@ -655,9 +707,15 @@ public final class SyncCore {
         for (String line : lines) {
             int tab = line.indexOf('\t');
             if (tab <= 0 || count >= names.length) continue;
-            try { sizes[count] = Long.parseLong(line.substring(0, tab)); } catch (NumberFormatException e) { continue; }
-            names[count++] = cleanName(line.substring(tab + 1));
+            String rawName = line.substring(tab + 1);
+            if (rawName.isEmpty()) continue;
+            long sz;
+            try { sz = Long.parseLong(line.substring(0, tab)); } catch (NumberFormatException e) { continue; }
+            if (sz < 0) continue;
+            sizes[count] = sz;
+            names[count++] = cleanName(rawName);
         }
+        if (count == 0) return;
         listener.onQueue(m.device, m.name, senderIp, java.util.Arrays.copyOf(names, count), java.util.Arrays.copyOf(sizes, count));
     }
 
@@ -687,11 +745,9 @@ public final class SyncCore {
 
     private void receiveCancel(Message m, String senderIp) {
         if ("ALL".equals(m.text)) {
-            cancelAll();
             listener.onCancel(m.device, m.name, senderIp, null);
         } else if (m.text.startsWith("FILE\t")) {
             String name = cleanName(m.text.substring(5));
-            cancelFile(name);
             listener.onCancel(m.device, m.name, senderIp, name);
         }
     }

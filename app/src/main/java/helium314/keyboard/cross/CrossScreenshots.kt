@@ -30,8 +30,10 @@ object CrossScreenshots {
 
     fun permission() = if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE
 
-    fun allowed(context: Context) = context.checkSelfPermission(permission()) == PackageManager.PERMISSION_GRANTED
+    fun allowed(context: Context) =
+        Build.VERSION.SDK_INT < 23 || context.checkSelfPermission(permission()) == PackageManager.PERMISSION_GRANTED
 
+    @Synchronized
     fun restart(context: Context) {
         stop(context)
         if (!context.prefs().getBoolean(PREF, false) || !allowed(context)) return
@@ -49,6 +51,7 @@ object CrossScreenshots {
         observer = watcher
     }
 
+    @Synchronized
     fun stop(context: Context) {
         observer?.let { context.applicationContext.contentResolver.unregisterContentObserver(it) }
         observer = null

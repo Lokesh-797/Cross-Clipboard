@@ -51,7 +51,7 @@ class CrossSyncActivity : CrossScreen() {
         super.onResume()
         resumed = true
         CrossSync.onChange = { if (resumed && !isFinishing && codeBoxes?.code().isNullOrEmpty()) rebuild() }
-        CrossSync.startPairing(this) { if (resumed && !isFinishing) rebuild() }
+        CrossSync.startPairing(this) { if (resumed && !isFinishing && codeBoxes?.code().isNullOrEmpty()) rebuild() }
         rebuild() // shows the new code
         handler.post(ticker)
     }
@@ -75,7 +75,11 @@ class CrossSyncActivity : CrossScreen() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == 2) {
+        if (requestCode == 1) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (granted && prefs().getBoolean(CrossSync.PREF_ENABLED, false)) CrossSync.restart(this)
+            else if (!granted) toast("Local network permission is needed for sync")
+        } else if (requestCode == 2) {
             if (CrossScreenshots.allowed(this)) CrossScreenshots.restart(this)
             else { prefs().edit().putBoolean(CrossScreenshots.PREF, false).apply(); toast("Photo permission is needed"); rebuild() }
         }
@@ -156,7 +160,7 @@ class CrossSyncActivity : CrossScreen() {
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     3 -> showTroubleshootDialog()
-                    1 -> { CrossSync.startPairing(this@CrossSyncActivity) { rebuild() }; rebuild() }
+                    1 -> { CrossSync.startPairing(this@CrossSyncActivity) { if (resumed && !isFinishing) rebuild() }; rebuild() }
                     2 -> AlertDialog.Builder(this@CrossSyncActivity).setTitle("Forget all saved devices?")
                         .setPositiveButton("Forget") { _, _ ->
                             CrossSync.saved(this@CrossSyncActivity).forEach { d -> CrossSync.forget(this@CrossSyncActivity, d) }
@@ -301,7 +305,9 @@ class CrossSyncActivity : CrossScreen() {
             }, LinearLayout.LayoutParams(0, -2, 1f))
             right.addView(styledSwitch(prefs.getBoolean(CrossScreenshots.PREF, false)) {
                 prefs.edit().putBoolean(CrossScreenshots.PREF, it).apply()
-                if (it && !CrossScreenshots.allowed(this@CrossSyncActivity)) requestPermissions(arrayOf(CrossScreenshots.permission()), 2)
+                if (it && !CrossScreenshots.allowed(this@CrossSyncActivity)) {
+                    if (Build.VERSION.SDK_INT >= 23) requestPermissions(arrayOf(CrossScreenshots.permission()), 2)
+                }
                 else CrossScreenshots.restart(this@CrossSyncActivity)
             })
             toggles.addView(left, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
@@ -326,10 +332,11 @@ class CrossSyncActivity : CrossScreen() {
             }, 10)
             val buttons = LinearLayout(context)
             buttons.addView(smallButton("New code", R.drawable.ic_cross_refresh, textSizeSp = 11.5f, padH = 5) {
-                CrossSync.startPairing(this@CrossSyncActivity) { rebuild() }; rebuild()
+                CrossSync.startPairing(this@CrossSyncActivity) { if (resumed && !isFinishing) rebuild() }; rebuild()
             }, LinearLayout.LayoutParams(0, -2, 1.35f).apply { rightMargin = dp(4) })
             buttons.addView(smallButton("Copy", R.drawable.ic_cross_copy, textSizeSp = 11.5f, padH = 5) {
                 if (pin.isEmpty()) return@smallButton
+                CrossSync.ignoreNextClipboardChange()
                 val clip = ClipData.newPlainText("Cross pairing code", pin)
                 if (Build.VERSION.SDK_INT >= 24) clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
                 (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)

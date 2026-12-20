@@ -41,7 +41,24 @@ public final class LearnedWords {
         words.merge(w, 1, Integer::sum);
         if (isWord(previous))
             followers.computeIfAbsent(previous.toLowerCase(Locale.ROOT), k -> new HashMap<>()).merge(w, 1, Integer::sum);
-        if (words.size() > MAX_ENTRIES) words.values().removeIf(v -> v < MIN_COUNT);
+        if (words.size() > MAX_ENTRIES) {
+            words.values().removeIf(v -> v < MIN_COUNT);
+            if (words.size() > MAX_ENTRIES) {
+                int drop = words.size() - MAX_ENTRIES;
+                java.util.Iterator<Map.Entry<String, Integer>> it = words.entrySet().iterator();
+                while (it.hasNext() && drop > 0) {
+                    if (it.next().getValue() <= MIN_COUNT) { it.remove(); drop--; }
+                }
+            }
+        }
+        if (followers.size() > MAX_ENTRIES) {
+            followers.values().removeIf(Map::isEmpty);
+            int drop = followers.size() - MAX_ENTRIES;
+            if (drop > 0) {
+                java.util.Iterator<String> it = followers.keySet().iterator();
+                while (it.hasNext() && drop > 0) { it.next(); it.remove(); drop--; }
+            }
+        }
         unsaved++;
     }
 

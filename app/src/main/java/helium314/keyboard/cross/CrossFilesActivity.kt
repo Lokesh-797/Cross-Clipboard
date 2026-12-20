@@ -95,12 +95,19 @@ class CrossFilesActivity : CrossScreen() {
     }
 
     private fun takeShared(intent: Intent) {
-        val uris = when (intent.action) {
-            Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
-            Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: emptyList()
-            else -> emptyList()
+        val uris: List<Uri> = try {
+            when (intent.action) {
+                Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) as? Uri)
+                Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<android.os.Parcelable>(Intent.EXTRA_STREAM)?.filterIsInstance<Uri>() ?: emptyList()
+                else -> emptyList()
+            }
+        } catch (_: Exception) {
+            emptyList()
         }
-        if (uris.isNotEmpty()) handleChosenUris(uris)
+        if (uris.isNotEmpty()) {
+            intent.action = Intent.ACTION_MAIN // prevent re-adding on screen rotation
+            handleChosenUris(uris)
+        }
     }
 
     override fun onResume() { super.onResume(); handler.post(ticker) }
@@ -110,11 +117,17 @@ class CrossFilesActivity : CrossScreen() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == 6 && resultCode == Activity.RESULT_OK && data?.data != null) {
             val tree = data.data!!
+            val oldTree = prefs().getString(CrossSync.PREF_SAVE_TREE, null)
             try {
                 contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             } catch (e: SecurityException) {
                 Toast.makeText(this, "Could not keep permission for that folder", Toast.LENGTH_SHORT).show()
                 return
+            }
+            if (oldTree != null && oldTree != tree.toString()) {
+                try {
+                    contentResolver.releasePersistableUriPermission(Uri.parse(oldTree), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                } catch (_: Exception) { }
             }
             prefs().edit().putString(CrossSync.PREF_SAVE_TREE, tree.toString()).apply()
             rebuild()

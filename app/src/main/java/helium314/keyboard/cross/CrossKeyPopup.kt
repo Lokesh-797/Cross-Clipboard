@@ -72,10 +72,14 @@ class CrossKeyPopup(private val anchor: View) {
         typed = StringBuilder()
         build()
         if (!window.isShowing) {
-            val location = IntArray(2)
-            anchor.getLocationOnScreen(location)
-            window.showAtLocation(anchor, Gravity.NO_GRAVITY, 0, 0)
-            place(location[1])
+            try {
+                val location = IntArray(2)
+                anchor.getLocationOnScreen(location)
+                window.showAtLocation(anchor, Gravity.NO_GRAVITY, 0, 0)
+                place(location[1])
+            } catch (_: android.view.WindowManager.BadTokenException) {
+                return
+            }
         } else {
             val location = IntArray(2)
             anchor.getLocationOnScreen(location)
@@ -109,7 +113,7 @@ class CrossKeyPopup(private val anchor: View) {
 
     private fun save() {
         val t = target ?: return
-        val value = typed.toString().trim().replace("\n", "")
+        val value = typed.toString().trim().replace("\n", "").replace("\r", "").replace("\t", "")
         capturing = false
         if (value.isEmpty()) { build(); return }
         if (t.kind == "page") {

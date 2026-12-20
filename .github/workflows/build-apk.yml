@@ -31,7 +31,6 @@ jobs:
           done
           exit 1
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
         with:
           name: CrossClipboard-apk
           path: app/build/outputs/apk/debug/*.apk

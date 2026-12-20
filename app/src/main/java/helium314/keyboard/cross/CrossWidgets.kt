@@ -72,6 +72,7 @@ class WaveView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat()
+        if (w <= 0f) return
         val mid = height / 2f
         paint.shader = LinearGradient(0f, 0f, w, 0f, intArrayOf(0x006A5CF5, 0xFF6A5CF5.toInt(), 0xFF35D6F5.toInt(), 0x0035D6F5), null, Shader.TileMode.CLAMP)
         for (wave in 0..1) {

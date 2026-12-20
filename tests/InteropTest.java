@@ -14,6 +14,7 @@ public class InteropTest {
         check(w.suggest(null, "ka", 3).get(0).equals("kar"), "prefix");
         check(w.suggest(null, "ty", 3).isEmpty() && w.suggest(null, "12", 3).isEmpty(), "single typo / digits");
         File f = File.createTempFile("words", ".tsv");
+        f.deleteOnExit();
         w.save(f);
         LearnedWords again = new LearnedWords();
         again.load(f);
