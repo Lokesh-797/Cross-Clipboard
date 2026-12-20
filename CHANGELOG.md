@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-20 (night)
+
+### Fixed (bug & risk review round 2)
+- **Pre-auth memory DoS**: [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java) now reads incoming packets incrementally (buffer grows only as real bytes arrive, no 32 MB allocation from a bare length prefix) and caps TCP connections (24 total, 6 per IP). [windows/crossclip.py](windows/crossclip.py) got the same 6-per-IP cap on top of the 32-slot limit (its reads were already incremental).
+- **Pairing DoS**: failed-PIN lock-out is now per IP (12 failures / 60 s); the whole PIN is locked only by a wide flood (120 failures / 60 s). One noisy device can no longer block real pairing (Android + Windows).
+- **PIN brute-force cost**: PBKDF2 iterations raised 100k -> 300k on both sides (`PIN_ITERATIONS`). Note: a full fix for an eavesdropper who captures the pairing packets needs a PAKE (e.g. SPAKE2); not done yet.
+- **Disk space**: receiver refuses a file when `size + 64 MB` does not fit in free storage (Android `StatFs`, Windows `shutil.disk_usage`).
+- **Backup**: `allowBackup="false"` so a restored backup cannot bring back a stale/unusable group key.
+- **Concurrent sends**: Java `SyncCore` tracks all active sends in a set (cancel/cancelAll now hit every one, not just the last).
+- **Locking**: `CrossSync.sendFiles()` no longer calls the `done` callback while holding `queueLock`.
+- **CI**: Robolectric unit-test step retries up to 3 times (Maven jar download flake).
+
 ## 2026-12-20
 
 ### Fixed (18-point post-fix audit + diff re-scan fixes)

@@ -19,7 +19,7 @@ def new_pin():
 
 def pin_key(pin):
     clean = "".join(c for c in pin if c in "0123456789")
-    return hashlib.pbkdf2_hmac("sha256", clean.encode(), b"crossclip-pair-v2", 100_000, 32)
+    return hashlib.pbkdf2_hmac("sha256", clean.encode(), b"crossclip-pair-v2", 300_000, 32)
 
 
 def seal(key, kind, device, name, port, text="", data=b"", msg_id=None):
@@ -104,6 +104,7 @@ class PairHost:
 
     def _loop(self):
         last_fail_by_ip = {}
+        fails_by_ip = {}
         fail_times = []
         while self.running:
             try:
@@ -116,6 +117,10 @@ class PairHost:
                 continue
             now = time.time()
             ip = addr[0]
+            mine = [t for t in fails_by_ip.get(ip, []) if now - t <= 60.0]
+            fails_by_ip[ip] = mine
+            if len(mine) >= 12:
+                continue  # this IP is locked out for now
             msg = unseal(self.pin, packet)
             if not msg or msg[0] != PAIR_REQ or not fresh(msg[1]):
                 if len(last_fail_by_ip) > 256:
@@ -124,9 +129,12 @@ class PairHost:
                 last_fail_by_ip[ip] = now
                 if now - prev < 0.35:  # per-IP cooldown
                     continue
+                if len(fails_by_ip) > 256:
+                    fails_by_ip = {}
+                fails_by_ip.setdefault(ip, []).append(now)
                 fail_times = [t for t in fail_times if now - t <= 60.0]
                 fail_times.append(now)
-                if len(fail_times) >= 12:
+                if len(fail_times) >= 120:
                     self.stop()
                     self.on_locked()
                 continue
@@ -246,6 +254,8 @@ class SyncCore:
 
     def start(self):
         self._tcp_slots = threading.BoundedSemaphore(32)
+        self._conn_lock = threading.Lock()
+        self._conn_by_ip = {}
         tcp = socket.socket()
         try:
             tcp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR if os.name != "nt" else socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -507,7 +517,14 @@ class SyncCore:
             except OSError:
                 return
             slots = getattr(self, "_tcp_slots", None)
-            if slots is not None and not slots.acquire(blocking=False):
+            ip_counts = self._conn_by_ip
+            with self._conn_lock:
+                over_ip = ip_counts.get(addr[0], 0) >= 6
+                if not over_ip:
+                    ip_counts[addr[0]] = ip_counts.get(addr[0], 0) + 1
+            if over_ip or (slots is not None and not slots.acquire(blocking=False)):
+                if not over_ip:  # slots were full: give back the per-IP count
+                    self._release_ip(addr[0])
                 try:
                     conn.close()
                 except OSError:
@@ -515,10 +532,19 @@ class SyncCore:
                 continue
             threading.Thread(target=self._receive_guarded, args=(conn, addr[0]), daemon=True).start()
 
+    def _release_ip(self, ip):
+        with self._conn_lock:
+            n = self._conn_by_ip.get(ip, 0) - 1
+            if n <= 0:
+                self._conn_by_ip.pop(ip, None)
+            else:
+                self._conn_by_ip[ip] = n
+
     def _receive_guarded(self, conn, ip):
         try:
             self._receive(conn, ip)
         finally:
+            self._release_ip(ip)
             slots = getattr(self, "_tcp_slots", None)
             if slots is not None:
                 slots.release()
@@ -616,9 +642,11 @@ def save_folder():
 
 class FileSink:
     """Writes incoming file to an exclusively created .part temp file, moved on completion."""
-    def __init__(self, name):
+    def __init__(self, name, size=0):
         folder = save_folder()
         os.makedirs(folder, exist_ok=True)
+        if size > 0 and size + (64 << 20) > shutil.disk_usage(folder).free:
+            raise OSError("not enough free disk space")
         base, ext = os.path.splitext(name)
         n = 0
         while True:
@@ -2077,7 +2105,7 @@ def main():
             events.put(("rskip", clean))
             return None
         try:
-            sink = FileSink(clean)
+            sink = FileSink(clean, size)
             sink._peer_ip = ip
         except OSError as e:
             events.put(("status", f"Could not save {clean}: {e}"))

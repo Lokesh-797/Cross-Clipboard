@@ -54,6 +54,10 @@ public final class SyncCore {
     private static final long PEER_TTL_MS = 60 * 1000;
     private static final byte HELLO = 1, CLIP = 2, PAIR_REQ = 3, PAIR_OK = 4, IMAGE = 5, FILE = 6, QUEUE = 7, CANCEL = 8;
     private static final int CHUNK = 1024 * 1024;
+    static final int PIN_ITERATIONS = 300_000;
+    private static final int MAX_CONNECTIONS = 24, MAX_CONNECTIONS_PER_IP = 6;
+    private final java.util.concurrent.atomic.AtomicInteger openConnections = new java.util.concurrent.atomic.AtomicInteger();
+    private final Map<String, java.util.concurrent.atomic.AtomicInteger> connectionsByIp = new ConcurrentHashMap<>();
     private static final SecureRandom RANDOM = new SecureRandom();
 
     public interface Listener {
@@ -104,7 +108,7 @@ public final class SyncCore {
         }
     }
 
-    private volatile ActiveTransfer activeSend;
+    private final java.util.Set<ActiveTransfer> activeSends = java.util.Collections.newSetFromMap(new ConcurrentHashMap<ActiveTransfer, Boolean>());
     private final Map<OutputStream, ActiveTransfer> activeRecvs = new ConcurrentHashMap<>();
 
     /** Stops the file(s) being sent or received right now. */
@@ -112,16 +116,14 @@ public final class SyncCore {
 
     /** Aborts all active send and receive transfers immediately. */
     public void cancelAll() {
-        ActiveTransfer s = activeSend;
-        if (s != null) s.abort();
+        for (ActiveTransfer s : activeSends) s.abort();
         for (ActiveTransfer r : activeRecvs.values()) r.abort();
     }
 
     /** Aborts active send/receive transfer(s) matching [name]. */
     public void cancelFile(String name) {
         String clean = cleanName(name);
-        ActiveTransfer s = activeSend;
-        if (s != null && s.name.equals(clean)) s.abort();
+        for (ActiveTransfer s : activeSends) if (s.name.equals(clean)) s.abort();
         for (ActiveTransfer r : activeRecvs.values()) {
             if (r.name.equals(clean)) r.abort();
         }
@@ -195,7 +197,7 @@ public final class SyncCore {
         mac.update("crossclip-pair-v2".getBytes(StandardCharsets.UTF_8));
         byte[] u = mac.doFinal(new byte[] {0, 0, 0, 1});
         byte[] out = u.clone();
-        for (int i = 1; i < 100_000; i++) {
+        for (int i = 1; i < PIN_ITERATIONS; i++) {
             u = mac.doFinal(u);
             for (int j = 0; j < out.length; j++) out[j] ^= u[j];
         }
@@ -213,9 +215,20 @@ public final class SyncCore {
     private static byte[] readBytes(DataInputStream in) throws IOException {
         int length = in.readInt();
         if (length < 0 || length > MAX_PACKET) throw new IOException("bad length");
-        byte[] bytes = new byte[length];
-        in.readFully(bytes);
-        return bytes;
+        return readGrowing(in, length);
+    }
+
+    /** Reads [length] bytes but only grows the buffer as data really arrives (an unauthenticated peer cannot make us reserve MBs). */
+    private static byte[] readGrowing(DataInputStream in, int length) throws IOException {
+        byte[] buf = new byte[Math.min(length, 64 * 1024)];
+        int got = 0;
+        while (got < length) {
+            if (got == buf.length) buf = java.util.Arrays.copyOf(buf, (int) Math.min((long) length, (long) buf.length * 2));
+            int n = in.read(buf, got, buf.length - got);
+            if (n < 0) throw new java.io.EOFException();
+            got += n;
+        }
+        return buf;
     }
 
     private static byte[] seal(byte[] key, byte type, String device, String name, int port, String text, byte[] data)
@@ -335,6 +348,7 @@ public final class SyncCore {
         private void loop() {
             byte[] buffer = new byte[2048];
             Map<String, Long> lastFailByIp = new ConcurrentHashMap<>();
+            Map<String, List<Long>> failsByIp = new java.util.HashMap<>();
             List<Long> failTimes = new ArrayList<>();
             while (running) {
                 try {
@@ -343,6 +357,11 @@ public final class SyncCore {
                     if (p.getLength() <= 28) continue; // ignore stray tiny UDP noise
                     String ip = p.getAddress().getHostAddress();
                     long now = System.currentTimeMillis();
+                    List<Long> blocked = failsByIp.get(ip);
+                    if (blocked != null && blocked.size() >= 12) {
+                        while (!blocked.isEmpty() && now - blocked.get(0) > 60_000) blocked.remove(0);
+                        if (blocked.size() >= 12) continue; // this IP is locked out for now
+                    }
                     Message m = open(pin, p.getData(), p.getLength());
                     if (m == null || m.type != PAIR_REQ || !fresh(m)) {
                         if (lastFailByIp.size() > 256) {
@@ -354,10 +373,16 @@ public final class SyncCore {
                         Long prev = lastFailByIp.put(ip, now);
                         // Ignore rapid duplicate retries from the same IP within 350 ms
                         if (prev != null && now - prev < 350) continue;
-                        // Keep a 60s sliding window (API 21 compatible)
+                        // One noisy device only blocks itself: 12 failures / 60 s per IP (API 21 compatible)
+                        if (failsByIp.size() > 256) failsByIp.clear();
+                        List<Long> mine = failsByIp.get(ip);
+                        if (mine == null) { mine = new ArrayList<>(); failsByIp.put(ip, mine); }
+                        while (!mine.isEmpty() && now - mine.get(0) > 60_000) mine.remove(0);
+                        mine.add(now);
+                        // The whole PIN is locked only by a wide global flood: 120 failures / 60 s
                         while (!failTimes.isEmpty() && now - failTimes.get(0) > 60_000) failTimes.remove(0);
                         failTimes.add(now);
-                        if (failTimes.size() >= 12) { stop(); listener.onLocked(); }
+                        if (failTimes.size() >= 120) { stop(); listener.onLocked(); }
                         continue;
                     }
                     lastFailByIp.remove(ip);
@@ -555,9 +580,27 @@ public final class SyncCore {
             try {
                 Socket socket = server.accept();
                 ExecutorService exec = workers;
-                if (exec != null && !exec.isShutdown()) exec.execute(() -> receive(socket));
-                else socket.close();
-            } catch (java.util.concurrent.RejectedExecutionException ignored) {
+                String ip = socket.getInetAddress().getHostAddress();
+                java.util.concurrent.atomic.AtomicInteger perIp = connectionsByIp.computeIfAbsent(ip, k -> new java.util.concurrent.atomic.AtomicInteger());
+                if (exec == null || exec.isShutdown() || openConnections.get() >= MAX_CONNECTIONS || perIp.get() >= MAX_CONNECTIONS_PER_IP) {
+                    socket.close();
+                    continue;
+                }
+                openConnections.incrementAndGet();
+                perIp.incrementAndGet();
+                try {
+                    exec.execute(() -> {
+                        try { receive(socket); }
+                        finally {
+                            openConnections.decrementAndGet();
+                            if (perIp.decrementAndGet() <= 0) connectionsByIp.remove(ip, perIp);
+                        }
+                    });
+                } catch (java.util.concurrent.RejectedExecutionException e) {
+                    openConnections.decrementAndGet();
+                    perIp.decrementAndGet();
+                    socket.close();
+                }
             } catch (IOException e) {
                 if (running) listener.onStatus("Receive error: " + e.getMessage());
             }
@@ -570,8 +613,7 @@ public final class SyncCore {
             DataInputStream in = new DataInputStream(s.getInputStream());
             int length = in.readInt();
             if (length <= 12 || length > MAX_PACKET) return;
-            byte[] packet = new byte[length];
-            in.readFully(packet);
+            byte[] packet = readGrowing(in, length);
             Message m = accept(open(keyBytes, packet, length));
             if (m == null) return;
             String senderIp = s.getInetAddress().getHostAddress();
@@ -745,7 +787,7 @@ public final class SyncCore {
         ActiveTransfer tx = null;
         try (Socket socket = new Socket()) {
             tx = new ActiveTransfer(cleanName(name), socket);
-            activeSend = tx;
+            activeSends.add(tx);
             socket.setSendBufferSize(1 << 20);
             socket.connect(new InetSocketAddress(ip, targetPort), 4000);
             socket.setSoTimeout(60000);
@@ -786,7 +828,7 @@ public final class SyncCore {
             if (tx == null || !tx.cancelled) listener.onStatus("File send failed: " + e.getMessage());
             return false;
         } finally {
-            if (activeSend == tx) activeSend = null;
+            if (tx != null) activeSends.remove(tx);
         }
     }
 

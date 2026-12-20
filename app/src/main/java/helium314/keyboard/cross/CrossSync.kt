@@ -627,6 +627,8 @@ object CrossSync {
             transfer = "Receiving $clean"; transferPercent = -2; transferDetail = "Receiving, please keep the app and WiFi on"
         }
         return try {
+            val free = try { android.os.StatFs(Environment.getExternalStorageDirectory().path).availableBytes } catch (e: Exception) { Long.MAX_VALUE }
+            if (size > 0 && size + 64L * 1024 * 1024 > free) throw java.io.IOException("not enough free storage")
             val tree = context.prefs().getString(PREF_SAVE_TREE, null)?.let { Uri.parse(it) }
             val item = if (tree != null) {
                 val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
@@ -808,11 +810,12 @@ object CrossSync {
         val running = core
         val app = context.applicationContext
         if (running == null) { done("Switch sync on first"); return }
-        val shouldAppend: Boolean
+        var shouldAppend = false
+        var rejected = false
         synchronized(queueLock) {
             if (busy) {
                 shouldAppend = queueSending
-                if (!shouldAppend) { done("A transfer is already running"); return }
+                if (!shouldAppend) rejected = true
             } else {
                 shouldAppend = false
                 stopAll = false
@@ -827,6 +830,7 @@ object CrossSync {
                 refusedFiles.clear()
             }
         }
+        if (rejected) { done("A transfer is already running"); return }
         if (shouldAppend) {
             appendFiles(app, uris, done)
             return
