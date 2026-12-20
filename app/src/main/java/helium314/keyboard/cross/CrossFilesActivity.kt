@@ -154,10 +154,9 @@ class CrossFilesActivity : CrossScreen() {
             isClickable = true
             isLongClickable = custom
             addView(icon(R.drawable.ic_cross_folder, 0xFF5EB8FF.toInt(), 16))
-            addView(label(CrossSync.saveFolderName(this@CrossFilesActivity).substringAfterLast('/'), 12f, TEXT).apply {
+            addView(label("Save location", 12f, TEXT).apply {
                 maxLines = 1
-                ellipsize = TextUtils.TruncateAt.MIDDLE
-                maxWidth = dp(108)
+                isSingleLine = true
                 setPadding(dp(6), 0, 0, 0)
             })
             setOnClickListener {

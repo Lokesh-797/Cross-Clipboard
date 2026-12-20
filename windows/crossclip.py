@@ -1295,7 +1295,7 @@ def make_widgets(tk, ttk, scale=1.0):
             self._img = _keep(key, build)
             self.delete("all")
             self.create_image(0, 0, image=self._img, anchor="nw")
-            fsize = max(16, int(s * 0.21 / scale))
+            fsize = max(14, int(s * 0.175 / scale))
             self.create_text(s // 2, s // 2, text=f"{int(pct)}%", fill=FG, font=("Segoe UI", fsize, "bold"))
 
     class Wave(tk.Canvas):
@@ -1410,7 +1410,7 @@ def make_widgets(tk, ttk, scale=1.0):
         def __init__(self, parent, items, command):
             self.pbg = BG1
             self.items, self.command, self.active = items, command, items[0][0]
-            self.w, self.h = sc(680), sc(78)
+            self.w, self.h = sc(680), sc(54)
             self._img = None
             tk.Canvas.__init__(self, parent, height=self.h, bg=self.pbg, highlightthickness=0, bd=0, cursor="hand2")
             self.bind("<Configure>", self._on_size)
@@ -1443,7 +1443,7 @@ def make_widgets(tk, ttk, scale=1.0):
                 aa = 2
                 W_, H_ = w * aa, h * aa
                 L_, D_ = int(left * aa), int(width * aa)
-                y0, y1 = 6 * aa, H_ - 8 * aa
+                y0, y1 = 4 * aa, H_ - 5 * aa
                 r = (y1 - y0) // 2
                 img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
                 d = ImageDraw.Draw(img)
@@ -1456,24 +1456,24 @@ def make_widgets(tk, ttk, scale=1.0):
                     cx = x0 + seg / 2
                     on = item_key == self.active
                     if on:
-                        px0, py0, px1, py1 = int(x0 + 6 * aa), y0 + 5 * aa, int(x0 + seg - 6 * aa), y1 - 5 * aa
+                        px0, py0, px1, py1 = int(x0 + 5 * aa), y0 + 4 * aa, int(x0 + seg - 5 * aa), y1 - 4 * aa
                         pr = (py1 - py0) // 2
                         grad = _hgrad_rgba(px1 - px0, py1 - py0, "#5047ea", "#229ce8")
                         mask = Image.new("L", (px1 - px0, py1 - py0), 0)
                         ImageDraw.Draw(mask).rounded_rectangle((0, 0, px1 - px0 - 1, py1 - py0 - 1), pr, fill=255)
                         img.paste(grad, (px0, py0), mask)
-                    _draw_vector_icon(d, icon_name, cx, y0 + (y1 - y0) * 0.35, 22 * aa * scale,
-                                      "#ffffff" if on else "#8ea6cc", stroke=max(2, int(2.0 * aa * scale)))
+                    _draw_vector_icon(d, icon_name, cx, y0 + (y1 - y0) * 0.34, 17 * aa * scale,
+                                      "#ffffff" if on else "#8ea6cc", stroke=max(2, int(1.8 * aa * scale)))
                 return _to_photo(img.resize((w, h), RS), bg=self.pbg)
             self._img = _keep(key, build)
             self.delete("all")
             self.create_image(0, 0, image=self._img, anchor="nw")
-            y0, y1 = sc(6), h - sc(8)
+            y0, y1 = sc(4), h - sc(5)
             seg = width / len(self.items)
             for i, (item_key, _icon, label) in enumerate(self.items):
                 cx = left + seg * (i + 0.5)
                 on = item_key == self.active
-                self.create_text(cx, y0 + (y1 - y0) * 0.72, text=label, fill=FG if on else DIM, font=font(9, on))
+                self.create_text(cx, y0 + (y1 - y0) * 0.74, text=label, fill=FG if on else DIM, font=font(8, on))
 
     class DigitBoxes(tk.Canvas):
         """HD rounded 6-digit pairing input matching Android's connected pill slots."""
@@ -2414,24 +2414,48 @@ def main():
     b = pages["files"].body
     b.columnconfigure(0, weight=1, uniform="fc")
     b.columnconfigure(1, weight=1, uniform="fc")
-    b.rowconfigure(0, weight=1)
+    b.rowconfigure(0, weight=0)
+    b.rowconfigure(1, weight=1)
+    # Compact top bar with fixed "Save location" pill on the upper-right corner (matching Android)
+    files_top = tk.Frame(b, bg=BG)
+    files_top.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, S(4)))
+    W.Btn(files_top, "Save location", choose_folder, kind="ghost", height=30, width=132, size=9, radius=15, icon="folder").pack(side="right")
+
     left = tk.Frame(b, bg=BG)
     right = tk.Frame(b, bg=BG)
     left.rowconfigure(0, weight=1)
     left.columnconfigure(0, weight=1)
     left_in = tk.Frame(left, bg=BG)
-    left_in.grid(row=0, column=0)
-    title_label = lab(left_in, size=28, bold=True, var=title_var, anchor="center", justify="center")
+    left_in.grid(row=0, column=0, sticky="ew", padx=S(4))
+    title_label = lab(left_in, size=25, bold=True, var=title_var, anchor="center", justify="center")
     title_label.pack(fill="x")
-    files_chip = chip(left_in, pad_x=14, height=28, size=9, anchor="center")
-    files_chip.pack(pady=(S(8), 0))
+    files_chip = chip(left_in, pad_x=14, height=26, size=9, anchor="center")
+    files_chip.pack(pady=(S(6), 0))
     set_chip(files_chip, "No device connected", "off")
-    ring = W.Ring(left_in, 240)
-    ring.pack(pady=(S(12), S(6)))
-    lab(left_in, size=13, bold=True, var=stat_var, anchor="center", justify="center").pack(fill="x")
-    lab(left_in, size=9, color=DIM, var=eta_var, anchor="center", justify="center").pack(fill="x", pady=(S(3), 0))
+    ring = W.Ring(left_in, 185)
+    ring.pack(pady=(S(10), S(4)))
+    lab(left_in, size=12, bold=True, var=stat_var, anchor="center", justify="center").pack(fill="x")
+    lab(left_in, size=9, color=DIM, var=eta_var, anchor="center", justify="center").pack(fill="x", pady=(S(2), 0))
     wave = W.Wave(left_in)
-    wave.pack(fill="x", pady=(S(10), 0))
+    wave.pack(fill="x", pady=(S(8), S(8)))
+
+    # Choose Files + Send + Cancel all directly beneath the progress ring/wave
+    buttons = tk.Frame(left_in, bg=BG)
+    buttons.pack(fill="x", pady=(S(6), S(6)))
+    buttons.columnconfigure(0, weight=1, uniform="b")
+    buttons.columnconfigure(1, weight=1, uniform="b")
+    W.Btn(buttons, "Choose Files", choose_files, kind="grad", height=40, size=10, radius=20, icon="plus").grid(row=0, column=0, sticky="ew", padx=(0, S(5)))
+    send_btn = W.Btn(buttons, "Send", send_files, kind="grad", height=40, size=10, radius=20, icon="send")
+    send_btn.grid(row=0, column=1, sticky="ew", padx=(S(5), 0))
+    send_btn.set_enabled(False)
+    cancel_wrap = tk.Frame(left_in, bg=BG)
+    cancel_wrap.pack(fill="x")
+    cancel_wrap.columnconfigure(0, weight=1)
+    cancel_btn = W.Btn(cancel_wrap, "Cancel all", cancel_all, kind="danger", height=36, size=10, radius=18, icon="cancel")
+    cancel_btn.grid(row=0, column=0, sticky="ew", pady=(0, S(4)))
+    cancel_btn.grid_remove()
+    layout["cancel_shown"] = False
+    lab(left_in, size=9, color=DIM, var=hint, anchor="center", justify="center", wraplength=S(360)).pack(fill="x", pady=(S(2), 0))
 
     right.columnconfigure(0, weight=1)
     right.rowconfigure(1, weight=1)
@@ -2444,7 +2468,7 @@ def main():
     targets_frame.pack(side="left", fill="x", expand=True)
 
     list_card = W.Card(right, pad=12, fill_height=True)
-    list_card.grid(row=1, column=0, sticky="nsew", pady=S(6))
+    list_card.grid(row=1, column=0, sticky="nsew", pady=(S(6), 0))
     list_head = tk.Frame(list_card.body, bg=CARD)
     list_head.pack(fill="x")
     lab(list_head, "Transferring", 13, FG, True, bg=CARD).pack(side="left")
@@ -2458,59 +2482,33 @@ def main():
     list_scroller.pack(fill="both", expand=True, pady=(S(6), 0))
     rows_frame = list_scroller.inner
 
-    save_card = W.Card(right, pad=10)
-    save_card.grid(row=2, column=0, sticky="ew", pady=S(6))
-    save_row = tk.Frame(save_card.body, bg=CARD)
-    save_row.pack(fill="x")
-    W.icon_widget(save_row, "folder", size=34, color="#5eb8ff",
-                  tile_bg="#162e5e", tile_border="#2a4f8f", round_tile=False, bg=CARD).pack(side="left", padx=(0, S(10)))
-    W.Btn(save_row, "Change  ›", choose_folder, kind="ghost", height=32, width=92, size=9, radius=16).pack(side="right")
-    save_text = tk.Frame(save_row, bg=CARD)
-    save_text.pack(side="left", fill="x", expand=True)
-    lab(save_text, "Save location", 8, DIM, bg=CARD).pack(fill="x")
-    lab(save_text, size=9, color=FG, bold=True, var=folder_var, bg=CARD, wraplength=S(280)).pack(fill="x")
-
-    buttons = tk.Frame(right, bg=BG)
-    buttons.grid(row=3, column=0, sticky="ew", pady=S(6))
-    buttons.columnconfigure(0, weight=1, uniform="b")
-    buttons.columnconfigure(1, weight=1, uniform="b")
-    W.Btn(buttons, "Choose Files", choose_files, kind="grad", height=44, size=11, radius=22, icon="plus").grid(row=0, column=0, sticky="ew", padx=(0, S(6)))
-    send_btn = W.Btn(buttons, "Send", send_files, kind="grad", height=44, size=11, radius=22, icon="send")
-    send_btn.grid(row=0, column=1, sticky="ew", padx=(S(6), 0))
-    send_btn.set_enabled(False)
-    cancel_btn = W.Btn(right, "Cancel all", cancel_all, kind="danger", height=40, size=10, radius=20, icon="cancel")
-    cancel_btn.grid(row=4, column=0, sticky="ew", pady=(0, S(4)))
-    cancel_btn.grid_remove()
-    layout["cancel_shown"] = False
-    lab(right, size=9, color=DIM, var=hint, anchor="center", justify="center", wraplength=S(380)).grid(row=5, column=0, sticky="ew")
-
     def layout_files(w, h):
         wide = w >= S(780)
         if layout["wide"] != wide:
             layout["wide"] = wide
             if wide:
-                b.rowconfigure(0, weight=1)
-                b.rowconfigure(1, weight=0)
-                left.grid(row=0, column=0, columnspan=1, sticky="nsew", padx=(0, S(12)))
-                right.grid(row=0, column=1, columnspan=1, sticky="nsew", padx=(S(12), 0))
-            else:
-                b.rowconfigure(0, weight=0)
                 b.rowconfigure(1, weight=1)
-                left.grid(row=0, column=0, columnspan=2, sticky="ew", padx=0)
-                right.grid(row=1, column=0, columnspan=2, sticky="nsew", padx=0)
+                b.rowconfigure(2, weight=0)
+                left.grid(row=1, column=0, columnspan=1, sticky="nsew", padx=(0, S(12)))
+                right.grid(row=1, column=1, columnspan=1, sticky="nsew", padx=(S(12), 0))
+            else:
+                b.rowconfigure(1, weight=0)
+                b.rowconfigure(2, weight=1)
+                left.grid(row=1, column=0, columnspan=2, sticky="ew", padx=0)
+                right.grid(row=2, column=0, columnspan=2, sticky="nsew", padx=0)
         if wide:
-            size = max(S(130), min(h - S(250), S(280), w // 2 - S(50)))
-            title_label.configure(font=font(28, True))
-            want_wave = h >= S(430)
+            size = max(S(115), min(h - S(300), S(205), w // 2 - S(70)))
+            title_label.configure(font=font(25, True))
+            want_wave = h >= S(460)
         else:
-            size = max(S(90), min(h - S(520), S(200)))
-            title_label.configure(font=font(22, True))
+            size = max(S(88), min(h - S(520), S(150)))
+            title_label.configure(font=font(21, True))
             want_wave = h >= S(700)
         ring.resize(size)
         if want_wave != layout["wave"]:
             layout["wave"] = want_wave
             if want_wave:
-                wave.pack(fill="x", pady=(S(10), 0))
+                wave.pack(before=buttons, fill="x", pady=(S(8), S(8)))
             else:
                 wave.pack_forget()
     pages["files"].resized = layout_files
@@ -2519,10 +2517,80 @@ def main():
     b = pages["sync"].body
     b.columnconfigure(0, weight=1)
     b.rowconfigure(3, weight=1)
+    def show_troubleshoot_dialog():
+        dlg = tk.Toplevel(root)
+        dlg.title("Troubleshoot / Connect via IP")
+        dlg.configure(bg=BG)
+        dlg.transient(root)
+        dlg.grab_set()
+        dlg.resizable(False, False)
+        body = tk.Frame(dlg, bg=CARD, padx=S(18), pady=S(16), highlightthickness=1, highlightbackground=BORDER)
+        body.pack(fill="both", expand=True, padx=S(12), pady=S(12))
+        lab(body, "Troubleshoot / Connect via IP", 13, FG, True, bg=CARD).pack(anchor="w")
+        lab(body, f"This PC's IP: {my_ip()}", 10, ACCENT, True, bg=CARD).pack(anchor="w", pady=(S(10), S(2)))
+        lab(body, "Other device's IP (separate several with spaces)", 8, DIM, bg=CARD).pack(anchor="w", pady=(0, S(6)))
+        ip_entry = entry_box(body, hosts_var)
+        ip_entry.pack(fill="x", ipady=S(6), ipadx=S(6))
+        ip_entry.focus_set()
+        btn_row = tk.Frame(body, bg=CARD)
+        btn_row.pack(fill="x", pady=(S(14), 0))
+        btn_row.columnconfigure(0, weight=1, uniform="td")
+        btn_row.columnconfigure(1, weight=1, uniform="td")
+        W.Btn(btn_row, "Close", dlg.destroy, kind="ghost", height=34, size=9, radius=17).grid(row=0, column=0, sticky="ew", padx=(0, S(4)))
+        W.Btn(btn_row, "Save IP & Connect", lambda: (save_ip_and_connect(), dlg.destroy()),
+              kind="grad", height=34, size=9, radius=17).grid(row=0, column=1, sticky="ew", padx=(S(4), 0))
+        dlg.update_idletasks()
+        dw, dh = max(S(380), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
+        rx = root.winfo_x() + (root.winfo_width() - dw) // 2
+        ry = root.winfo_y() + (root.winfo_height() - dh) // 2
+        dlg.geometry(f"{dw}x{dh}+{max(0, rx)}+{max(0, ry)}")
+
+    def sync_menu(anchor):
+        close_menu()
+        win = tk.Toplevel(root)
+        active_menu["win"] = win
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg="#2d5190")
+        body = tk.Frame(win, bg="#122347", padx=S(3), pady=S(3))
+        body.pack(fill="both", expand=True, padx=1, pady=1)
+
+        def add_item(label_text, icon_name, action):
+            iw, ih = S(214), S(30)
+            cv = tk.Canvas(body, width=iw, height=ih, bg="#122347", highlightthickness=0, bd=0, cursor="hand2")
+            cv.pack(fill="x")
+            cv._icon = W.make_icon(icon_name, 14, FG, bg=None)
+            cv._hover = False
+
+            def draw():
+                cv.delete("all")
+                if cv._hover:
+                    cv.create_rectangle(0, 0, iw, ih, fill="#1f3b70", outline="")
+                cv.create_image(S(14), ih // 2, image=cv._icon)
+                cv.create_text(S(30), ih // 2, text=label_text, fill=FG, font=font(9, False), anchor="w")
+
+            cv.bind("<Enter>", lambda e: (setattr(cv, "_hover", True), draw()))
+            cv.bind("<Leave>", lambda e: (setattr(cv, "_hover", False), draw()))
+            cv.bind("<ButtonRelease-1>", lambda e: (close_menu(), action()))
+            draw()
+
+        add_item("Troubleshoot / Connect via IP", "link", show_troubleshoot_dialog)
+        add_item("New pairing code", "refresh", new_pairing)
+        win.update_idletasks()
+        mw, mh = win.winfo_reqwidth(), win.winfo_reqheight()
+        ax = anchor.winfo_rootx() + anchor.winfo_width() - mw
+        ay = anchor.winfo_rooty() + anchor.winfo_height() + S(4)
+        win.geometry(f"+{max(S(8), ax)}+{max(S(8), ay)}")
+        win.bind("<FocusOut>", close_menu)
+        win.bind("<Escape>", close_menu)
+        win.focus_force()
+
     head = tk.Frame(b, bg=BG)
     head.grid(row=0, column=0, sticky="ew", pady=(S(4), S(6)))
     lab(head, "Clipboard sync", 23, FG, True).pack(side="left")
-    W.Btn(head, "", retry, kind="ghost", height=36, width=38, size=12, radius=18, icon="refresh").pack(side="right")
+    more_btn = W.Btn(head, "", lambda: sync_menu(more_btn), kind="ghost", height=34, width=36, size=12, radius=17, icon="dots")
+    more_btn.pack(side="right", padx=(S(6), 0))
+    W.Btn(head, "", retry, kind="ghost", height=34, width=36, size=12, radius=17, icon="refresh").pack(side="right")
 
     master = W.Card(b, pad=14)
     master.grid(row=1, column=0, sticky="ew", pady=S(4))
@@ -2617,36 +2685,6 @@ def main():
     scrollers.append(saved_scroller)
     saved_scroller.pack(fill="both", expand=True)
     saved_list = saved_scroller.inner
-
-    trouble = W.Card(b, pad=12)
-    trouble.grid(row=4, column=0, sticky="ew", pady=(S(4), 0))
-    t_head = tk.Frame(trouble.body, bg=CARD, cursor="hand2")
-    t_head.pack(fill="x")
-    t_title = lab(t_head, "Troubleshoot / Connect via IP", 11, FG, True, bg=CARD)
-    t_title.pack(side="left")
-    arrow_down = W.make_icon("chevron_down", 18, DIM, bg=CARD)
-    arrow_up = W.make_icon("chevron_up", 18, DIM, bg=CARD)
-    arrow = tk.Label(t_head, image=arrow_down, bg=CARD, bd=0, highlightthickness=0)
-    arrow._img = arrow_down
-    arrow.pack(side="right")
-    t_body = tk.Frame(trouble.body, bg=CARD)
-    lab(t_body, f"This PC's IP: {my_ip()}", 9, FG, bg=CARD).pack(fill="x", pady=(S(8), S(2)))
-    lab(t_body, "Other device's IP (separate several with spaces)", 8, DIM, bg=CARD).pack(fill="x", pady=(0, S(4)))
-    entry_box(t_body, hosts_var).pack(fill="x", ipady=S(5))
-    W.Btn(t_body, "Save IP & Connect", save_ip_and_connect, kind="ghost", height=36, size=10, radius=18).pack(fill="x", pady=(S(8), 0))
-    t_open = {"on": False}
-
-    def toggle_trouble(_e=None):
-        t_open["on"] = not t_open["on"]
-        if t_open["on"]:
-            t_body.pack(fill="x")
-        else:
-            t_body.pack_forget()
-        img = arrow_up if t_open["on"] else arrow_down
-        arrow.configure(image=img)
-        arrow._img = img
-    for w in (t_head, arrow, t_title):
-        w.bind("<Button-1>", toggle_trouble)
 
     def render_saved(online):
         devs = sorted(config["devices"], key=lambda d: d["name"].lower())

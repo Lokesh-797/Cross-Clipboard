@@ -2,6 +2,11 @@
 
 ## 2026-12-20
 
+### Improved (Android & Windows layout consistency & Clipboard menu polish)
+- [CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt): Kept fixed `"Save location"` text inside the compact top-right header pill button.
+- [CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt): Moved `Troubleshoot / Connect via IP` from the bottom card into the top-right 3-dot menu (opens an IP dialog), fixed clipped `"New code"` text in `Your Pairing Code` (`singleLine`, compact padding, `1.35:1` weights), and prevented `"Online"` pill wrapping in `Saved Devices`.
+- [windows/crossclip.py](windows/crossclip.py): Moved `Troubleshoot / Connect via IP` into a new top-right 3-dot menu on `Clipboard sync` (dark modal dialog), shrunk the `Ring` and `%` text, moved `Choose Files` / `Send` / `Cancel all` beneath the progress ring/wave, placed a compact fixed `"Save location"` pill button in the upper-right corner of File transfer, and reduced bottom `NavBar` height (`78` → `54`).
+
 ### Improved (Android live append queue & compact File transfer UI)
 - [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt): Added `appendFiles()` and a synchronized `sendQueue` loop in `sendFiles()` so newly picked/shared files during an active send appear live in `Transferring`, are announced to the receiver immediately, and send automatically without waiting or pressing `Send` again (auto-starting a new run if the previous one just finished).
 - [CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt): Wired `handleChosenUris()` to append live while sending and skip duplicate queued/active files; moved `Choose Files`, `Send`, and `Cancel all` directly above the `Transferring` card; shrunk `Save location` into a compact top-right header pill button (tap to change, long-press to reset to default); shrunk `RingView` (`220dp` → `156dp`) and wave/icon sizes for a tighter layout.
