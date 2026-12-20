@@ -180,7 +180,6 @@ object CrossSync {
     private fun handleRemoteCancel(from: String, name: String?) {
         if (name == null) {
             cancelAll(notify = false)
-            status = "Transfer cancelled by $from"
             return
         }
         val clean = SyncCore.cleanName(name)
@@ -330,7 +329,10 @@ object CrossSync {
                     override fun onClip(fromName: String, text: String) { main.post { receive(app, fromName, text) } }
                     override fun onImage(fromName: String, mime: String, data: ByteArray) { main.post { receiveImage(app, fromName, mime, data) } }
                     override fun onPeer(id: String, name: String, ip: String) { saveDevice(app, id, name, ip); main.post { onChange?.invoke() } }
-                    override fun onStatus(message: String) { status = message; Log.i(TAG, message) }
+                    override fun onStatus(message: String) {
+                        if (!message.startsWith("File ")) status = message
+                        Log.i(TAG, message)
+                    }
                     override fun openFile(from: String, name: String, size: Long): OutputStream? = openIncoming(app, from, name, size)
                     override fun onQueue(fromName: String, names: Array<String>, sizes: LongArray) = this@CrossSync.onQueue(fromName, names, sizes)
                     override fun onCancel(fromName: String, name: String?) = handleRemoteCancel(fromName, name)
@@ -479,7 +481,6 @@ object CrossSync {
         else if (finished.cancelled) "Receiving $name cancelled"
         else "Receiving $name failed"
         fileLog.add(text)
-        status = text
         main.post { Toast.makeText(context, text, Toast.LENGTH_LONG).show(); onChange?.invoke() }
     }
 

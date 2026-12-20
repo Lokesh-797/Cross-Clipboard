@@ -1162,6 +1162,13 @@ def main():
 
     def toast(text):
         status.set(text)
+        if tray["icon"] and not state["visible"]:
+            try:
+                tray["icon"].notify(text, "Cross Clipboard")
+            except Exception:
+                pass
+
+    def file_toast(text):
         hint.set(text)
         if tray["icon"] and not state["visible"]:
             try:
@@ -1353,6 +1360,7 @@ def main():
         state["skip"] = set()
         refused.clear()
         state["refuse_until"] = 0.0
+        hint.set(f"Sending {len(paths)} file(s)...")
 
         def work():
             sent = 0
@@ -1480,8 +1488,9 @@ def main():
     # ------------------------------------------------------------------ rendering of the transfer page
     def render_transfer():
         files = xf["files"]
-        total = sum(f["size"] for f in files)
-        got = sum(f["size"] if f["state"] == "done" else f["done"] for f in files)
+        counted = [f for f in files if f["state"] != "cancelled"]
+        total = sum(f["size"] for f in counted)
+        got = sum(f["size"] if f["state"] == "done" else f["done"] for f in counted)
         pct = got * 100 / total if total else 0
         active, st = xf["state"] == "active", xf["state"]
         verb = "Sending" if xf["mode"] == "send" else "Receiving"
@@ -1498,7 +1507,7 @@ def main():
             stat_var.set(f"{len(files)} file(s)  ·  {format_size(total)}")
             eta_var.set("Pick a device and press Send")
         elif st in ("done", "cancelled"):
-            stat_var.set(f"{format_size(got)} of {format_size(total)}")
+            stat_var.set(f"{format_size(got)} of {format_size(total)}" if counted else "All files cancelled")
             eta_var.set(xf["peer"] and f"{'to' if xf['mode'] == 'send' else 'from'} {xf['peer']}")
         else:
             stat_var.set("No transfer running")
@@ -1895,7 +1904,7 @@ def main():
 
     def render_chip():
         text = status.get()
-        failed = any(text.startswith(w) for w in ("Could not", "No device", "Connection failed", "Too many", "File")) or "offline" in text
+        failed = any(text.startswith(w) for w in ("Could not", "No device", "Connection failed", "Too many")) or "offline" in text
         online = bool(state["core"] and state["core"].online())
         text = text if len(text) <= 80 else text[:77] + "..."
         if not config["sync_on"]:
@@ -2044,7 +2053,7 @@ def main():
             sender, name = event[1], event[2]
             if name is None:
                 cancel_all(notify=False)
-                toast(f"Transfer cancelled by {sender}")
+                file_toast(f"Transfer cancelled by {sender}")
             else:
                 clean = SyncCore.clean_name(name)
                 f = find_file(clean, ("queued", "active"))
@@ -2070,12 +2079,12 @@ def main():
             if event[4] and not (f and (f.get("abort") or f["state"] == "cancelled")):
                 if f:
                     f["state"], f["done"] = "done", f["size"]
-                toast(f"Received {event[2]} ({format_size(event[3])}) from {event[1]}")
+                file_toast(f"Received {event[2]} ({format_size(event[3])}) from {event[1]}")
             else:
                 was_cancelled = bool(state["cancel"] or (f and (f.get("abort") or f["state"] == "cancelled")))
                 if f:
                     f["state"] = "cancelled" if was_cancelled else "failed"
-                toast(f"Receiving {event[2]} {'cancelled' if was_cancelled else 'failed'}")
+                file_toast(f"Receiving {event[2]} {'cancelled' if was_cancelled else 'failed'}")
                 try:
                     os.remove(event[5])
                 except OSError:
@@ -2108,11 +2117,14 @@ def main():
                     f["state"] = "cancelled"
             any_cancelled = any(f["state"] == "cancelled" for f in xf["files"])
             xf.update(state="cancelled" if (event[3] or any_cancelled) else "done", paths=[], end=time.time(), speed=0.0)
-            toast(f"Sent {event[1]} of {event[2]} file(s)" + (" (cancelled)" if (event[3] or any_cancelled) else ""))
+            file_toast(f"Sent {event[1]} of {event[2]} file(s)" + (" (cancelled)" if (event[3] or any_cancelled) else ""))
         elif kind == "peer":
             save_device(event[1], event[2], event[3])
         elif kind == "status":
-            status.set(event[1])
+            if event[1].startswith(("File ", "Could not save ")):
+                hint.set(event[1])
+            else:
+                status.set(event[1])
         elif kind == "paired":
             save_device("pair:" + event[2], event[1], event[2])
             toast(f"{event[1]} joined")

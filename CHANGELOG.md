@@ -2,6 +2,11 @@
 
 ## 2026-12-20
 
+### Fixed (Overall progress & clipboard status separation)
+- [windows/crossclip.py](windows/crossclip.py): Excluded cancelled files from `render_transfer()` total/progress calculation so PC percentage and remaining size match Android (`48%` / `4.7 GB` instead of counting cancelled files as `24%` / `9.4 GB`), showed `All files cancelled` when none remain, and updated the stale `"ready, press Send"` hint when sending starts.
+- [windows/crossclip.py](windows/crossclip.py): Added `file_toast()` for file transfer messages and routed `File ` / `Could not save ` statuses to `hint` instead of `status`, so the Clipboard sync dashboard chip only displays clipboard/connection details.
+- [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt): Stopped writing file transfer/cancel messages (`finishIncoming`, remote cancel, `File ...` statuses) to `CrossSync.status` so Android's Clipboard sync chip also stays clipboard-only.
+
 ### Fixed (File transfer cancel sync — Android & Windows)
 - [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java) & [windows/crossclip.py](windows/crossclip.py): Added protocol message `CANCEL = 8` (`ALL` or `FILE\t<name>`) so cancelling one file or all files on either device immediately cancels it on the other device and closes the active socket. Replaced the single shared cancel flag with per-transfer cancellation tracking and flushed output before sending transfer ACK.
 - [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt): Fixed the shared `receiving` field race (where a newly opened file overwrote the previous file's reference, leaving the completed file stuck at `Receiving 100%` and falsely marking the cancelled file `Completed 100%`). Each incoming stream now owns its own `QueueItem`, progress updates target the exact stream, queue state is synchronized, failed file creation clears `busy`, and remote cancels immediately stop the transfer when no active/queued files remain.
