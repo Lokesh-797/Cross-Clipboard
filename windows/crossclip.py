@@ -649,22 +649,75 @@ def single_instance():
     return ctypes.windll.kernel32.GetLastError() != 183, handle  # 183 = already exists
 
 
+def enable_hidpi():
+    """Turn on Windows HiDPI awareness so Tkinter renders crisp native pixels instead of blurry bitmap scaling."""
+    if os.name != "nt":
+        return
+    import ctypes
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # Per-monitor DPI aware
+    except Exception:
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)  # System DPI aware
+        except Exception:
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
+
+
+def _resample():
+    from PIL import Image
+    return getattr(Image, "Resampling", Image).LANCZOS
+
+
+def _hex_rgb(c):
+    c = c.lstrip("#")
+    return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+
+
+def _hex_rgba(c, a=255):
+    r, g, b = _hex_rgb(c)
+    return (r, g, b, a)
+
+
+def _mix_rgb(c1, c2, t):
+    t = max(0.0, min(1.0, t))
+    r1, g1, b1 = _hex_rgb(c1)
+    r2, g2, b2 = _hex_rgb(c2)
+    return (int(r1 + (r2 - r1) * t), int(g1 + (g2 - g1) * t), int(b1 + (b2 - b1) * t))
+
+
 def tray_image():
     from PIL import Image, ImageDraw
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    s = 256
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((4, 4, 60, 60), 14, fill=(58, 130, 247, 255))
-    d.rounded_rectangle((20, 14, 44, 50), 4, fill=(255, 255, 255, 255))
-    d.rectangle((26, 10, 38, 18), fill=(255, 255, 255, 255))
-    return img
+    # Gradient rounded badge matching app theme
+    grad = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(grad)
+    for x in range(s):
+        col = _mix_rgb("#635bff", "#24d3f5", x / max(s - 1, 1))
+        gd.line([(x, 0), (x, s)], fill=(*col, 255))
+    mask = Image.new("L", (s, s), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((12, 12, s - 12, s - 12), 58, fill=255)
+    img.paste(grad, (0, 0), mask)
+    # Clipboard glyph
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((70, 62, 186, 206), 20, outline=(255, 255, 255, 255), width=16)
+    d.rounded_rectangle((96, 42, 160, 78), 14, fill=(255, 255, 255, 255))
+    d.line([(104, 122), (152, 122)], fill=(255, 255, 255, 235), width=12)
+    d.line([(104, 158), (140, 158)], fill=(255, 255, 255, 210), width=12)
+    return img.resize((64, 64), _resample())
 
 
-# ---------------------------------------------------------------- UI theme and widgets
-BG1, BG2 = "#0a0f24", "#0d1330"          # page gradient (top, bottom)
-BG, CARD, CARD2 = "#0b1128", "#0f1a38", "#16264d"
-BORDER, ACCENT, INDIGO = "#24508f", "#2dd4f0", "#6a63f5"
-GREEN, AMBER, RED = "#34d399", "#f5b53a", "#f05252"
-FG, DIM, TRACK, NAVBG = "#f3f6fc", "#8ea3c2", "#1b2c4e", "#0e1730"
+# ---------------------------------------------------------------- UI theme and HD widgets
+BG1, BG2 = "#060d20", "#0b1736"          # deep midnight navy gradient (matches Android)
+BG, CARD, CARD2 = "#08122b", "#0f1e40", "#172b57"
+CARD_TOP = "#345996"                     # subtle glass top rim highlight
+BORDER, ACCENT, INDIGO = "#274b85", "#2fd8f5", "#6d5df6"
+GREEN, AMBER, RED = "#3ce08e", "#f6bd41", "#f45562"
+FG, DIM, TRACK, NAVBG = "#f5f8ff", "#98aed2", "#1c2d52", "#0c1836"
 EMOJI = "Segoe UI Emoji"
 
 
@@ -673,61 +726,276 @@ def font(size, bold=False):
 
 
 def mix(c1, c2, t):
-    t = max(0.0, min(1.0, t))
-    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
-    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
-    return "#%02x%02x%02x" % tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+    return "#%02x%02x%02x" % _mix_rgb(c1, c2, t)
 
 
-def make_widgets(tk, ttk):
-    """Custom drawn widgets (rounded cards, gradient buttons, toggles, progress ring). tk is passed in so the module imports without tkinter."""
+def make_widgets(tk, ttk, scale=1.0):
+    """HD anti-aliased custom widgets drawn with Pillow supersampling."""
     import math
     from types import SimpleNamespace
+    from PIL import Image, ImageDraw, ImageTk
 
-    def round_rect(c, x1, y1, x2, y2, r, **kw):
-        r = max(min(r, (x2 - x1) / 2, (y2 - y1) / 2), 1)
-        pts = [x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2, x2 - r, y2,
-               x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
-        return c.create_polygon(pts, smooth=True, **kw)
+    RS = _resample()
 
-    def gradient_round(c, x1, y1, x2, y2, r, c1, c2, tags=""):
-        """A rounded rectangle filled with a left-to-right colour gradient (drawn as thin vertical bands)."""
-        width = max(x2 - x1, 1)
-        r = max(min(r, width / 2, (y2 - y1) / 2), 1)
-        steps = max(int(width / 3), 2)
-        for i in range(steps):
-            xa, xb = x1 + width * i / steps, x1 + width * (i + 1) / steps + 1
-            xm = (xa + xb) / 2
-            if xm < x1 + r:
-                inset = r - math.sqrt(max(r * r - (x1 + r - xm) ** 2, 0))
-            elif xm > x2 - r:
-                inset = r - math.sqrt(max(r * r - (xm - (x2 - r)) ** 2, 0))
+    def sc(v):
+        return max(1, int(round(v * scale)))
+
+    _cache = {}
+
+    def _keep(key, fn):
+        if key in _cache:
+            return _cache[key]
+        if len(_cache) > 400:
+            _cache.clear()
+        val = fn()
+        _cache[key] = val
+        return val
+
+    def _to_photo(img, bg=None):
+        if bg is not None:
+            base = Image.new("RGBA", img.size, _hex_rgba(bg))
+            img = Image.alpha_composite(base, img).convert("RGB")
+        return ImageTk.PhotoImage(img)
+
+    def _hgrad_rgba(w, h, c1, c2, alpha=255):
+        strip = Image.new("RGBA", (max(w, 1), 1))
+        px = strip.load()
+        denom = max(w - 1, 1)
+        for x in range(max(w, 1)):
+            r, g, b = _mix_rgb(c1, c2, x / denom)
+            px[x, 0] = (r, g, b, alpha)
+        return strip.resize((max(w, 1), max(h, 1)), Image.NEAREST)
+
+    def _vgrad_rgb(w, h, c1, c2, c_mid=None):
+        strip = Image.new("RGB", (1, max(h, 1)))
+        px = strip.load()
+        denom = max(h - 1, 1)
+        for y in range(max(h, 1)):
+            t = y / denom
+            if c_mid:
+                col = _mix_rgb(c1, c_mid, t * 2) if t < 0.5 else _mix_rgb(c_mid, c2, (t - 0.5) * 2)
             else:
-                inset = 0
-            color = mix(c1, c2, (xm - x1) / width)
-            c.create_rectangle(xa, y1 + inset, xb, y2 - inset, fill=color, outline=color, tags=tags)
+                col = _mix_rgb(c1, c2, t)
+            px[0, y] = col
+        return strip.resize((max(w, 1), max(h, 1)), Image.NEAREST)
+
+    def _draw_vector_icon(draw, name, cx, cy, s, color, stroke=None):
+        """Crisp anti-aliased vector icon centered at (cx, cy) with size s."""
+        w = max(2, int(round(stroke if stroke is not None else s * 0.11)))
+        col = _hex_rgba(color) if isinstance(color, str) else color
+        r = s * 0.5
+        if name == "swap":
+            y1, y2 = cy - s * 0.19, cy + s * 0.19
+            x0, x1 = cx - s * 0.34, cx + s * 0.34
+            draw.line([(x0, y1), (x1, y1)], fill=col, width=w)
+            draw.line([(x1 - s * 0.16, y1 - s * 0.14), (x1, y1), (x1 - s * 0.16, y1 + s * 0.14)], fill=col, width=w, joint="curve")
+            draw.line([(x1, y2), (x0, y2)], fill=col, width=w)
+            draw.line([(x0 + s * 0.16, y2 - s * 0.14), (x0, y2), (x0 + s * 0.16, y2 + s * 0.14)], fill=col, width=w, joint="curve")
+        elif name == "clipboard":
+            bx0, by0, bx1, by1 = cx - s * 0.28, cy - s * 0.28, cx + s * 0.28, cy + s * 0.38
+            draw.rounded_rectangle((bx0, by0, bx1, by1), s * 0.08, outline=col, width=w)
+            draw.rounded_rectangle((cx - s * 0.14, cy - s * 0.38, cx + s * 0.14, cy - s * 0.20), s * 0.06, fill=col)
+            draw.line([(cx - s * 0.14, cy + s * 0.02), (cx + s * 0.14, cy + s * 0.02)], fill=col, width=max(2, w - 1))
+            draw.line([(cx - s * 0.14, cy + s * 0.18), (cx + s * 0.08, cy + s * 0.18)], fill=col, width=max(2, w - 1))
+        elif name == "settings":
+            ro = s * 0.28
+            ri = s * 0.12
+            teeth = 8
+            pts = []
+            for i in range(teeth * 2):
+                ang = math.pi * i / teeth
+                rad = s * 0.38 if i % 2 == 0 else ro
+                pts.append((cx + math.cos(ang) * rad, cy + math.sin(ang) * rad))
+            draw.polygon(pts, fill=col)
+            draw.ellipse((cx - ri, cy - ri, cx + ri, cy + ri), fill=(0, 0, 0, 0))
+        elif name == "refresh":
+            rr = s * 0.30
+            draw.arc((cx - rr, cy - rr, cx + rr, cy + rr), start=35, end=325, fill=col, width=w)
+            ang = math.radians(35)
+            ax, ay = cx + math.cos(ang) * rr, cy + math.sin(ang) * rr
+            draw.polygon([(ax + s * 0.02, ay - s * 0.14), (ax + s * 0.14, ay + s * 0.06), (ax - s * 0.10, ay + s * 0.04)], fill=col)
+        elif name == "copy":
+            draw.rounded_rectangle((cx - s * 0.16, cy - s * 0.32, cx + s * 0.30, cy + s * 0.16), s * 0.07, outline=col, width=w)
+            draw.rounded_rectangle((cx - s * 0.30, cy - s * 0.14, cx + s * 0.14, cy + s * 0.34), s * 0.07, fill=_hex_rgba(CARD2), outline=col, width=w)
+        elif name == "link":
+            rw, rh = s * 0.22, s * 0.14
+            draw.arc((cx - s * 0.36, cy - rh, cx + s * 0.04, cy + rh), 90, 270, fill=col, width=w)
+            draw.arc((cx - s * 0.04, cy - rh, cx + s * 0.36, cy + rh), -90, 90, fill=col, width=w)
+            draw.line([(cx - s * 0.16, cy - rh), (cx + s * 0.02, cy - rh)], fill=col, width=w)
+            draw.line([(cx - s * 0.02, cy + rh), (cx + s * 0.16, cy + rh)], fill=col, width=w)
+            draw.line([(cx - s * 0.14, cy), (cx + s * 0.14, cy)], fill=col, width=w)
+        elif name == "screenshot":
+            x0, y0, x1, y1 = cx - s * 0.30, cy - s * 0.28, cx + s * 0.30, cy + s * 0.28
+            ln = s * 0.16
+            draw.line([(x0, y0 + ln), (x0, y0), (x0 + ln, y0)], fill=col, width=w, joint="curve")
+            draw.line([(x1 - ln, y0), (x1, y0), (x1, y0 + ln)], fill=col, width=w, joint="curve")
+            draw.line([(x0, y1 - ln), (x0, y1), (x0 + ln, y1)], fill=col, width=w, joint="curve")
+            draw.line([(x1 - ln, y1), (x1, y1), (x1, y1 - ln)], fill=col, width=w, joint="curve")
+            draw.ellipse((cx - s * 0.07, cy - s * 0.07, cx + s * 0.07, cy + s * 0.07), fill=col)
+        elif name == "phone":
+            draw.rounded_rectangle((cx - s * 0.20, cy - s * 0.34, cx + s * 0.20, cy + s * 0.34), s * 0.07, outline=col, width=w)
+            draw.line([(cx - s * 0.07, cy + s * 0.22), (cx + s * 0.07, cy + s * 0.22)], fill=col, width=max(2, w - 1))
+        elif name == "laptop":
+            draw.rounded_rectangle((cx - s * 0.28, cy - s * 0.24, cx + s * 0.28, cy + s * 0.14), s * 0.06, outline=col, width=w)
+            draw.line([(cx - s * 0.36, cy + s * 0.24), (cx + s * 0.36, cy + s * 0.24)], fill=col, width=w + 1)
+        elif name == "folder":
+            draw.polygon([
+                (cx - s * 0.34, cy - s * 0.20),
+                (cx - s * 0.08, cy - s * 0.20),
+                (cx + s * 0.02, cy - s * 0.09),
+                (cx + s * 0.34, cy - s * 0.09),
+                (cx + s * 0.34, cy + s * 0.26),
+                (cx - s * 0.34, cy + s * 0.26),
+            ], fill=col)
+        elif name == "video":
+            draw.rounded_rectangle((cx - s * 0.34, cy - s * 0.22, cx + s * 0.10, cy + s * 0.22), s * 0.08, fill=col)
+            draw.polygon([(cx + s * 0.12, cy - s * 0.08), (cx + s * 0.36, cy - s * 0.21),
+                          (cx + s * 0.36, cy + s * 0.21), (cx + s * 0.12, cy + s * 0.08)], fill=col)
+        elif name == "image":
+            draw.rounded_rectangle((cx - s * 0.32, cy - s * 0.24, cx + s * 0.32, cy + s * 0.24), s * 0.07, outline=col, width=w)
+            draw.ellipse((cx - s * 0.19, cy - s * 0.13, cx - s * 0.07, cy - s * 0.01), fill=col)
+            draw.polygon([(cx - s * 0.22, cy + s * 0.16), (cx - s * 0.02, cy - s * 0.02),
+                          (cx + s * 0.08, cy + s * 0.08), (cx + s * 0.16, cy + s * 0.01),
+                          (cx + s * 0.24, cy + s * 0.16)], fill=col)
+        elif name == "file":
+            x0, y0, x1, y1 = cx - s * 0.24, cy - s * 0.32, cx + s * 0.24, cy + s * 0.32
+            fold = s * 0.14
+            draw.polygon([(x0, y0), (x1 - fold, y0), (x1, y0 + fold), (x1, y1), (x0, y1)], outline=col, width=w)
+            draw.line([(cx - s * 0.12, cy + s * 0.02), (cx + s * 0.12, cy + s * 0.02)], fill=col, width=max(2, w - 1))
+            draw.line([(cx - s * 0.12, cy + s * 0.16), (cx + s * 0.08, cy + s * 0.16)], fill=col, width=max(2, w - 1))
+        elif name == "plus":
+            ln = s * 0.26
+            draw.line([(cx - ln, cy), (cx + ln, cy)], fill=col, width=w)
+            draw.line([(cx, cy - ln), (cx, cy + ln)], fill=col, width=w)
+        elif name == "send":
+            draw.polygon([(cx - s * 0.30, cy - s * 0.28), (cx + s * 0.34, cy),
+                          (cx - s * 0.30, cy + s * 0.28), (cx - s * 0.14, cy)], fill=col)
+        elif name == "cancel":
+            rr = s * 0.31
+            draw.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), outline=col, width=w)
+            d = s * 0.14
+            draw.line([(cx - d, cy - d), (cx + d, cy + d)], fill=col, width=w)
+            draw.line([(cx - d, cy + d), (cx + d, cy - d)], fill=col, width=w)
+        elif name == "check":
+            draw.line([(cx - s * 0.24, cy + s * 0.02), (cx - s * 0.06, cy + s * 0.20),
+                       (cx + s * 0.26, cy - s * 0.18)], fill=col, width=w, joint="curve")
+        elif name == "arrow_right":
+            draw.line([(cx - s * 0.26, cy), (cx + s * 0.24, cy)], fill=col, width=w)
+            draw.line([(cx + s * 0.04, cy - s * 0.18), (cx + s * 0.24, cy), (cx + s * 0.04, cy + s * 0.18)], fill=col, width=w, joint="curve")
+        elif name == "chevron_down":
+            draw.line([(cx - s * 0.22, cy - s * 0.10), (cx, cy + s * 0.14), (cx + s * 0.22, cy - s * 0.10)], fill=col, width=w, joint="curve")
+        elif name == "chevron_up":
+            draw.line([(cx - s * 0.22, cy + s * 0.12), (cx, cy - s * 0.12), (cx + s * 0.22, cy + s * 0.12)], fill=col, width=w, joint="curve")
+        elif name == "dots":
+            dr = max(2, s * 0.075)
+            for dy in (-s * 0.22, 0, s * 0.22):
+                draw.ellipse((cx - dr, cy + dy - dr, cx + dr, cy + dy + dr), fill=col)
+
+    def make_icon(name, size=20, color=FG, bg=None, tile_bg=None, tile_border=None, round_tile=True):
+        ps = sc(size)
+        key = ("icon", name, ps, color, bg, tile_bg, tile_border, round_tile)
+
+        def build():
+            aa = 3
+            s = ps * aa
+            img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+            d = ImageDraw.Draw(img)
+            icon_sz = s
+            if tile_bg:
+                pad = max(2, aa)
+                if round_tile:
+                    d.ellipse((pad, pad, s - pad, s - pad), fill=_hex_rgba(tile_bg),
+                              outline=_hex_rgba(tile_border) if tile_border else None, width=aa if tile_border else 0)
+                else:
+                    d.rounded_rectangle((pad, pad, s - pad, s - pad), int(s * 0.28), fill=_hex_rgba(tile_bg),
+                                        outline=_hex_rgba(tile_border) if tile_border else None, width=aa if tile_border else 0)
+                icon_sz = s * 0.62
+            _draw_vector_icon(d, name, s / 2, s / 2, icon_sz, color, stroke=max(aa, icon_sz * 0.105))
+            return _to_photo(img.resize((ps, ps), RS), bg=bg)
+        return _keep(key, build)
+
+    def icon_widget(parent, name, size=20, color=FG, tile_bg=None, tile_border=None, round_tile=True, bg=None):
+        pbg = bg or parent["bg"]
+        img = make_icon(name, size, color, bg=pbg, tile_bg=tile_bg, tile_border=tile_border, round_tile=round_tile)
+        lbl = tk.Label(parent, image=img, bg=pbg, bd=0, highlightthickness=0)
+        lbl._img = img
+        return lbl
+
+    def _rounded_card_photo(w, h, r, fill, outline, bg, top_rim=None):
+        key = ("card", w, h, r, fill, outline, bg, top_rim)
+
+        def build():
+            aa = 2
+            W_, H_, R_ = w * aa, h * aa, max(2, int(r * aa))
+            img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
+            d = ImageDraw.Draw(img)
+            d.rounded_rectangle((aa, aa, W_ - aa - 1, H_ - aa - 1), R_,
+                                fill=_hex_rgba(fill), outline=_hex_rgba(outline) if outline else None, width=aa)
+            if top_rim and W_ > R_ * 2 + 8:
+                d.line([(R_ + 2, aa + 1), (W_ - R_ - 2, aa + 1)], fill=_hex_rgba(top_rim, 140), width=aa)
+            return _to_photo(img.resize((w, h), RS), bg=bg)
+        return _keep(key, build)
+
+    def _pill_photo(w, h, r, fill, c1, c2, outline, bg, alpha=255):
+        key = ("pill", w, h, r, fill, c1, c2, outline, bg, alpha)
+
+        def build():
+            aa = 2
+            W_, H_, R_ = w * aa, h * aa, min(int(r * aa), (h * aa) // 2 - 1, (w * aa) // 2 - 1)
+            R_ = max(R_, 2)
+            box = (aa, aa, W_ - aa - 1, H_ - aa - 1)
+            img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
+            if c1 and c2:
+                grad = _hgrad_rgba(W_, H_, c1, c2, alpha=alpha)
+                mask = Image.new("L", (W_, H_), 0)
+                ImageDraw.Draw(mask).rounded_rectangle(box, R_, fill=255)
+                img.paste(grad, (0, 0), mask)
+                if outline:
+                    ImageDraw.Draw(img).rounded_rectangle(box, R_, outline=_hex_rgba(outline), width=aa)
+                # Subtle top glossy highlight for HD depth
+                ImageDraw.Draw(img).rounded_rectangle(
+                    (aa + 2, aa + 2, W_ - aa - 3, H_ // 2), max(R_ - 2, 1),
+                    outline=(255, 255, 255, 45), width=max(1, aa // 2))
+            else:
+                ImageDraw.Draw(img).rounded_rectangle(
+                    box, R_, fill=_hex_rgba(fill, alpha) if fill else None,
+                    outline=_hex_rgba(outline) if outline else None, width=aa if outline else 0)
+            return _to_photo(img.resize((w, h), RS), bg=bg)
+        return _keep(key, build)
 
     class Card(tk.Canvas):
-        """A rounded card. Put the content into .body. fill_height cards take all the space they are given."""
+        """Anti-aliased rounded glass card. Put content into .body."""
         def __init__(self, parent, pad=14, fill=CARD, outline=BORDER, radius=18, fill_height=False):
-            tk.Canvas.__init__(self, parent, bg=parent["bg"], highlightthickness=0, bd=0, height=20)
-            self.pad, self.fill, self.outline, self.radius, self.fill_height = pad, fill, outline, radius, fill_height
+            self.pbg = parent["bg"]
+            self.pad = sc(pad)
+            self.fill, self.outline, self.radius = fill, outline, sc(radius)
+            self.fill_height = fill_height
+            tk.Canvas.__init__(self, parent, bg=self.pbg, highlightthickness=0, bd=0, height=sc(24))
             self.body = tk.Frame(self, bg=fill)
-            self.win = self.create_window(pad, pad, window=self.body, anchor="nw")
+            self.win = self.create_window(self.pad, self.pad, window=self.body, anchor="nw")
+            self.bg_item = None
+            self._img = None
+            self._last_wh = (0, 0)
             self.bind("<Configure>", self._on_size)
             self.body.bind("<Configure>", self._on_body)
             if fill_height:
-                self.configure(height=110)
+                self.configure(height=sc(110))
 
         def _on_size(self, e):
-            opts = {"width": max(e.width - 2 * self.pad, 1)}
+            w, h = max(e.width, 8), max(e.height, 8)
+            opts = {"width": max(w - 2 * self.pad, 1)}
             if self.fill_height:
-                opts["height"] = max(e.height - 2 * self.pad, 1)
+                opts["height"] = max(h - 2 * self.pad, 1)
             self.itemconfigure(self.win, **opts)
-            self.delete("frame")
-            round_rect(self, 1, 1, max(e.width - 2, 4), max(e.height - 2, 4), self.radius,
-                       fill=self.fill, outline=self.outline, width=1, tags="frame")
-            self.tag_lower("frame")
+            if (w, h) != self._last_wh:
+                self._last_wh = (w, h)
+                rim = CARD_TOP if self.outline == BORDER else None
+                self._img = _rounded_card_photo(w, h, self.radius, self.fill, self.outline, self.pbg, top_rim=rim)
+                if self.bg_item is None:
+                    self.bg_item = self.create_image(0, 0, image=self._img, anchor="nw", tags="frame")
+                else:
+                    self.itemconfigure(self.bg_item, image=self._img)
+                self.tag_lower("frame")
 
         def _on_body(self, e):
             if self.fill_height:
@@ -736,19 +1004,77 @@ def make_widgets(tk, ttk):
             if want != self.winfo_reqheight():
                 self.configure(height=want)
 
+    class Chip(tk.Canvas):
+        """HD rounded status pill with glowing indicator dot."""
+        def __init__(self, parent, pad_x=14, height=28, size=9, anchor="center"):
+            self.pbg = parent["bg"]
+            self.pad_x, self.h, self.size, self.anchor = sc(pad_x), sc(height), size, anchor
+            self.text, self.kind, self.w = "", "off", sc(160)
+            self._img = None
+            tk.Canvas.__init__(self, parent, bg=self.pbg, highlightthickness=0, bd=0, height=self.h, width=self.w)
+            self.bind("<Configure>", self._on_size)
+
+        def _on_size(self, e):
+            self.w = max(e.width, 16)
+            self.draw()
+
+        def set(self, text, kind="off"):
+            if text != self.text or kind != self.kind:
+                self.text, self.kind = text, kind
+                self.draw()
+
+        def fit_width(self):
+            est = int(len(self.text) * sc(6.8) + self.pad_x * 2 + sc(22))
+            self.configure(width=max(est, sc(90)))
+            self.w = max(est, sc(90))
+            self.draw()
+
+        def draw(self):
+            self.delete("all")
+            fg, fill, border, dot = {
+                "ok": (GREEN, "#0c3528", "#229665", GREEN),
+                "warn": (AMBER, "#35260a", "#c98b1e", AMBER),
+                "off": (DIM, "#132344", "#2a4372", DIM),
+                "badge": ("#a6c4f8", "#18305e", "#2d4e89", None),
+            }[self.kind]
+            w, h = max(self.w, 12), max(self.h, 12)
+            self._img = _pill_photo(w, h, h // 2, fill, None, None, border, self.pbg)
+            self.create_image(0, 0, image=self._img, anchor="nw")
+            if self.anchor == "w":
+                tx = self.pad_x
+                if dot:
+                    r = sc(4)
+                    self.create_oval(tx, h // 2 - r, tx + r * 2, h // 2 + r, fill=dot, outline="")
+                    tx += r * 2 + sc(9)
+                self.create_text(tx, h // 2, text=self.text, fill=fg, font=font(self.size, True), anchor="w")
+            else:
+                if dot:
+                    r = sc(4)
+                    tw = len(self.text) * sc(6.2)
+                    sx = max(sc(10), (w - tw - r * 2 - sc(8)) / 2)
+                    self.create_oval(sx, h // 2 - r, sx + r * 2, h // 2 + r, fill=dot, outline="")
+                    self.create_text(sx + r * 2 + sc(8), h // 2, text=self.text, fill=fg, font=font(self.size, True), anchor="w")
+                else:
+                    self.create_text(w // 2, h // 2, text=self.text, fill=fg, font=font(self.size, True))
+
     class Btn(tk.Canvas):
-        KINDS = {  # fill (or gradient start), text, hover (or gradient end), border
+        KINDS = {
             "grad": (INDIGO, "#ffffff", ACCENT, None),
-            "ghost": (CARD2, FG, "#1d3466", BORDER),
-            "danger": ("#1d1019", "#ff7b7b", "#34141f", "#c53030"),
-            "pill": ("#122244", DIM, "#1a3060", BORDER),
-            "pill_on": ("#173b72", FG, "#1d4a8c", ACCENT),
+            "ghost": (CARD2, FG, "#1f396f", BORDER),
+            "danger": ("#21101d", "#ff7e88", "#351526", "#c63948"),
+            "pill": ("#13264c", DIM, "#1d386d", BORDER),
+            "pill_on": ("#173f7a", "#ffffff", "#1e5199", ACCENT),
         }
 
-        def __init__(self, parent, text, command, kind="ghost", height=40, width=100, size=10, radius=14):
-            tk.Canvas.__init__(self, parent, bg=parent["bg"], highlightthickness=0, bd=0, height=height, width=width, cursor="hand2")
-            self.text, self.command, self.kind, self.size, self.radius = text, command, kind, size, radius
-            self.w, self.h, self.hover, self.enabled = width, height, False, True
+        def __init__(self, parent, text, command, kind="ghost", height=40, width=100, size=10, radius=20, icon=None):
+            self.pbg = parent["bg"]
+            self.text, self.command, self.kind = text, command, kind
+            self.size, self.radius, self.icon = size, sc(radius), icon
+            self.w, self.h, self.hover, self.enabled = sc(width), sc(height), False, True
+            self._img = None
+            self._icon_img = None
+            tk.Canvas.__init__(self, parent, bg=self.pbg, highlightthickness=0, bd=0,
+                               height=self.h, width=self.w, cursor="hand2")
             self.bind("<Configure>", self._on_size)
             self.bind("<Enter>", lambda e: self._set_hover(True))
             self.bind("<Leave>", lambda e: self._set_hover(False))
@@ -756,12 +1082,13 @@ def make_widgets(tk, ttk):
             self.draw()
 
         def _on_size(self, e):
-            self.w, self.h = e.width, e.height
+            self.w, self.h = max(e.width, 8), max(e.height, 8)
             self.draw()
 
         def _set_hover(self, value):
-            self.hover = value and self.enabled
-            self.draw()
+            if value != self.hover and self.enabled:
+                self.hover = value
+                self.draw()
 
         def _release(self, e):
             if self.enabled and 0 <= e.x <= self.w and 0 <= e.y <= self.h and self.command:
@@ -782,33 +1109,73 @@ def make_widgets(tk, ttk):
         def draw(self):
             self.delete("all")
             fill, fg, hover, border = self.KINDS[self.kind]
-            x2, y2 = max(self.w - 1, 4), max(self.h - 1, 4)
+            w, h = max(self.w, 8), max(self.h, 8)
             if not self.enabled:
-                round_rect(self, 1, 1, x2, y2, self.radius, fill="#101a31", outline="#1a2a49", width=1)
-                fg = "#4b5d7e"
+                self._img = _pill_photo(w, h, self.radius, "#131d36", None, None, "#223357", self.pbg)
+                fg = "#53688d"
             elif self.kind == "grad":
-                a, b = (mix(fill, hover, 0.15), mix(fill, hover, 1.0)) if self.hover else (fill, hover)
-                gradient_round(self, 1, 1, x2, y2, self.radius, a, b)
+                a, b = (mix(fill, "#ffffff", 0.12), mix(hover, "#ffffff", 0.12)) if self.hover else (fill, hover)
+                self._img = _pill_photo(w, h, self.radius, None, a, b, None, self.pbg)
             else:
                 now = hover if self.hover else fill
-                round_rect(self, 1, 1, x2, y2, self.radius, fill=now, outline=border or now, width=1)
-            self.create_text(self.w // 2, self.h // 2, text=self.text, fill=fg, font=font(self.size, True))
+                self._img = _pill_photo(w, h, self.radius, now, None, None, border, self.pbg)
+            self.create_image(0, 0, image=self._img, anchor="nw")
+            if self.icon:
+                isz = max(14, int(h * 0.42 / scale))
+                icon_px = sc(isz)
+                self._icon_img = make_icon(self.icon, isz, fg, bg=None)
+                if self.text:
+                    tw = len(self.text) * sc(self.size * 0.64)
+                    gap = sc(7)
+                    total = icon_px + gap + tw
+                    sx = max(sc(8), (w - total) / 2)
+                    self.create_image(sx + icon_px / 2, h / 2, image=self._icon_img)
+                    self.create_text(sx + icon_px + gap, h / 2, text=self.text, fill=fg, font=font(self.size, True), anchor="w")
+                else:
+                    self.create_image(w / 2, h / 2, image=self._icon_img)
+            else:
+                self.create_text(w / 2, h / 2, text=self.text, fill=fg, font=font(self.size, True))
 
     class Toggle(tk.Canvas):
         def __init__(self, parent, value, command):
-            tk.Canvas.__init__(self, parent, width=50, height=28, bg=parent["bg"], highlightthickness=0, bd=0, cursor="hand2")
+            self.pbg = parent["bg"]
+            self.w, self.h = sc(52), sc(28)
             self.value, self.command = bool(value), command
+            self._img = None
+            tk.Canvas.__init__(self, parent, width=self.w, height=self.h, bg=self.pbg,
+                               highlightthickness=0, bd=0, cursor="hand2")
             self.bind("<Button-1>", self._click)
             self.draw()
 
         def draw(self):
+            key = ("toggle", self.w, self.h, self.value, self.pbg)
+
+            def build():
+                aa = 3
+                W_, H_ = self.w * aa, self.h * aa
+                pad = 2 * aa
+                img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
+                box = (pad, pad, W_ - pad - 1, H_ - pad - 1)
+                r = (H_ - pad * 2) // 2
+                if self.value:
+                    grad = _hgrad_rgba(W_, H_, "#5e62f6", "#2ed6f5")
+                    mask = Image.new("L", (W_, H_), 0)
+                    ImageDraw.Draw(mask).rounded_rectangle(box, r, fill=255)
+                    img.paste(grad, (0, 0), mask)
+                else:
+                    ImageDraw.Draw(img).rounded_rectangle(box, r, fill=_hex_rgba("#273553"),
+                                                          outline=_hex_rgba("#3c517a"), width=aa)
+                # White thumb with soft shadow
+                d = ImageDraw.Draw(img)
+                tr = r - 3 * aa
+                cx = (W_ - pad - r) if self.value else (pad + r)
+                cy = H_ // 2
+                d.ellipse((cx - tr, cy - tr + aa, cx + tr, cy + tr + aa), fill=(0, 0, 0, 70))
+                d.ellipse((cx - tr, cy - tr, cx + tr, cy + tr), fill=(255, 255, 255, 255))
+                return _to_photo(img.resize((self.w, self.h), RS), bg=self.pbg)
+            self._img = _keep(key, build)
             self.delete("all")
-            if self.value:
-                gradient_round(self, 2, 2, 48, 26, 12, INDIGO, ACCENT)
-            else:
-                round_rect(self, 2, 2, 48, 26, 12, fill="#27344d", outline="")
-            x = 36 if self.value else 14
-            self.create_oval(x - 10, 4, x + 10, 24, fill="#ffffff", outline="")
+            self.create_image(0, 0, image=self._img, anchor="nw")
 
         def set(self, value):
             if bool(value) != self.value:
@@ -821,113 +1188,198 @@ def make_widgets(tk, ttk):
             self.command(self.value)
 
     class Bar(tk.Canvas):
-        def __init__(self, parent, height=6):
-            tk.Canvas.__init__(self, parent, bg=parent["bg"], highlightthickness=0, bd=0, height=height)
-            self.color, self.frac, self.w, self.h = None, 0.0, 100, height
+        def __init__(self, parent, height=7):
+            self.pbg = parent["bg"]
+            self.color, self.frac, self.w, self.h = None, 0.0, sc(120), sc(height)
+            self._img = None
+            tk.Canvas.__init__(self, parent, bg=self.pbg, highlightthickness=0, bd=0, height=self.h)
             self.bind("<Configure>", self._on_size)
 
         def _on_size(self, e):
-            self.w, self.h = e.width, e.height
+            self.w, self.h = max(e.width, 8), max(e.height, 4)
             self.draw()
 
         def set(self, frac, color=None):
             frac = max(0.0, min(1.0, frac))
-            if frac != self.frac or color != self.color:
+            if abs(frac - self.frac) > 0.002 or color != self.color:
                 self.frac, self.color = frac, color
                 self.draw()
 
         def draw(self):
+            w, h = max(self.w, 8), max(self.h, 4)
+            f = round(self.frac, 3)
+            key = ("bar", w, h, f, self.color, self.pbg)
+
+            def build():
+                aa = 2
+                W_, H_ = w * aa, h * aa
+                r = H_ // 2
+                img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
+                ImageDraw.Draw(img).rounded_rectangle((0, 0, W_ - 1, H_ - 1), r, fill=_hex_rgba(TRACK))
+                if f > 0:
+                    right = max(int(W_ * f), H_)
+                    if self.color:
+                        ImageDraw.Draw(img).rounded_rectangle((0, 0, right - 1, H_ - 1), r, fill=_hex_rgba(self.color))
+                    else:
+                        grad = _hgrad_rgba(right, H_, INDIGO, ACCENT)
+                        mask = Image.new("L", (right, H_), 0)
+                        ImageDraw.Draw(mask).rounded_rectangle((0, 0, right - 1, H_ - 1), r, fill=255)
+                        img.paste(grad, (0, 0), mask)
+                return _to_photo(img.resize((w, h), RS), bg=self.pbg)
+            self._img = _keep(key, build)
             self.delete("all")
-            round_rect(self, 0, 0, self.w, self.h, self.h / 2, fill=TRACK, outline="")
-            if self.frac > 0:
-                right = max(self.w * self.frac, self.h)
-                if self.color:
-                    round_rect(self, 0, 0, right, self.h, self.h / 2, fill=self.color, outline="")
-                else:
-                    gradient_round(self, 0, 0, right, self.h, self.h / 2, INDIGO, ACCENT)
+            self.create_image(0, 0, image=self._img, anchor="nw")
 
     class Ring(tk.Canvas):
-        def __init__(self, parent, size=230):
-            tk.Canvas.__init__(self, parent, width=size, height=size, bg=parent["bg"], highlightthickness=0, bd=0)
-            self.size, self.pct = size, -1.0
+        """HD anti-aliased gradient progress ring with true round end-caps."""
+        def __init__(self, parent, size=240):
+            self.pbg = parent["bg"]
+            self.size = sc(size)
+            self.pct, self.shown = -1.0, 0.0
+            self._img = None
+            tk.Canvas.__init__(self, parent, width=self.size, height=self.size,
+                               bg=self.pbg, highlightthickness=0, bd=0)
             self.set(0)
 
         def resize(self, size):
-            size = int(size)
-            if size != self.size:
+            size = max(sc(72), int(size))
+            if abs(size - self.size) >= 2:
                 self.size, self.pct = size, -1.0
                 self.configure(width=size, height=size)
-                self.set(self.shown if hasattr(self, "shown") else 0)
+                self.set(self.shown)
 
         def set(self, pct):
             pct = max(0.0, min(100.0, pct))
             self.shown = pct
-            if int(pct * 10) == int(self.pct * 10):
+            bucket = int(round(pct * 2))
+            if bucket == int(round(self.pct * 2)):
                 return
             self.pct = pct
-            self.delete("all")
             s = self.size
-            thick = max(int(s * 0.06), 8)
-            m = thick // 2 + 8
-            box = (m, m, s - m, s - m)
-            self.create_oval(m - 6, m - 6, s - m + 6, s - m + 6, outline="#10224a", width=1)
-            self.create_oval(*box, outline=TRACK, width=thick)
-            sweep = pct * 3.6
-            a = 0.0
-            while a < sweep:
-                b = min(a + 4, sweep)
-                self.create_arc(*box, start=90 - a, extent=-(b - a) - (0.6 if b < sweep else 0), style="arc",
-                                outline=mix(INDIGO, ACCENT, a / 360 * 1.2), width=thick)
-                a = b
-            self.create_text(s // 2, s // 2, text=f"{int(pct)}%", fill=FG, font=("Segoe UI Semibold", max(int(s * 0.17), 14)))
+            key = ("ring", s, bucket, self.pbg)
+
+            def build():
+                aa = 2
+                S = s * aa
+                cx = cy = S / 2.0
+                thick = max(int(S * 0.072), 14)
+                pad = int(S * 0.065)
+                box = (pad, pad, S - pad, S - pad)
+                rad = (S - 2 * pad - thick) / 2.0
+                img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+                d = ImageDraw.Draw(img)
+                # Subtle outer halo ring
+                hp = max(2, pad - int(S * 0.032))
+                d.ellipse((hp, hp, S - hp, S - hp), outline=_hex_rgba("#1e3564", 150), width=aa)
+                # Background track
+                d.ellipse(box, outline=_hex_rgba("#233252"), width=thick)
+                # Gradient sweep arc with round end-caps
+                sweep = (bucket / 2.0) * 3.6
+                if sweep > 0.3:
+                    step = 1.5
+                    a = 0.0
+                    while a < sweep:
+                        b = min(a + step, sweep)
+                        col = (*_mix_rgb(INDIGO, ACCENT, min(1.0, a / 240.0)), 255)
+                        d.arc(box, start=-90 + a, end=-90 + b + 0.9, fill=col, width=thick)
+                        a = b
+                    # Round start cap
+                    cr = thick / 2.0 - 0.5
+                    sc_x, sc_y = cx, cy - rad
+                    d.ellipse((sc_x - cr, sc_y - cr, sc_x + cr, sc_y + cr), fill=(*_hex_rgb(INDIGO), 255))
+                    # Round end cap
+                    end_rad = math.radians(-90 + sweep)
+                    ec_x = cx + math.cos(end_rad) * rad
+                    ec_y = cy + math.sin(end_rad) * rad
+                    ec_col = (*_mix_rgb(INDIGO, ACCENT, min(1.0, sweep / 240.0)), 255)
+                    d.ellipse((ec_x - cr, ec_y - cr, ec_x + cr, ec_y + cr), fill=ec_col)
+                return _to_photo(img.resize((s, s), RS), bg=self.pbg)
+            self._img = _keep(key, build)
+            self.delete("all")
+            self.create_image(0, 0, image=self._img, anchor="nw")
+            fsize = max(16, int(s * 0.21 / scale))
+            self.create_text(s // 2, s // 2, text=f"{int(pct)}%", fill=FG, font=("Segoe UI", fsize, "bold"))
 
     class Wave(tk.Canvas):
-        def __init__(self, parent, width=360):
-            tk.Canvas.__init__(self, parent, height=74, width=width, bg=parent["bg"], highlightthickness=0, bd=0)
-            self.w, self.last = width, None
+        """HD dual ribbon wave between crisp vector device badges."""
+        def __init__(self, parent, width=380):
+            self.pbg = parent["bg"]
+            self.w, self.h = sc(width), sc(76)
+            self.last = None
+            self._img = None
+            tk.Canvas.__init__(self, parent, height=self.h, width=self.w,
+                               bg=self.pbg, highlightthickness=0, bd=0)
             self.bind("<Configure>", self._on_size)
 
         def _on_size(self, e):
-            self.w = e.width
+            self.w = max(e.width, sc(120))
             if self.last:
                 self.draw(*self.last)
 
         def draw(self, phase, sending, active):
             self.last = (phase, sending, active)
+            w, h = max(self.w, sc(120)), self.h
+            aa = 2
+            W_, H_ = w * aa, h * aa
+            cy = H_ / 2.0
+            r = int(H_ * 0.37)
+            img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
+            d = ImageDraw.Draw(img)
+            icons = ("laptop", "phone") if sending else ("phone", "laptop")
+            lx, rx = r + 6 * aa, W_ - r - 6 * aa
+            x0, x1 = lx + r + 14 * aa, rx - r - 14 * aa
+            if x1 > x0:
+                if active:
+                    segs = 72
+                    for layer, amp_f, ph_off, width_f, alpha in (
+                        (0, 0.24, 0.0, 2.2, 255),
+                        (1, 0.16, 1.4, 1.5, 130),
+                    ):
+                        prev = None
+                        for i in range(segs + 1):
+                            t = i / segs
+                            x = x0 + (x1 - x0) * t
+                            env = math.sin(math.pi * t)
+                            y = cy + (H_ * amp_f) * env * math.sin(t * 14.0 - phase + ph_off)
+                            if prev:
+                                col = (*_mix_rgb(INDIGO, ACCENT, t), alpha)
+                                d.line([prev, (x, y)], fill=col, width=max(2, int(width_f * aa)))
+                            prev = (x, y)
+                else:
+                    # Sleek flat gradient line matching Android idle state
+                    segs = 48
+                    for i in range(segs):
+                        t0, t1 = i / segs, (i + 1) / segs
+                        xa, xb = x0 + (x1 - x0) * t0, x0 + (x1 - x0) * t1
+                        col = (*_mix_rgb("#4848aa", "#217da8", t0), 210)
+                        d.line([(xa, cy), (xb, cy)], fill=col, width=max(2, int(2.2 * aa)))
+            # Left and right glowing device badges
+            for cx, icon_name in ((lx, icons[0]), (rx, icons[1])):
+                d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=_hex_rgba("#12244c"),
+                          outline=_hex_rgba(ACCENT if active else "#315b9e", 220), width=max(2, int(1.6 * aa)))
+                _draw_vector_icon(d, icon_name, cx, cy, r * 1.15, "#59c6ff" if active else "#6f9bd8",
+                                  stroke=max(2, int(1.7 * aa)))
+            self._img = _to_photo(img.resize((w, h), RS), bg=self.pbg)
             self.delete("all")
-            w, cy, r = self.w, 37, 27
-            icons = ("🖥", "📱") if sending else ("📱", "🖥")
-            for x, icon in ((r + 4, icons[0]), (w - r - 4, icons[1])):
-                self.create_oval(x - r, cy - r, x + r, cy + r, fill=CARD, outline=ACCENT if active else BORDER, width=2)
-                self.create_text(x, cy, text=icon, font=(EMOJI, 17), fill=FG)
-            x0, x1, n = r * 2 + 18, w - r * 2 - 30, 64
-            if x1 <= x0:
-                return
-            amp = 14 if active else 2
-            prev = None
-            for i in range(n + 1):
-                x = x0 + (x1 - x0) * i / n
-                y = cy + amp * math.sin(math.pi * i / n) * math.sin(i * 0.42 - phase)
-                if prev:
-                    self.create_line(prev[0], prev[1], x, y, fill=mix(INDIGO, ACCENT, i / n) if active else TRACK, width=2)
-                prev = (x, y)
-            tip = mix(INDIGO, ACCENT, 1) if active else TRACK
-            self.create_polygon(x1 + 2, cy - 6, x1 + 15, cy, x1 + 2, cy + 6, fill=tip, outline="")
+            self.create_image(0, 0, image=self._img, anchor="nw")
 
     class NavBar(tk.Canvas):
-        """Rounded pill navigation with a gradient highlight on the active tab."""
+        """HD floating pill dock with gradient highlight and vector icons."""
         def __init__(self, parent, items, command):
-            tk.Canvas.__init__(self, parent, height=72, bg=BG1, highlightthickness=0, bd=0)
-            self.items, self.command, self.active, self.w = items, command, items[0][0], 600
+            self.pbg = BG1
+            self.items, self.command, self.active = items, command, items[0][0]
+            self.w, self.h = sc(680), sc(78)
+            self._img = None
+            tk.Canvas.__init__(self, parent, height=self.h, bg=self.pbg, highlightthickness=0, bd=0, cursor="hand2")
             self.bind("<Configure>", self._on_size)
             self.bind("<ButtonRelease-1>", self._click)
 
         def _geometry(self):
-            width = min(self.w - 24, 660)
+            width = min(self.w - sc(28), sc(680))
             return (self.w - width) / 2, width
 
         def _on_size(self, e):
-            self.w = e.width
+            self.w = max(e.width, sc(240))
             self.draw()
 
         def _click(self, e):
@@ -941,28 +1393,60 @@ def make_widgets(tk, ttk):
             self.draw()
 
         def draw(self):
-            self.delete("all")
+            w, h = max(self.w, sc(240)), self.h
             left, width = self._geometry()
-            round_rect(self, left, 6, left + width, 66, 30, fill=NAVBG, outline="#1d3a68", width=1)
+            key = ("nav", w, h, self.active)
+
+            def build():
+                aa = 2
+                W_, H_ = w * aa, h * aa
+                L_, D_ = int(left * aa), int(width * aa)
+                y0, y1 = 6 * aa, H_ - 8 * aa
+                r = (y1 - y0) // 2
+                img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
+                d = ImageDraw.Draw(img)
+                # Outer dock pill
+                d.rounded_rectangle((L_, y0, L_ + D_, y1), r, fill=_hex_rgba(NAVBG, 250),
+                                    outline=_hex_rgba("#294a86"), width=aa)
+                seg = D_ / len(self.items)
+                for i, (item_key, icon_name, label) in enumerate(self.items):
+                    x0 = L_ + seg * i
+                    cx = x0 + seg / 2
+                    on = item_key == self.active
+                    if on:
+                        px0, py0, px1, py1 = int(x0 + 6 * aa), y0 + 5 * aa, int(x0 + seg - 6 * aa), y1 - 5 * aa
+                        pr = (py1 - py0) // 2
+                        grad = _hgrad_rgba(px1 - px0, py1 - py0, "#5047ea", "#229ce8")
+                        mask = Image.new("L", (px1 - px0, py1 - py0), 0)
+                        ImageDraw.Draw(mask).rounded_rectangle((0, 0, px1 - px0 - 1, py1 - py0 - 1), pr, fill=255)
+                        img.paste(grad, (px0, py0), mask)
+                    _draw_vector_icon(d, icon_name, cx, y0 + (y1 - y0) * 0.35, 22 * aa * scale,
+                                      "#ffffff" if on else "#8ea6cc", stroke=max(2, int(2.0 * aa * scale)))
+                return _to_photo(img.resize((w, h), RS), bg=self.pbg)
+            self._img = _keep(key, build)
+            self.delete("all")
+            self.create_image(0, 0, image=self._img, anchor="nw")
+            y0, y1 = sc(6), h - sc(8)
             seg = width / len(self.items)
-            for i, (key, icon, label) in enumerate(self.items):
-                x0 = left + seg * i
-                cx = x0 + seg / 2
-                on = key == self.active
-                if on:
-                    gradient_round(self, x0 + 8, 11, x0 + seg - 8, 61, 25, "#2c3fc4", "#2a86e0")
-                self.create_text(cx, 27, text=icon, font=(EMOJI, 14), fill=FG if on else DIM)
-                self.create_text(cx, 47, text=label, font=font(9, on), fill=FG if on else DIM)
+            for i, (item_key, _icon, label) in enumerate(self.items):
+                cx = left + seg * (i + 0.5)
+                on = item_key == self.active
+                self.create_text(cx, y0 + (y1 - y0) * 0.72, text=label, fill=FG if on else DIM, font=font(9, on))
 
     class DigitBoxes(tk.Canvas):
+        """HD rounded 6-digit pairing input matching Android's connected pill slots."""
         def __init__(self, parent, focus):
-            tk.Canvas.__init__(self, parent, height=46, bg=parent["bg"], highlightthickness=0, bd=0, cursor="xterm")
-            self.text, self.focused, self.w = "", False, 300
+            self.pbg = parent["bg"]
+            self.h = sc(48)
+            self.text, self.focused, self.w = "", False, sc(300)
+            self._img = None
+            tk.Canvas.__init__(self, parent, height=self.h, bg=self.pbg,
+                               highlightthickness=0, bd=0, cursor="xterm")
             self.bind("<Configure>", self._on_size)
             self.bind("<Button-1>", lambda e: focus())
 
         def _on_size(self, e):
-            self.w = e.width
+            self.w = max(e.width, sc(120))
             self.draw()
 
         def set(self, text, focused):
@@ -970,84 +1454,121 @@ def make_widgets(tk, ttk):
             self.draw()
 
         def draw(self):
+            w, h = max(self.w, sc(120)), self.h
+            gap = sc(6)
+            size = max(min((w - gap * 5) / 6, sc(42)), sc(20))
+            sx = (w - (size * 6 + gap * 5)) / 2
+            cur_idx = min(len(self.text), 5) if self.focused else -1
+            key = ("digits", w, h, cur_idx, self.pbg)
+
+            def build():
+                aa = 2
+                img = Image.new("RGBA", (w * aa, h * aa), (0, 0, 0, 0))
+                d = ImageDraw.Draw(img)
+                x = sx * aa
+                sz = size * aa
+                y = (h - size) * aa / 2
+                for i in range(6):
+                    active = i == cur_idx
+                    d.rounded_rectangle((x, y, x + sz, y + sz), int(sz * 0.28),
+                                        fill=_hex_rgba("#091632"),
+                                        outline=_hex_rgba(ACCENT if active else "#315b9f"),
+                                        width=max(aa, int((2.0 if active else 1.2) * aa)))
+                    x += sz + gap * aa
+                return _to_photo(img.resize((w, h), RS), bg=self.pbg)
+            self._img = _keep(key, build)
             self.delete("all")
-            gap = 6
-            size = max(min((self.w - gap * 5) / 6, 40), 18)
-            x = (self.w - (size * 6 + gap * 5)) / 2
-            for i in range(6):
-                current = self.focused and i == min(len(self.text), 5)
-                round_rect(self, x, 3, x + size, 3 + size, 10, fill="#0a1430", outline=ACCENT if current else BORDER, width=1)
-                if i < len(self.text):
-                    self.create_text(x + size / 2, 3 + size / 2, text=self.text[i], fill=FG, font=("Consolas", 15, "bold"))
+            self.create_image(0, 0, image=self._img, anchor="nw")
+            x = sx
+            for i in range(min(len(self.text), 6)):
+                self.create_text(x + size / 2, h / 2, text=self.text[i], fill=FG, font=("Consolas", 16, "bold"))
                 x += size + gap
 
     class Page(tk.Canvas):
-        """A page on a navy gradient. The content (.body) always fits the window, so nothing scrolls."""
-        def __init__(self, parent, maxw=1000):
+        """A page on a smooth midnight navy gradient. Content (.body) fits the window."""
+        def __init__(self, parent, maxw=1080):
             tk.Canvas.__init__(self, parent, bg=BG1, highlightthickness=0, bd=0)
-            self.maxw, self.size, self.resized = maxw, (0, 0), None
+            self.maxw = sc(maxw)
+            self.size, self.resized = (0, 0), None
             self.body = tk.Frame(self, bg=BG)
             self.win = self.create_window(0, 0, window=self.body, anchor="n")
+            self.bg_item = None
+            self._bg_img = None
+            self._bg_wh = (0, 0)
             self.bind("<Configure>", self._fit)
 
         def _fit(self, e):
-            w, h = min(max(e.width - 32, 200), self.maxw), max(e.height - 16, 100)
-            self.delete("bg")
-            steps = max(e.height // 6, 2)
-            for i in range(steps):
-                color = mix(BG1, BG2, i / steps)
-                self.create_rectangle(0, e.height * i // steps, e.width, e.height * (i + 1) // steps + 1,
-                                      fill=color, outline=color, tags="bg")
-            self.tag_lower("bg")
+            pw, ph = max(e.width, 8), max(e.height, 8)
+            pad_x, pad_y = sc(20), sc(10)
+            w = min(max(pw - pad_x * 2, sc(240)), self.maxw)
+            h = max(ph - pad_y * 2, sc(120))
+            if (pw, ph) != self._bg_wh:
+                self._bg_wh = (pw, ph)
+                self._bg_img = ImageTk.PhotoImage(_vgrad_rgb(pw, ph, BG1, BG2, c_mid="#091532"))
+                if self.bg_item is None:
+                    self.bg_item = self.create_image(0, 0, image=self._bg_img, anchor="nw", tags="bg")
+                else:
+                    self.itemconfigure(self.bg_item, image=self._bg_img)
+                self.tag_lower("bg")
             self.itemconfigure(self.win, width=w, height=h)
-            self.coords(self.win, e.width // 2, 8)
+            self.coords(self.win, pw // 2, pad_y)
             if (w, h) != self.size:
                 self.size = (w, h)
                 if self.resized:
                     self.resized(w, h)
 
     class Scroller(tk.Frame):
-        """A list area that scrolls only when it has more rows than space (used inside cards)."""
+        """A slim list area that scrolls (and shows its scrollbar) only when needed."""
         def __init__(self, parent):
             tk.Frame.__init__(self, parent, bg=parent["bg"])
-            self.canvas = tk.Canvas(self, bg=parent["bg"], highlightthickness=0, bd=0, height=40)
+            self.canvas = tk.Canvas(self, bg=parent["bg"], highlightthickness=0, bd=0, height=sc(40))
             self.scroll = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview, style="Dark.Vertical.TScrollbar")
-            self.canvas.configure(yscrollcommand=self.scroll.set)
-            self.scroll.pack(side="right", fill="y")
+            self.canvas.configure(yscrollcommand=self._yview)
+            self._scroll_shown = False
             self.canvas.pack(side="left", fill="both", expand=True)
             self.inner = tk.Frame(self.canvas, bg=parent["bg"])
             self.win = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
             self.canvas.bind("<Configure>", self._fit)
             self.inner.bind("<Configure>", self._region)
 
+        def _yview(self, first, last):
+            self.scroll.set(first, last)
+            need = float(first) > 0.0 or float(last) < 1.0
+            if need != self._scroll_shown:
+                self._scroll_shown = need
+                if need:
+                    self.scroll.pack(side="right", fill="y", padx=(sc(4), 0))
+                else:
+                    self.scroll.pack_forget()
+
         def _fit(self, e):
             self.canvas.itemconfigure(self.win, width=e.width)
             self._region(None)
 
         def _region(self, e):
-            self.canvas.configure(scrollregion=(0, 0, max(self.canvas.winfo_width(), 1), self.inner.winfo_reqheight()))
+            ch = max(self.canvas.winfo_height(), 1)
+            ih = self.inner.winfo_reqheight()
+            self.canvas.configure(scrollregion=(0, 0, max(self.canvas.winfo_width(), 1), ih))
+            if ih <= ch and self._scroll_shown:
+                self._scroll_shown = False
+                self.scroll.pack_forget()
 
         def wheel(self, delta):
             if self.inner.winfo_reqheight() > self.canvas.winfo_height():
                 self.canvas.yview_scroll(int(-delta / 120) or (-1 if delta > 0 else 1), "units")
 
-    return SimpleNamespace(Card=Card, Btn=Btn, Toggle=Toggle, Bar=Bar, Ring=Ring, Wave=Wave, NavBar=NavBar,
-                           DigitBoxes=DigitBoxes, Page=Page, Scroller=Scroller, round_rect=round_rect)
+    return SimpleNamespace(Card=Card, Chip=Chip, Btn=Btn, Toggle=Toggle, Bar=Bar, Ring=Ring, Wave=Wave,
+                           NavBar=NavBar, DigitBoxes=DigitBoxes, Page=Page, Scroller=Scroller,
+                           make_icon=make_icon, icon_widget=icon_widget, sc=sc)
 
 
 def file_icon(file_name):
     ext = os.path.splitext(file_name)[1].lower()
     if ext in (".mp4", ".mkv", ".avi", ".mov", ".webm"):
-        return "🎬"
+        return "video"
     if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"):
-        return "🖼"
-    if ext in (".zip", ".rar", ".7z", ".tar", ".gz"):
-        return "🗜"
-    if ext in (".pdf", ".doc", ".docx", ".txt", ".xls", ".xlsx", ".ppt", ".pptx"):
-        return "📄"
-    if ext in (".mp3", ".wav", ".flac", ".m4a"):
-        return "🎵"
-    return "📎"
+        return "image"
+    return "file"
 
 
 def shorten(file_name, limit=30):
@@ -1103,18 +1624,36 @@ def main():
     state = {"core": None, "host": None, "pin": new_pin(), "sequence": clipboard.sequence(), "last": None,
              "visible": True, "target": None, "cancel": False, "page": "sync", "skip": set(), "refuse_until": 0.0}
     refused = set()  # names of incoming files the user cancelled before they started
+    enable_hidpi()
     host_name = socket.gethostname()
-    W = make_widgets(tk, ttk)
-
     root = tk.Tk()
+    dpi = root.winfo_fpixels("1i")
+    ui_scale = max(1.0, min(2.5, dpi / 96.0))
+    W = make_widgets(tk, ttk, ui_scale)
+    S = W.sc
     root.title("Cross Clipboard")
-    root.geometry("900x640")
-    root.minsize(720, 560)
+    root.geometry(f"{S(980)}x{S(690)}")
+    root.minsize(S(760), S(580))
     root.configure(bg=BG1)
+    try:
+        from PIL import ImageTk as _ImageTk
+        _app_icon = _ImageTk.PhotoImage(tray_image())
+        root.iconphoto(True, _app_icon)
+        root._app_icon = _app_icon
+    except Exception:
+        pass
     style = ttk.Style()
     style.theme_use("clam")
-    style.configure("Dark.Vertical.TScrollbar", background="#1c3160", troughcolor=BG, bordercolor=BG,
-                    arrowcolor=BG, lightcolor="#1c3160", darkcolor="#1c3160", relief="flat", width=8)
+    style.layout("Dark.Vertical.TScrollbar", [
+        ("Vertical.Scrollbar.trough", {
+            "children": [("Vertical.Scrollbar.thumb", {"expand": "1", "sticky": "nswe"})],
+            "sticky": "ns",
+        })
+    ])
+    style.configure("Dark.Vertical.TScrollbar", background="#2a4a82", troughcolor=CARD,
+                    bordercolor=CARD, lightcolor="#2a4a82", darkcolor="#2a4a82",
+                    relief="flat", borderwidth=0, width=S(6))
+    style.map("Dark.Vertical.TScrollbar", background=[("active", "#3f6bb3"), ("pressed", "#4f7ec9")])
 
     status = tk.StringVar(value="Starting...")
     hint = tk.StringVar(value="")  # messages for the File transfer page only
@@ -1136,15 +1675,16 @@ def main():
         opts.update(kw)
         return tk.Label(parent, **opts)
 
-    def chip(parent):
-        return tk.Label(parent, text="", font=font(9, True), padx=12, pady=3, bd=0, highlightthickness=1)
+    def chip(parent, pad_x=14, height=28, size=9, anchor="center"):
+        return W.Chip(parent, pad_x=pad_x, height=height, size=size, anchor=anchor)
 
     def set_chip(widget, text, kind):
-        color, fill = {"ok": (GREEN, "#0d3a30"), "warn": (AMBER, "#3a2c0c"), "off": (DIM, "#13233c")}[kind]
-        widget.configure(text=text, fg=color, bg=fill, highlightbackground=color)
+        widget.set(text, kind)
+        if widget.anchor == "center":
+            widget.fit_width()
 
     def entry_box(parent, var, **kw):
-        return tk.Entry(parent, textvariable=var, bg="#0a1430", fg=FG, insertbackground=FG, relief="flat", font=font(11),
+        return tk.Entry(parent, textvariable=var, bg="#091632", fg=FG, insertbackground=FG, relief="flat", font=font(11),
                         highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, **kw)
 
     # ------------------------------------------------------------------ transfer model
@@ -1518,7 +2058,7 @@ def main():
         if layout["wave"]:
             wave.draw(xf["phase"], xf["mode"] != "recv", active)
         name = connected_name()
-        set_chip(files_chip, f"●  Connected to {name}" if name else "●  No device connected", "ok" if name else "off")
+        set_chip(files_chip, f"Connected to {name}" if name else "No device connected", "ok" if name else "off")
         folder_var.set(save_folder())
         send_btn.set_enabled(st == "ready")
         show_cancel = active and not state["cancel"]   # hidden as soon as it was pressed, and when nothing runs
@@ -1539,39 +2079,52 @@ def main():
             for child in rows_frame.winfo_children():
                 child.destroy()
             del rows[:]
-            count_chip.configure(text=f"{len(files)} file{'s' if len(files) != 1 else ''}")
+            count_chip.set(f"{len(files)} file{'s' if len(files) != 1 else ''}", "badge")
+            count_chip.fit_width()
             if not files:
-                lab(rows_frame, "Nothing here yet.", 10, DIM, bg=CARD).pack(fill="x", pady=6)
+                lab(rows_frame, "Nothing here yet. Tap Choose Files.", 10, DIM, bg=CARD).pack(fill="x", pady=S(8))
             for f in files:
                 line = tk.Frame(rows_frame, bg=CARD)
-                line.pack(fill="x", pady=4)
-                tk.Label(line, text=file_icon(f["name"]), font=(EMOJI, 15), bg="#14284f", fg=FG, width=3, pady=3).pack(side="left", padx=(0, 10))
-                menu_button = tk.Label(line, text="⋮", font=font(15, True), bg=CARD, fg=DIM, cursor="hand2", padx=6)
-                menu_button.pack(side="right")
+                line.pack(fill="x", pady=S(5))
+                W.icon_widget(line, file_icon(f["name"]), size=38, color="#6cb8ff",
+                              tile_bg="#162e5e", tile_border="#2a4f8f", round_tile=False, bg=CARD).pack(side="left", padx=(0, S(10)))
+                menu_button = W.icon_widget(line, "dots", size=22, color=DIM, bg=CARD)
+                menu_button.configure(cursor="hand2")
+                menu_button.pack(side="right", padx=(S(4), 0))
                 menu_button.bind("<Button-1>", lambda e, f=f: row_menu(e, f))
                 mid = tk.Frame(line, bg=CARD)
                 mid.pack(side="left", fill="x", expand=True)
                 top = tk.Frame(mid, bg=CARD)
                 top.pack(fill="x")
-                lab(top, shorten(f["name"]), 10, FG, True, bg=CARD).pack(side="left")
-                pct_label = lab(top, "", 9, ACCENT, True, bg=CARD, anchor="e")
+                lab(top, shorten(f["name"], 32), 10, FG, True, bg=CARD).pack(side="left")
+                pct_box = tk.Frame(top, bg=CARD)
+                pct_box.pack(side="right")
+                check_lbl = W.icon_widget(pct_box, "check", size=14, color=GREEN, bg=CARD)
+                pct_label = lab(pct_box, "", 9, ACCENT, True, bg=CARD, anchor="e")
                 pct_label.pack(side="right")
                 bottom = tk.Frame(mid, bg=CARD)
-                bottom.pack(fill="x", pady=(2, 0))
+                bottom.pack(fill="x", pady=(S(3), 0))
                 sub = lab(bottom, "", 8, DIM, bg=CARD)
                 sub.pack(side="left")
-                bar = W.Bar(bottom)
-                bar.pack(side="left", fill="x", expand=True, padx=(10, 0))
-                rows.append({"file": f, "pct": pct_label, "sub": sub, "bar": bar})
+                bar = W.Bar(bottom, height=6)
+                bar.pack(side="left", fill="x", expand=True, padx=(S(10), 0))
+                rows.append({"file": f, "pct": pct_label, "check": check_lbl, "sub": sub, "bar": bar})
         for r in rows:
             f = r["file"]
             frac = 1.0 if f["state"] == "done" else (f["done"] / f["size"] if f["size"] else 0)
             word = {"queued": "Queued", "active": "In progress", "done": "Completed", "failed": "Failed", "cancelled": "Cancelled"}[f["state"]]
-            r["sub"].configure(text=f"{format_size(f['size'])}  ·  {word}")
+            r["sub"].configure(text=f"{format_size(f['size'])}  ·  {word}",
+                               fg=RED if f["state"] == "failed" else DIM)
             r["bar"].set(frac, RED if f["state"] in ("failed", "cancelled") else None)
-            r["pct"].configure(
-                text="✔ 100%" if f["state"] == "done" else f"{int(frac * 100)}%" if f["state"] == "active" else "",
-                fg=GREEN if f["state"] == "done" else ACCENT)
+            if f["state"] == "done":
+                r["check"].pack(side="left", padx=(0, S(3)))
+                r["pct"].configure(text="100%", fg=GREEN)
+            elif f["state"] == "active":
+                r["check"].pack_forget()
+                r["pct"].configure(text=f"{int(frac * 100)}%", fg=ACCENT)
+            else:
+                r["check"].pack_forget()
+                r["pct"].configure(text="")
 
     def render_targets():
         core = state["core"]
@@ -1595,7 +2148,7 @@ def main():
                 target_sig["v"] = None
             label = f"{'●' if d['ip'] in online else '○'}  {d['name']}"
             W.Btn(targets_frame, label, pick, kind="pill_on" if d["ip"] == state["target"] else "pill",
-                  height=30, width=max(len(label) * 8 + 24, 90), size=9, radius=15).pack(side="left", padx=(0, 6))
+                  height=30, width=max(len(label) * 8 + 26, 92), size=9, radius=15).pack(side="left", padx=(0, S(6)))
 
     # ------------------------------------------------------------------ screenshots from Pictures\Screenshots
     shot_dirs = [os.path.join(os.path.expanduser("~"), "Pictures", "Screenshots"),
@@ -1636,7 +2189,7 @@ def main():
     pages = {key: W.Page(holder) for key in ("files", "sync", "settings")}
     for page in pages.values():
         page.grid(row=0, column=0, sticky="nsew")
-    nav = W.NavBar(root, [("files", "⇄", "File transfer"), ("sync", "📋", "Clipboard sync"), ("settings", "⚙", "Settings")],
+    nav = W.NavBar(root, [("files", "swap", "File transfer"), ("sync", "clipboard", "Clipboard sync"), ("settings", "settings", "Settings")],
                    lambda key: go(key))
     nav.grid(row=1, column=0, sticky="ew")
 
@@ -1662,91 +2215,94 @@ def main():
     left_in.grid(row=0, column=0)
     title_label = lab(left_in, size=28, bold=True, var=title_var, anchor="center", justify="center")
     title_label.pack(fill="x")
-    files_chip = chip(left_in)
-    files_chip.pack(pady=(6, 0))
-    set_chip(files_chip, "●  No device connected", "off")
-    ring = W.Ring(left_in, 230)
-    ring.pack(pady=(10, 4))
-    lab(left_in, size=12, bold=True, var=stat_var, anchor="center", justify="center").pack(fill="x")
-    lab(left_in, size=9, color=DIM, var=eta_var, anchor="center", justify="center").pack(fill="x", pady=(2, 0))
+    files_chip = chip(left_in, pad_x=14, height=28, size=9, anchor="center")
+    files_chip.pack(pady=(S(8), 0))
+    set_chip(files_chip, "No device connected", "off")
+    ring = W.Ring(left_in, 240)
+    ring.pack(pady=(S(12), S(6)))
+    lab(left_in, size=13, bold=True, var=stat_var, anchor="center", justify="center").pack(fill="x")
+    lab(left_in, size=9, color=DIM, var=eta_var, anchor="center", justify="center").pack(fill="x", pady=(S(3), 0))
     wave = W.Wave(left_in)
-    wave.pack(fill="x", pady=(8, 0))
+    wave.pack(fill="x", pady=(S(10), 0))
 
     right.columnconfigure(0, weight=1)
     right.rowconfigure(1, weight=1)
     send_card = W.Card(right, pad=10)
-    send_card.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+    send_card.grid(row=0, column=0, sticky="ew", pady=(0, S(6)))
     send_row = tk.Frame(send_card.body, bg=CARD)
     send_row.pack(fill="x")
-    lab(send_row, "Send to", 10, ACCENT, True, bg=CARD).pack(side="left", padx=(0, 10))
+    lab(send_row, "Send to", 10, ACCENT, True, bg=CARD).pack(side="left", padx=(0, S(10)))
     targets_frame = tk.Frame(send_row, bg=CARD)
     targets_frame.pack(side="left", fill="x", expand=True)
 
     list_card = W.Card(right, pad=12, fill_height=True)
-    list_card.grid(row=1, column=0, sticky="nsew", pady=6)
+    list_card.grid(row=1, column=0, sticky="nsew", pady=S(6))
     list_head = tk.Frame(list_card.body, bg=CARD)
     list_head.pack(fill="x")
-    lab(list_head, "Transferring", 12, FG, True, bg=CARD).pack(side="left")
-    count_chip = tk.Label(list_head, text="0 files", font=font(9, True), fg=ACCENT, bg="#123058", padx=10, pady=1)
-    count_chip.pack(side="left", padx=10)
+    lab(list_head, "Transferring", 13, FG, True, bg=CARD).pack(side="left")
+    count_chip = chip(list_head, pad_x=10, height=24, size=8, anchor="center")
+    count_chip.set("0 files", "badge")
+    count_chip.fit_width()
+    count_chip.pack(side="left", padx=S(10))
     list_scroller = W.Scroller(list_card.body)
     list_scroller.pages = ("files",)
     scrollers.append(list_scroller)
-    list_scroller.pack(fill="both", expand=True, pady=(6, 0))
+    list_scroller.pack(fill="both", expand=True, pady=(S(6), 0))
     rows_frame = list_scroller.inner
 
     save_card = W.Card(right, pad=10)
-    save_card.grid(row=2, column=0, sticky="ew", pady=6)
+    save_card.grid(row=2, column=0, sticky="ew", pady=S(6))
     save_row = tk.Frame(save_card.body, bg=CARD)
     save_row.pack(fill="x")
-    tk.Label(save_row, text="📁", font=(EMOJI, 16), bg=CARD, fg=ACCENT).pack(side="left", padx=(0, 10))
-    W.Btn(save_row, "Change  ›", choose_folder, kind="ghost", height=30, width=88, size=9, radius=15).pack(side="right")
+    W.icon_widget(save_row, "folder", size=34, color="#5eb8ff",
+                  tile_bg="#162e5e", tile_border="#2a4f8f", round_tile=False, bg=CARD).pack(side="left", padx=(0, S(10)))
+    W.Btn(save_row, "Change  ›", choose_folder, kind="ghost", height=32, width=92, size=9, radius=16).pack(side="right")
     save_text = tk.Frame(save_row, bg=CARD)
     save_text.pack(side="left", fill="x", expand=True)
     lab(save_text, "Save location", 8, DIM, bg=CARD).pack(fill="x")
-    lab(save_text, size=9, color=FG, var=folder_var, bg=CARD, wraplength=260).pack(fill="x")
+    lab(save_text, size=9, color=FG, bold=True, var=folder_var, bg=CARD, wraplength=S(280)).pack(fill="x")
 
     buttons = tk.Frame(right, bg=BG)
-    buttons.grid(row=3, column=0, sticky="ew", pady=6)
+    buttons.grid(row=3, column=0, sticky="ew", pady=S(6))
     buttons.columnconfigure(0, weight=1, uniform="b")
     buttons.columnconfigure(1, weight=1, uniform="b")
-    W.Btn(buttons, "＋  Choose Files", choose_files, kind="grad", height=42, size=11, radius=21).grid(row=0, column=0, sticky="ew", padx=(0, 5))
-    send_btn = W.Btn(buttons, "➤  Send", send_files, kind="grad", height=42, size=11, radius=21)
-    send_btn.grid(row=0, column=1, sticky="ew", padx=(5, 0))
+    W.Btn(buttons, "Choose Files", choose_files, kind="grad", height=44, size=11, radius=22, icon="plus").grid(row=0, column=0, sticky="ew", padx=(0, S(6)))
+    send_btn = W.Btn(buttons, "Send", send_files, kind="grad", height=44, size=11, radius=22, icon="send")
+    send_btn.grid(row=0, column=1, sticky="ew", padx=(S(6), 0))
     send_btn.set_enabled(False)
-    cancel_btn = W.Btn(right, "⊗  Cancel all", cancel_all, kind="danger", height=40, size=10, radius=20)
-    cancel_btn.grid(row=4, column=0, sticky="ew", pady=(0, 4))
+    cancel_btn = W.Btn(right, "Cancel all", cancel_all, kind="danger", height=40, size=10, radius=20, icon="cancel")
+    cancel_btn.grid(row=4, column=0, sticky="ew", pady=(0, S(4)))
     cancel_btn.grid_remove()
     layout["cancel_shown"] = False
-    lab(right, size=9, color=DIM, var=hint, anchor="center", justify="center", wraplength=360).grid(row=5, column=0, sticky="ew")
+    lab(right, size=9, color=DIM, var=hint, anchor="center", justify="center", wraplength=S(380)).grid(row=5, column=0, sticky="ew")
 
     def layout_files(w, h):
-        wide = w >= 800
+        wide = w >= S(780)
         if layout["wide"] != wide:
             layout["wide"] = wide
             if wide:
                 b.rowconfigure(0, weight=1)
                 b.rowconfigure(1, weight=0)
-                left.grid(row=0, column=0, columnspan=1, sticky="nsew", padx=(0, 10))
-                right.grid(row=0, column=1, columnspan=1, sticky="nsew", padx=(10, 0))
+                left.grid(row=0, column=0, columnspan=1, sticky="nsew", padx=(0, S(12)))
+                right.grid(row=0, column=1, columnspan=1, sticky="nsew", padx=(S(12), 0))
             else:
                 b.rowconfigure(0, weight=0)
                 b.rowconfigure(1, weight=1)
                 left.grid(row=0, column=0, columnspan=2, sticky="ew", padx=0)
                 right.grid(row=1, column=0, columnspan=2, sticky="nsew", padx=0)
         if wide:
-            size = max(110, min(h - 250, 270, w // 2 - 50))
+            size = max(S(130), min(h - S(250), S(280), w // 2 - S(50)))
             title_label.configure(font=font(28, True))
-            want_wave = h >= 430
+            want_wave = h >= S(430)
         else:
-            size = max(80, min(h - 520, 190))
+            size = max(S(90), min(h - S(520), S(200)))
             title_label.configure(font=font(22, True))
-            want_wave = h >= 700
+            want_wave = h >= S(700)
         ring.resize(size)
         if want_wave != layout["wave"]:
             layout["wave"] = want_wave
             if want_wave:
-                wave.pack(fill="x", pady=(8, 0))
+                wave.pack(fill="x", pady=(S(10), 0))
             else:
                 wave.pack_forget()
     pages["files"].resized = layout_files
@@ -1756,70 +2312,76 @@ def main():
     b.columnconfigure(0, weight=1)
     b.rowconfigure(3, weight=1)
     head = tk.Frame(b, bg=BG)
-    head.grid(row=0, column=0, sticky="ew", pady=(4, 6))
-    lab(head, "Clipboard sync", 22, FG, True).pack(side="left")
-    W.Btn(head, "⟳", retry, kind="ghost", height=34, width=38, size=13, radius=17).pack(side="right")
+    head.grid(row=0, column=0, sticky="ew", pady=(S(4), S(6)))
+    lab(head, "Clipboard sync", 23, FG, True).pack(side="left")
+    W.Btn(head, "", retry, kind="ghost", height=36, width=38, size=12, radius=18, icon="refresh").pack(side="right")
 
-    master = W.Card(b, pad=12)
-    master.grid(row=1, column=0, sticky="ew", pady=4)
+    master = W.Card(b, pad=14)
+    master.grid(row=1, column=0, sticky="ew", pady=S(4))
     mrow = tk.Frame(master.body, bg=CARD)
     mrow.pack(fill="x")
-    lab(mrow, "Clipboard Sync", 14, FG, True, bg=CARD).pack(side="left")
+    lab(mrow, "Clipboard Sync", 15, FG, True, bg=CARD).pack(side="left")
 
     def on_master(value):
         config["sync_on"] = value
         save()
         start_core() if value else stop_core()
     W.Toggle(mrow, config["sync_on"], on_master).pack(side="right")
-    sync_chip = chip(master.body)
-    sync_chip.pack(fill="x", pady=(8, 8))
-    sync_chip.configure(cursor="hand2", anchor="w", justify="left", wraplength=640)
+    sync_chip = chip(master.body, pad_x=14, height=30, size=9, anchor="w")
+    sync_chip.pack(fill="x", pady=(S(10), S(10)))
+    sync_chip.configure(cursor="hand2")
     sync_chip.bind("<Button-1>", lambda e: retry())
     opts = tk.Frame(master.body, bg=CARD)
     opts.pack(fill="x")
     opts.columnconfigure(0, weight=1, uniform="o")
     opts.columnconfigure(1, weight=1, uniform="o")
 
-    def option(col, icon, title, sub, key):
+    def option(col, icon_name, title, sub, key):
         cell = tk.Frame(opts, bg=CARD)
-        cell.grid(row=0, column=col, sticky="nsew", padx=(0, 8) if col == 0 else (8, 0))
-        tk.Label(cell, text=icon, font=(EMOJI, 14), bg=CARD, fg=DIM).pack(side="left", padx=(0, 8))
+        cell.grid(row=0, column=col, sticky="nsew", padx=(0, S(10)) if col == 0 else (S(10), 0))
+        W.icon_widget(cell, icon_name, size=24, color="#9bb5dc", bg=CARD).pack(side="left", padx=(0, S(10)))
         text = tk.Frame(cell, bg=CARD)
         text.pack(side="left", fill="x", expand=True)
-        lab(text, title, 10, FG, True, bg=CARD, wraplength=170).pack(fill="x")
+        lab(text, title, 10, FG, True, bg=CARD, wraplength=S(190)).pack(fill="x")
         if sub:
-            lab(text, sub, 8, DIM, bg=CARD, wraplength=170).pack(fill="x")
+            lab(text, sub, 8, DIM, bg=CARD, wraplength=S(190)).pack(fill="x")
 
         def changed(value, key=key):
             config[key] = value
             save()
         W.Toggle(cell, config[key], changed).pack(side="right")
-    option(0, "🔗", "Sync Text & Links", "", "sync_text")
-    option(1, "⛶", "Auto-Sync Screenshots", "Shares new screenshots instantly", "sync_images")
+    option(0, "link", "Sync Text & Links", "", "sync_text")
+    option(1, "screenshot", "Auto-Sync Screenshots", "Shares new screenshots instantly", "sync_images")
 
     pair_row = tk.Frame(b, bg=BG)
-    pair_row.grid(row=2, column=0, sticky="ew", pady=4)
+    pair_row.grid(row=2, column=0, sticky="ew", pady=S(4))
     pair_row.columnconfigure(0, weight=1, uniform="p")
     pair_row.columnconfigure(1, weight=1, uniform="p")
 
-    pair_card = W.Card(pair_row, pad=12)
-    pair_card.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
-    lab(pair_card.body, "Your Pairing Code", 11, ACCENT, True, bg=CARD).pack(fill="x")
-    pin_box = W.Card(pair_card.body, pad=4, fill="#0a2042", outline=ACCENT, radius=12)
-    pin_box.pack(fill="x", pady=8)
-    tk.Label(pin_box.body, textvariable=pin_var, font=("Consolas", 22, "bold"), bg="#0a2042", fg=ACCENT).pack(fill="x")
+    pair_card = W.Card(pair_row, pad=14)
+    pair_card.grid(row=0, column=0, sticky="nsew", padx=(0, S(5)))
+    pair_head = tk.Frame(pair_card.body, bg=CARD)
+    pair_head.pack(fill="x")
+    lab(pair_head, "Your Pairing Code", 11, "#4de0ff", True, bg=CARD).pack(side="left")
+    W.icon_widget(pair_head, "link", size=18, color="#4de0ff", bg=CARD).pack(side="right")
+    pin_box = W.Card(pair_card.body, pad=6, fill="#0b1d42", outline="#34b3f0", radius=14)
+    pin_box.pack(fill="x", pady=S(10))
+    tk.Label(pin_box.body, textvariable=pin_var, font=("Consolas", 23, "bold"), bg="#0b1d42", fg="#52e2ff").pack(fill="x")
     pin_btns = tk.Frame(pair_card.body, bg=CARD)
     pin_btns.pack(fill="x")
     pin_btns.columnconfigure(0, weight=1, uniform="q")
     pin_btns.columnconfigure(1, weight=1, uniform="q")
-    W.Btn(pin_btns, "New code ⟳", new_pairing, kind="ghost", height=32, size=9, radius=16).grid(row=0, column=0, sticky="ew", padx=(0, 3))
-    W.Btn(pin_btns, "Copy ⧉", copy_pin, kind="ghost", height=32, size=9, radius=16).grid(row=0, column=1, sticky="ew", padx=(3, 0))
-    lab(pair_card.body, "Enter this code on another device to link instantly.", 8, DIM, bg=CARD, wraplength=250).pack(fill="x", pady=(8, 0))
+    W.Btn(pin_btns, "New code", new_pairing, kind="ghost", height=34, size=9, radius=17, icon="refresh").grid(row=0, column=0, sticky="ew", padx=(0, S(4)))
+    W.Btn(pin_btns, "Copy", copy_pin, kind="ghost", height=34, size=9, radius=17, icon="copy").grid(row=0, column=1, sticky="ew", padx=(S(4), 0))
+    lab(pair_card.body, "Enter this code on another device to link instantly.", 8, DIM, bg=CARD, wraplength=S(280)).pack(fill="x", pady=(S(8), 0))
 
-    join_card = W.Card(pair_row, pad=12)
-    join_card.grid(row=0, column=1, sticky="nsew", padx=(5, 0))
-    lab(join_card.body, "Join Another Device", 11, FG, True, bg=CARD).pack(fill="x")
-    lab(join_card.body, "6-digit code of the other device", 8, DIM, bg=CARD).pack(fill="x", pady=(2, 6))
+    join_card = W.Card(pair_row, pad=14)
+    join_card.grid(row=0, column=1, sticky="nsew", padx=(S(5), 0))
+    join_head = tk.Frame(join_card.body, bg=CARD)
+    join_head.pack(fill="x")
+    lab(join_head, "Join Another Device", 11, FG, True, bg=CARD).pack(side="left")
+    W.icon_widget(join_head, "link", size=18, color=DIM, bg=CARD).pack(side="right")
+    lab(join_card.body, "6-digit code of the other device", 8, DIM, bg=CARD).pack(fill="x", pady=(S(3), S(8)))
     focus = {"on": False}
     digits = W.DigitBoxes(join_card.body, lambda: join_entry.focus_set())
     digits.pack(fill="x")
@@ -1837,30 +2399,33 @@ def main():
     join_entry.bind("<FocusOut>", lambda e: (focus.update(on=False), draw_digits()))
     join_entry.bind("<Return>", lambda e: do_join())
     draw_digits()
-    W.Btn(join_card.body, "Join Device  →", do_join, kind="grad", height=36, size=10, radius=18).pack(fill="x", pady=(8, 0))
+    W.Btn(join_card.body, "Join Device", do_join, kind="grad", height=38, size=10, radius=19, icon="arrow_right").pack(fill="x", pady=(S(12), 0))
 
-    saved_card = W.Card(b, pad=12, fill_height=True)
-    saved_card.grid(row=3, column=0, sticky="nsew", pady=4)
-    lab(saved_card.body, size=12, color=FG, bold=True, var=saved_title, bg=CARD).pack(fill="x", pady=(0, 4))
+    saved_card = W.Card(b, pad=14, fill_height=True)
+    saved_card.grid(row=3, column=0, sticky="nsew", pady=S(4))
+    lab(saved_card.body, size=12, color=FG, bold=True, var=saved_title, bg=CARD).pack(fill="x", pady=(0, S(6)))
     saved_scroller = W.Scroller(saved_card.body)
     saved_scroller.pages = ("sync",)
     scrollers.append(saved_scroller)
     saved_scroller.pack(fill="both", expand=True)
     saved_list = saved_scroller.inner
 
-    trouble = W.Card(b, pad=10)
-    trouble.grid(row=4, column=0, sticky="ew", pady=(4, 0))
+    trouble = W.Card(b, pad=12)
+    trouble.grid(row=4, column=0, sticky="ew", pady=(S(4), 0))
     t_head = tk.Frame(trouble.body, bg=CARD, cursor="hand2")
     t_head.pack(fill="x")
     t_title = lab(t_head, "Troubleshoot / Connect via IP", 11, FG, True, bg=CARD)
     t_title.pack(side="left")
-    arrow = tk.Label(t_head, text="⌄", font=font(13, True), bg=CARD, fg=DIM)
+    arrow_down = W.make_icon("chevron_down", 18, DIM, bg=CARD)
+    arrow_up = W.make_icon("chevron_up", 18, DIM, bg=CARD)
+    arrow = tk.Label(t_head, image=arrow_down, bg=CARD, bd=0, highlightthickness=0)
+    arrow._img = arrow_down
     arrow.pack(side="right")
     t_body = tk.Frame(trouble.body, bg=CARD)
-    lab(t_body, f"This PC's IP: {my_ip()}", 9, FG, bg=CARD).pack(fill="x", pady=(8, 2))
-    lab(t_body, "Other device's IP (separate several with spaces)", 8, DIM, bg=CARD).pack(fill="x", pady=(0, 4))
-    entry_box(t_body, hosts_var).pack(fill="x", ipady=5)
-    W.Btn(t_body, "Save IP & Connect", save_ip_and_connect, kind="ghost", height=34, size=10, radius=17).pack(fill="x", pady=(8, 0))
+    lab(t_body, f"This PC's IP: {my_ip()}", 9, FG, bg=CARD).pack(fill="x", pady=(S(8), S(2)))
+    lab(t_body, "Other device's IP (separate several with spaces)", 8, DIM, bg=CARD).pack(fill="x", pady=(0, S(4)))
+    entry_box(t_body, hosts_var).pack(fill="x", ipady=S(5))
+    W.Btn(t_body, "Save IP & Connect", save_ip_and_connect, kind="ghost", height=36, size=10, radius=18).pack(fill="x", pady=(S(8), 0))
     t_open = {"on": False}
 
     def toggle_trouble(_e=None):
@@ -1869,7 +2434,9 @@ def main():
             t_body.pack(fill="x")
         else:
             t_body.pack_forget()
-        arrow.configure(text="⌃" if t_open["on"] else "⌄")
+        img = arrow_up if t_open["on"] else arrow_down
+        arrow.configure(image=img)
+        arrow._img = img
     for w in (t_head, arrow, t_title):
         w.bind("<Button-1>", toggle_trouble)
 
@@ -1883,24 +2450,30 @@ def main():
         for child in saved_list.winfo_children():
             child.destroy()
         if not devs:
-            lab(saved_list, "No saved devices yet. Pair a device with a code above.", 10, DIM, bg=CARD).pack(fill="x", pady=6)
+            lab(saved_list, "No saved devices yet. Pair a device with a code above.", 10, DIM, bg=CARD).pack(fill="x", pady=S(6))
         for d in devs:
             line = tk.Frame(saved_list, bg=CARD)
-            line.pack(fill="x", pady=4)
-            tk.Label(line, text="💻", font=(EMOJI, 15), bg="#14284f", fg=FG, width=3, pady=3).pack(side="left", padx=(0, 10))
+            line.pack(fill="x", pady=S(5))
+            name_low = d["name"].lower()
+            dev_icon = "phone" if any(k in name_low for k in ("sm-", "pixel", "galaxy", "redmi", "poco", "oneplus", "vivo", "oppo", "cph", "rmx", "moto")) else "laptop"
+            W.icon_widget(line, dev_icon, size=44, color="#6cb8ff",
+                          tile_bg="#18356b", tile_border="#2c559a", round_tile=True, bg=CARD).pack(side="left", padx=(0, S(12)))
             text = tk.Frame(line, bg=CARD)
             text.pack(side="left", fill="x", expand=True)
-            lab(text, d["name"], 10, FG, True, bg=CARD).pack(fill="x")
+            lab(text, d["name"], 11, FG, True, bg=CARD).pack(fill="x")
             info = tk.Frame(text, bg=CARD)
-            info.pack(fill="x")
+            info.pack(fill="x", pady=(S(2), 0))
             lab(info, d["ip"], 8, DIM, bg=CARD).pack(side="left")
             is_on = d["ip"] in online
-            tk.Label(info, text="Online" if is_on else "Offline", font=font(8, True), padx=6,
-                     fg=GREEN if is_on else "#ff8a8a", bg="#0d3a30" if is_on else "#3a1620").pack(side="left", padx=8)
-            W.Btn(line, "Forget", lambda d=d: forget_device(d), kind="pill", height=30, width=70, size=9, radius=15).pack(side="right", padx=(6, 0))
-            connect = W.Btn(line, "Connect", lambda d=d: connect_device(d), kind="pill", height=30, width=82, size=9, radius=15)
+            st_chip = chip(info, pad_x=10, height=22, size=8, anchor="center")
+            st_chip.set("Online" if is_on else "Offline", "ok" if is_on else "warn")
+            st_chip.fit_width()
+            st_chip.pack(side="left", padx=S(8))
+            W.Btn(line, "Forget", lambda d=d: forget_device(d), kind="pill", height=32, width=74, size=9, radius=16).pack(side="right", padx=(S(6), 0))
+            connect = W.Btn(line, "Connected" if is_on else "Connect", lambda d=d: connect_device(d),
+                            kind="pill", height=32, width=90, size=9, radius=16)
             connect.pack(side="right")
-            connect.set_enabled(not is_on)  # already connected
+            connect.set_enabled(not is_on)
 
     def render_chip():
         text = status.get()
@@ -1908,34 +2481,34 @@ def main():
         online = bool(state["core"] and state["core"].online())
         text = text if len(text) <= 80 else text[:77] + "..."
         if not config["sync_on"]:
-            set_chip(sync_chip, "○  Sync is off", "off")
+            set_chip(sync_chip, "Sync is off", "off")
         elif failed or not state["core"]:
-            set_chip(sync_chip, f"⚠  {text}  ·  Tap to retry ⟳", "warn")
+            set_chip(sync_chip, f"{text}  ·  Tap to retry", "warn")
         elif online:
-            set_chip(sync_chip, f"●  {text}", "ok")
+            set_chip(sync_chip, text, "ok")
         else:
-            set_chip(sync_chip, f"●  {text}", "off")
+            set_chip(sync_chip, text, "off")
 
     # ---------------------------------------------------------- page 3: Settings
     b = pages["settings"].body
     b.columnconfigure(0, weight=1)
-    lab(b, "Settings", 22, FG, True).pack(fill="x", pady=(4, 0))
-    lab(b, "Cross Clipboard keeps running in the tray when you close this window.", 9, DIM).pack(fill="x", pady=(2, 6))
+    lab(b, "Settings", 23, FG, True).pack(fill="x", pady=(S(4), 0))
+    lab(b, "Cross Clipboard keeps running in the tray when you close this window.", 9, DIM).pack(fill="x", pady=(S(2), S(8)))
 
     def setting(card_body, title, sub, value, command):
         line = tk.Frame(card_body, bg=CARD)
-        line.pack(fill="x", pady=4)
+        line.pack(fill="x", pady=S(4))
         toggle = W.Toggle(line, value, command)
         toggle.pack(side="right")
         text = tk.Frame(line, bg=CARD)
         text.pack(side="left", fill="x", expand=True)
         lab(text, title, 10, FG, True, bg=CARD).pack(fill="x")
         if sub:
-            lab(text, sub, 8, DIM, bg=CARD, wraplength=520).pack(fill="x")
+            lab(text, sub, 8, DIM, bg=CARD, wraplength=S(560)).pack(fill="x")
         return toggle
 
-    startup_card = W.Card(b, pad=12)
-    startup_card.pack(fill="x", pady=4)
+    startup_card = W.Card(b, pad=14)
+    startup_card.pack(fill="x", pady=S(5))
     lab(startup_card.body, "Startup", 11, ACCENT, True, bg=CARD).pack(fill="x")
     setting(startup_card.body, "Start with Windows", "Opens in the tray and connects to your saved devices.",
             autostart_enabled(), lambda v: set_autostart(v))
@@ -1943,30 +2516,30 @@ def main():
     def watch_changed(value):
         config["watch_shots"] = value
         save()
-    shot_card = W.Card(b, pad=12)
-    shot_card.pack(fill="x", pady=4)
+    shot_card = W.Card(b, pad=14)
+    shot_card.pack(fill="x", pady=S(5))
     lab(shot_card.body, "Screenshots", 11, ACCENT, True, bg=CARD).pack(fill="x")
     setting(shot_card.body, "Send Win+PrtSc screenshots",
             "Screenshots saved in Pictures\\Screenshots go to your phone. Win+Shift+S and copied pictures are covered by Auto-Sync Screenshots.",
             config["watch_shots"], watch_changed)
 
-    recv_card = W.Card(b, pad=12)
-    recv_card.pack(fill="x", pady=4)
+    recv_card = W.Card(b, pad=14)
+    recv_card.pack(fill="x", pady=S(5))
     lab(recv_card.body, "Received files", 11, ACCENT, True, bg=CARD).pack(fill="x")
-    lab(recv_card.body, size=9, color=FG, var=folder_var, bg=CARD, wraplength=600).pack(fill="x", pady=(4, 6))
+    lab(recv_card.body, size=9, color=FG, var=folder_var, bg=CARD, wraplength=S(640)).pack(fill="x", pady=(S(4), S(8)))
     recv_btns = tk.Frame(recv_card.body, bg=CARD)
     recv_btns.pack(fill="x")
     recv_btns.columnconfigure(0, weight=1, uniform="r")
     recv_btns.columnconfigure(1, weight=1, uniform="r")
-    W.Btn(recv_btns, "Choose folder...", choose_folder, kind="ghost", height=34, size=10, radius=17).grid(row=0, column=0, sticky="ew", padx=(0, 4))
-    W.Btn(recv_btns, "Open folder", open_received, kind="ghost", height=34, size=10, radius=17).grid(row=0, column=1, sticky="ew", padx=(4, 0))
+    W.Btn(recv_btns, "Choose folder...", choose_folder, kind="ghost", height=36, size=10, radius=18, icon="folder").grid(row=0, column=0, sticky="ew", padx=(0, S(5)))
+    W.Btn(recv_btns, "Open folder", open_received, kind="ghost", height=36, size=10, radius=18).grid(row=0, column=1, sticky="ew", padx=(S(5), 0))
 
-    about_card = W.Card(b, pad=12)
-    about_card.pack(fill="x", pady=4)
+    about_card = W.Card(b, pad=14)
+    about_card.pack(fill="x", pady=S(5))
     lab(about_card.body, "About", 11, ACCENT, True, bg=CARD).pack(fill="x")
     lab(about_card.body, f"Cross Clipboard for Windows  ·  This PC: {host_name}\nEverything is encrypted and stays on your WiFi.",
-        9, FG, bg=CARD).pack(fill="x", pady=(4, 8))
-    W.Btn(about_card.body, "Quit Cross Clipboard", lambda: events.put(("quit",)), kind="danger", height=34, size=10, radius=17).pack(fill="x")
+        9, FG, bg=CARD).pack(fill="x", pady=(S(4), S(8)))
+    W.Btn(about_card.body, "Quit Cross Clipboard", lambda: events.put(("quit",)), kind="danger", height=36, size=10, radius=18).pack(fill="x")
 
     # ------------------------------------------------------------------ tray, show/hide, main loop
     def show():

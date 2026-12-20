@@ -2,6 +2,11 @@
 
 ## 2026-12-20
 
+### Improved (Windows HD UI redesign)
+- [windows/crossclip.py](windows/crossclip.py): Enabled Windows HiDPI awareness (`SetProcessDpiAwareness`) with DPI-scaled layout metrics so fonts, borders, and icons render sharp instead of blurry bitmap scaling; replaced the default Tk feather window icon with a supersampled gradient clipboard icon.
+- [windows/crossclip.py](windows/crossclip.py): Upgraded `Card`, `Chip`, `Btn`, `Toggle`, `Bar`, `Ring` (with rounded arc caps and outer halo), `Wave` (dual glowing ribbons and vector device badges), `NavBar` (floating pill dock with vector icons), `DigitBoxes`, and `Page` gradient background to anti-aliased Pillow supersampled graphics matching the Android UI.
+- [windows/crossclip.py](windows/crossclip.py): Added a crisp vector icon set replacing missing-glyph `□` boxes and monochrome emojis, styled a slim dark scrollbar that auto-hides when not needed, and tightened colors/contrast to match the phone app.
+
 ### Fixed (Overall progress & clipboard status separation)
 - [windows/crossclip.py](windows/crossclip.py): Excluded cancelled files from `render_transfer()` total/progress calculation so PC percentage and remaining size match Android (`48%` / `4.7 GB` instead of counting cancelled files as `24%` / `9.4 GB`), showed `All files cancelled` when none remain, and updated the stale `"ready, press Send"` hint when sending starts.
 - [windows/crossclip.py](windows/crossclip.py): Added `file_toast()` for file transfer messages and routed `File ` / `Could not save ` statuses to `hint` instead of `status`, so the Clipboard sync dashboard chip only displays clipboard/connection details.
