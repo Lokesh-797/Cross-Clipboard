@@ -1895,63 +1895,45 @@ def main():
         start_core()
         toast("Looking for the device...")
 
-    # ------------------------------------------------------------------ files: choose, send, cancel
-    def choose_files():
-        from tkinter import filedialog
-        if xf["state"] == "active":
-            hint.set("A transfer is already running")
-            return
-        chosen = filedialog.askopenfilenames(title="Choose files to send")
-        if not chosen:
-            return
-        xf.update(mode="send", state="ready", peer="", speed=0.0, paths=list(chosen), files=[])
-        for i, p in enumerate(chosen):
-            try:
-                size = os.path.getsize(p)
-            except OSError:
-                size = 0
-            xf["files"].append({"name": os.path.basename(p), "size": size, "done": 0, "state": "queued", "idx": i})
-        hint.set(f"{len(chosen)} file(s) ready, press Send")
+    # ------------------------------------------------------------------ files: choose, append, send, retry, cancel
+    send_lock = threading.Lock()
+    send_queue = []
+    send_state = {"alive": False}
 
-    def send_files():
-        core = state["core"]
-        if xf["state"] == "active":
-            hint.set("A transfer is already running")
-            return
-        if xf["state"] != "ready" or not xf["paths"]:
-            hint.set("Choose files first")
-            return
-        if not core:
-            hint.set("Sync is not running")
-            return
-        target = state["target"]
-        if not target:
-            online = core.online()
-            if len(online) == 1:
-                target = online[0][2]
-            else:
-                hint.set("Pick the device to send to first")
-                return
-        paths = list(xf["paths"])
-        items = [(f["name"], f["size"]) for f in xf["files"]]
-        peer = next((n for _, n, ip in core.online() if ip == target), "")
+    def pick_target(core):
+        target = state["target"] or xf.get("peer_ip")
+        if target:
+            return target
+        online = core.online()
+        if len(online) == 1:
+            return online[0][2]
+        return None
+
+    def launch_sender(core, target, announce_items):
+        peer = next((n for _, n, ip in core.online() if ip == target), xf.get("peer", ""))
         xf.update(mode="send", state="active", peer=peer, peer_ip=target, speed=0.0, touch=time.time())
-        for f in xf["files"]:
-            f["state"], f["done"], f["abort"] = "queued", 0, False
         state["cancel"] = False
-        state["skip"] = set()
         refused.clear()
         state["refuse_until"] = 0.0
-        hint.set(f"Sending {len(paths)} file(s)...")
+        with send_lock:
+            send_state["alive"] = True
 
         def work():
             sent = 0
-            core.send_queue(target, items)  # the other device shows the whole list straight away
-            for idx, p in enumerate(paths):
-                if state["cancel"]:
-                    break
-                if idx in state["skip"]:
+            attempted = 0
+            if announce_items:
+                core.send_queue(target, announce_items)  # the other device shows the list straight away
+            while True:
+                with send_lock:
+                    if state["cancel"] or not send_queue:
+                        send_state["alive"] = False
+                        break
+                    f = send_queue.pop(0)
+                idx = f["idx"]
+                p = f.get("path", "")
+                if idx in state["skip"] or f["state"] == "cancelled" or not p:
                     continue
+                attempted += 1
                 events.put(("sbegin", idx))
                 begin = time.time()
 
@@ -1960,15 +1942,125 @@ def main():
                 ok = False
                 try:
                     with open(p, "rb", buffering=1 << 20) as src:
-                        ok = core.send_file(target, os.path.basename(p), os.path.getsize(p), src, progress)
+                        ok = core.send_file(target, f["name"], os.path.getsize(p), src, progress)
                 except OSError as e:
-                    events.put(("status", f"Could not read {os.path.basename(p)}: {e}"))
-                if state["cancel"] or idx in state["skip"]:
+                    events.put(("status", f"Could not read {f['name']}: {e}"))
+                if state["cancel"] or idx in state["skip"] or f.get("abort"):
                     ok = False
                 sent += 1 if ok else 0
                 events.put(("send_end", idx, ok))
-            events.put(("sent", sent, len(paths), state["cancel"]))
+            events.put(("sent", sent, attempted, state["cancel"]))
         threading.Thread(target=work, daemon=True).start()
+
+    def choose_files():
+        from tkinter import filedialog
+        if xf["state"] == "active" and xf["mode"] == "recv":
+            hint.set("Wait for receiving to finish before sending")
+            return
+        chosen = filedialog.askopenfilenames(title="Choose files to send")
+        if not chosen:
+            return
+        if xf["state"] in ("idle", "done", "cancelled"):
+            xf.update(mode="send", state="ready", peer="", speed=0.0, paths=[], files=[])
+            state["skip"] = set()
+            state["cancel"] = False
+        existing_active = {f.get("path") for f in xf["files"] if f["state"] in ("queued", "active")}
+        added = []
+        for p in chosen:
+            if p in existing_active:
+                continue
+            existing_active.add(p)
+            try:
+                size = os.path.getsize(p)
+            except OSError:
+                size = 0
+            f = {"name": os.path.basename(p), "size": size, "done": 0, "state": "queued",
+                 "idx": len(xf["files"]), "path": p, "abort": False}
+            xf["paths"].append(p)
+            xf["files"].append(f)
+            added.append(f)
+        if not added:
+            hint.set("Selected file(s) are already in the queue")
+            return
+        if xf["state"] == "active" and xf["mode"] == "send":
+            core = state["core"]
+            target = pick_target(core) if core else None
+            announce = [(f["name"], f["size"]) for f in added]
+            with send_lock:
+                if send_state["alive"]:
+                    send_queue.extend(added)
+                    if core and target:
+                        threading.Thread(target=core.send_queue, args=(target, announce), daemon=True).start()
+                    hint.set(f"Added {len(added)} file(s) to queue")
+                    return
+            if core and target:
+                launch_sender(core, target, announce)
+                hint.set(f"Added {len(added)} file(s) to queue")
+            else:
+                xf["state"] = "ready"
+                hint.set(f"{len(xf['files'])} file(s) ready, press Send")
+        else:
+            xf["state"] = "ready"
+            hint.set(f"{len(xf['files'])} file(s) ready, press Send")
+
+    def send_files():
+        core = state["core"]
+        if xf["state"] == "active":
+            hint.set("A transfer is already running")
+            return
+        queued = [f for f in xf["files"] if f["state"] == "queued" and f.get("path")]
+        if not queued:
+            hint.set("Choose files first")
+            return
+        if not core:
+            hint.set("Sync is not running")
+            return
+        target = pick_target(core)
+        if not target:
+            hint.set("Pick the device to send to first")
+            return
+        state["skip"] = set()
+        for f in queued:
+            f["done"], f["abort"] = 0, False
+        with send_lock:
+            send_queue.clear()
+            send_queue.extend(queued)
+        announce = [(f["name"], f["size"]) for f in queued]
+        hint.set(f"Sending {len(queued)} file(s)...")
+        launch_sender(core, target, announce)
+
+    def retry_one(f):
+        p = f.get("path", "")
+        if not p or not os.path.exists(p):
+            hint.set(f"File not found: {f['name']}")
+            return
+        core = state["core"]
+        if not core:
+            hint.set("Sync is not running")
+            return
+        target = pick_target(core)
+        if not target:
+            hint.set("Pick the device to send to first")
+            return
+        try:
+            f["size"] = os.path.getsize(p)
+        except OSError:
+            hint.set(f"Could not read {f['name']}")
+            return
+        f["state"], f["done"], f["abort"] = "queued", 0, False
+        state["skip"].discard(f["idx"])
+        state["cancel"] = False
+        announce = [(f["name"], f["size"])]
+        with send_lock:
+            if send_state["alive"]:
+                send_queue.append(f)
+                threading.Thread(target=core.send_queue, args=(target, announce), daemon=True).start()
+                hint.set(f"Retrying {f['name']}...")
+                return
+            send_queue.clear()
+            send_queue.append(f)
+        hint.set(f"Retrying {f['name']}...")
+        launch_sender(core, target, announce)
 
     def current_peer_ip():
         if xf.get("peer_ip"):
@@ -1982,6 +2074,8 @@ def main():
         if xf["state"] != "active":
             return
         state["cancel"] = True
+        with send_lock:
+            send_queue.clear()
         for f in xf["files"]:
             if f["state"] == "queued":
                 f["state"] = "cancelled"
@@ -2011,6 +2105,9 @@ def main():
                 refused.add(clean)      # refused when its header arrives
             else:
                 state["skip"].add(f["idx"])
+                with send_lock:
+                    if f in send_queue:
+                        send_queue.remove(f)
             if core and ip:
                 core.send_cancel(ip, clean)
             finalize_receive()
@@ -2047,37 +2144,49 @@ def main():
 
     def row_menu(event, f):
         close_menu()
-        enabled = f["state"] in ("queued", "active")
-        label = "Cancel" if enabled else ("Cancelled" if f["state"] == "cancelled" else "Cancel")
+        can_cancel = f["state"] in ("queued", "active")
+        can_retry = f["state"] == "failed" and bool(f.get("path"))
+        if can_retry:
+            action, label, icon_name = "retry", "Retry", "refresh"
+            fg_norm, fg_hov, bg_hov = ACCENT, "#ffffff", "#183768"
+        elif can_cancel:
+            action, label, icon_name = "cancel", "Cancel", "cancel"
+            fg_norm, fg_hov, bg_hov = "#ff8b94", "#ffb0b8", "#381829"
+        else:
+            action, label, icon_name = None, ("Cancelled" if f["state"] == "cancelled" else "Cancel"), "cancel"
+            fg_norm, fg_hov, bg_hov = "#5c7094", "#5c7094", "#122347"
+        enabled = action is not None
         win = tk.Toplevel(root)
         active_menu["win"] = win
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg="#2d5190")
-        body = tk.Frame(win, bg="#122347", padx=S(4), pady=S(4))
+        body = tk.Frame(win, bg="#122347", padx=S(3), pady=S(2))
         body.pack(fill="both", expand=True, padx=1, pady=1)
-        item_w, item_h = S(138), S(36)
+        item_w, item_h = S(96), S(26)
         item = tk.Canvas(body, width=item_w, height=item_h, bg="#122347",
                          highlightthickness=0, bd=0, cursor="hand2" if enabled else "arrow")
         item.pack(fill="x")
-        item._icon = W.make_icon("cancel", 16, "#ff8b94" if enabled else "#5c7094", bg=None)
+        item._icon = W.make_icon(icon_name, 13, fg_norm, bg=None)
         item._hover = False
 
         def draw_item():
             item.delete("all")
             if enabled and item._hover:
-                item.create_rectangle(0, 0, item_w, item_h, fill="#381829", outline="")
-                fg = "#ffb0b8"
-            elif enabled:
-                fg = "#ff8b94"
+                item.create_rectangle(0, 0, item_w, item_h, fill=bg_hov, outline="")
+                fg = fg_hov
             else:
-                fg = "#5c7094"
-            item.create_image(S(18), item_h // 2, image=item._icon)
-            item.create_text(S(36), item_h // 2, text=label, fill=fg, font=font(10, enabled), anchor="w")
+                fg = fg_norm
+            item.create_image(S(14), item_h // 2, image=item._icon)
+            item.create_text(S(28), item_h // 2, text=label, fill=fg, font=font(9, enabled), anchor="w")
 
         def on_click(_e):
-            if enabled:
-                close_menu()
+            if not enabled:
+                return
+            close_menu()
+            if action == "retry":
+                retry_one(f)
+            else:
                 cancel_one(f)
 
         if enabled:
@@ -2088,8 +2197,9 @@ def main():
         win.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         mw, mh = win.winfo_reqwidth(), win.winfo_reqheight()
-        x = min(event.x_root - mw + S(12), sw - mw - S(8))
-        y = min(event.y_root + S(6), sh - mh - S(8))
+        # Sit cleanly to the left of the 3-dot icon, vertically centered on that row
+        x = min(event.x_root - mw - S(6), sw - mw - S(8))
+        y = min(event.y_root - mh // 2, sh - mh - S(8))
         win.geometry(f"+{max(S(8), x)}+{max(S(8), y)}")
         win.bind("<FocusOut>", close_menu)
         win.bind("<Escape>", close_menu)
@@ -2186,6 +2296,9 @@ def main():
                 menu_button.configure(cursor="hand2")
                 menu_button.pack(side="right", padx=(S(4), 0))
                 menu_button.bind("<Button-1>", lambda e, f=f: row_menu(e, f))
+                if f["state"] == "failed" and f.get("path"):
+                    W.Btn(line, "Retry", lambda f=f: retry_one(f), kind="pill_on",
+                          height=26, width=68, size=8, radius=13, icon="refresh").pack(side="right", padx=(S(6), 0))
                 mid = tk.Frame(line, bg=CARD)
                 mid.pack(side="left", fill="x", expand=True)
                 top = tk.Frame(mid, bg=CARD)
@@ -2781,6 +2894,10 @@ def main():
                 else:
                     f["state"] = "cancelled" if was_cancelled else "failed"
         elif kind == "sent":
+            with send_lock:
+                still_alive = send_state["alive"]
+            if still_alive:
+                return False
             for f in xf["files"]:
                 if f["state"] in ("queued", "active"):
                     f["state"] = "cancelled"

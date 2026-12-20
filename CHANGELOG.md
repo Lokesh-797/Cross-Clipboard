@@ -2,6 +2,11 @@
 
 ## 2026-12-20
 
+### Improved (Windows queue append, Retry button, and compact popup menu)
+- [windows/crossclip.py](windows/crossclip.py): Shrunk the row popup menu (`96×26`) and anchored it to the left of the 3-dot button, vertically centered on its own row so it no longer overlaps adjacent files.
+- [windows/crossclip.py](windows/crossclip.py): Updated `Choose Files` to append new files instead of overwriting existing ones (skipping duplicate queued/active paths), and allowed adding new files while a send transfer is already in progress via a thread-safe live `send_queue` (notifying the receiver immediately with `send_queue()`).
+- [windows/crossclip.py](windows/crossclip.py): Added an inline `Retry` pill button (and popup `Retry` action) on failed outgoing files to resend them directly without re-selecting.
+
 ### Fixed (Windows button line, Cancel popup UI, and smooth Wave animation)
 - [windows/crossclip.py](windows/crossclip.py): Removed the half-height Pillow `outline=(255, 255, 255, 45)` highlight in `_pill_photo()` that replaced pixel alpha and drew a dark horizontal line across `Join Device`, `Choose Files`, and `Send`.
 - [windows/crossclip.py](windows/crossclip.py): Replaced the legacy native `tk.Menu` on queue rows with a custom dark-glass rounded floating popup menu (high-contrast crimson hover, no white Windows border), and disabled/muted already-cancelled files (`Cancelled`) as well as finished/failed ones. Also boosted `Cancel all` danger button hover contrast.
