@@ -73,13 +73,35 @@ class CrossFilesActivity : CrossScreen() {
         return Pending(uri, name, size)
     }
 
+    private fun handleChosenUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        if (CrossSync.busy && CrossSync.queueSending) {
+            CrossSync.appendFiles(this, uris) { msg ->
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                if (!isFinishing) refresh()
+            }
+            return
+        }
+        val existing = pending.map { it.uri }.toMutableSet()
+        var added = 0
+        for (uri in uris) {
+            if (existing.add(uri)) {
+                pending.add(describe(uri))
+                added++
+            }
+        }
+        if (CrossSync.busy) Toast.makeText(this, "Wait for receiving to finish before sending", Toast.LENGTH_SHORT).show()
+        else if (added == 0) Toast.makeText(this, "Selected file(s) are already in the queue", Toast.LENGTH_SHORT).show()
+        rebuild()
+    }
+
     private fun takeShared(intent: Intent) {
         val uris = when (intent.action) {
             Intent.ACTION_SEND -> listOfNotNull(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))
             Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) ?: emptyList()
             else -> emptyList()
         }
-        if (uris.isNotEmpty()) { pending.addAll(uris.map { describe(it) }); rebuild() }
+        if (uris.isNotEmpty()) handleChosenUris(uris)
     }
 
     override fun onResume() { super.onResume(); handler.post(ticker) }
@@ -95,9 +117,10 @@ class CrossFilesActivity : CrossScreen() {
             return
         }
         if (requestCode != 5 || resultCode != Activity.RESULT_OK || data == null) return
-        data.clipData?.let { clip -> for (i in 0 until clip.itemCount) pending.add(describe(clip.getItemAt(i).uri)) }
-        data.data?.let { pending.add(describe(it)) }
-        rebuild()
+        val uris = mutableListOf<Uri>()
+        data.clipData?.let { clip -> for (i in 0 until clip.itemCount) uris.add(clip.getItemAt(i).uri) }
+        data.data?.let { uris.add(it) }
+        handleChosenUris(uris)
     }
 
     private fun duration(seconds: Long) = when {
@@ -109,14 +132,55 @@ class CrossFilesActivity : CrossScreen() {
     private fun currentDevice(): CrossSync.Saved? = CrossSync.saved(this).firstOrNull { it.ip == selected }
 
     override fun tabHeader(): View {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(10), 0, dp(4)) }
-        val titleView = label("File transfer", 28f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(8), 0, dp(4))
+        }
+        val leftCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val titleView = label("File transfer", 26f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }
         val chipView = pill("", 0xFF4CD27A.toInt(), 0x3322AA55)
         title = titleView
         chip = chipView
-        box.addView(titleView)
-        box.addView(chipView, LinearLayout.LayoutParams(WRAP_CONTENT_, WRAP_CONTENT_).apply { topMargin = dp(8) })
-        return box
+        leftCol.addView(titleView)
+        leftCol.addView(chipView, LinearLayout.LayoutParams(WRAP_CONTENT_, WRAP_CONTENT_).apply { topMargin = dp(6) })
+        row.addView(leftCol, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f))
+
+        // Compact Save location button in top-right corner
+        val custom = prefs().getString(CrossSync.PREF_SAVE_TREE, null) != null
+        val saveChip = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = glassDrawable(16, 0x221F4B8A, 0x663A82F7)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            isClickable = true
+            isLongClickable = custom
+            addView(icon(R.drawable.ic_cross_folder, 0xFF5EB8FF.toInt(), 16))
+            addView(label(CrossSync.saveFolderName(this@CrossFilesActivity).substringAfterLast('/'), 12f, TEXT).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.MIDDLE
+                maxWidth = dp(108)
+                setPadding(dp(6), 0, 0, 0)
+            })
+            setOnClickListener {
+                startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 6)
+            }
+            if (custom) {
+                setOnLongClickListener {
+                    val menu = PopupMenu(this@CrossFilesActivity, it)
+                    menu.menu.add(0, 1, 0, "Use Downloads/CrossClipboard")
+                    menu.setOnMenuItemClickListener {
+                        prefs().edit().remove(CrossSync.PREF_SAVE_TREE).apply()
+                        rebuild()
+                        true
+                    }
+                    menu.show()
+                    true
+                }
+            }
+        }
+        row.addView(saveChip, LinearLayout.LayoutParams(WRAP_CONTENT_, WRAP_CONTENT_).apply { leftMargin = dp(8) })
+        return row
     }
 
     override fun content() {
@@ -143,29 +207,43 @@ class CrossFilesActivity : CrossScreen() {
             list.addSpaced(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(strip) }, 4)
         }
 
-        // big ring
+        // compact progress ring
         val ringHolder = LinearLayout(this).apply { gravity = Gravity.CENTER }
         val ringView = RingView(this)
         ring = ringView
-        ringHolder.addView(ringView, LinearLayout.LayoutParams(dp(220), dp(220)))
-        list.addSpaced(ringHolder, 10)
-        summary = label("", 17f, TEXT).apply { gravity = Gravity.CENTER }
-        list.addSpaced(summary!!, 8)
-        eta = label("", 13f, SECONDARY).apply { gravity = Gravity.CENTER }
+        ringHolder.addView(ringView, LinearLayout.LayoutParams(dp(156), dp(156)))
+        list.addSpaced(ringHolder, 6)
+        summary = label("", 15f, TEXT).apply { gravity = Gravity.CENTER }
+        list.addSpaced(summary!!, 6)
+        eta = label("", 12f, SECONDARY).apply { gravity = Gravity.CENTER }
         list.addSpaced(eta!!, 2)
 
         // phone <-> other device
         val sending = shownSending
-        val local = iconTile(R.drawable.ic_cross_phone, size = 52)
-        val remote = iconTile(R.drawable.ic_cross_laptop, size = 52)
+        val local = iconTile(R.drawable.ic_cross_phone, size = 44)
+        val remote = iconTile(R.drawable.ic_cross_laptop, size = 44)
         val waveView = WaveView(this)
         wave = waveView
         list.addSpaced(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(if (sending) local else remote)
-            addView(waveView, LinearLayout.LayoutParams(0, dp(56), 1f).apply { setMargins(dp(8), 0, dp(8), 0) })
+            addView(waveView, LinearLayout.LayoutParams(0, dp(44), 1f).apply { setMargins(dp(8), 0, dp(8), 0) })
             addView(if (sending) remote else local)
-        }, 14)
+        }, 10)
+
+        // Choose Files + Send + Cancel all placed just above the Transferring list
+        val buttons = LinearLayout(this)
+        buttons.addView(fancyButton("Choose Files", R.drawable.ic_cross_add) {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"; putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }, 5)
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { rightMargin = dp(6) })
+        val sendView = fancyButton("Send", R.drawable.ic_cross_send) { send(devices) }
+        sendButton = sendView
+        buttons.addView(sendView, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { leftMargin = dp(6) })
+        list.addSpaced(buttons, 10)
+        cancelButton = fancyButton("Cancel all", R.drawable.ic_cross_cancel, danger = true) { CrossSync.cancelAll(); refresh() }
+        list.addSpaced(cancelButton!!, 8)
 
         // the files
         card {
@@ -179,48 +257,6 @@ class CrossFilesActivity : CrossScreen() {
             addSpaced(rows!!, 8)
         }
 
-        // where received files go
-        val custom = prefs().getString(CrossSync.PREF_SAVE_TREE, null) != null
-        list.addSpaced(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = glassDrawable(20)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            addView(iconTile(R.drawable.ic_cross_folder, size = 40, round = false))
-            addView(LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(12), 0, dp(8), 0)
-                addView(label("Save location", 13f, SECONDARY))
-                addView(label(CrossSync.saveFolderName(this@CrossFilesActivity), 15f, TEXT).apply {
-                    maxLines = 1; ellipsize = TextUtils.TruncateAt.MIDDLE
-                })
-                if (custom) addView(label("Use Downloads/CrossClipboard again", 12f, ACCENT).apply {
-                    setPadding(0, dp(4), 0, 0)
-                    setOnClickListener { prefs().edit().remove(CrossSync.PREF_SAVE_TREE).apply(); rebuild() }
-                })
-            }, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f))
-            addView(pill("Change  ›", ACCENT, 0x223A82F7, 14f).apply {
-                setOnClickListener {
-                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 6)
-                }
-            })
-        }, 12)
-
-        // buttons
-        val buttons = LinearLayout(this)
-        buttons.addView(fancyButton("Choose Files", R.drawable.ic_cross_add) {
-            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"; putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            }, 5)
-        }, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { rightMargin = dp(6) })
-        val sendView = fancyButton("Send", R.drawable.ic_cross_send) { send(devices) }
-        sendButton = sendView
-        buttons.addView(sendView, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { leftMargin = dp(6) })
-        list.addSpaced(buttons, 14)
-        cancelButton = fancyButton("Cancel all", R.drawable.ic_cross_cancel, danger = true) { CrossSync.cancelAll(); refresh() }
-        list.addSpaced(cancelButton!!, 10)
-
         list.note("Files are encrypted and sent straight to the other device over your WiFi. Files from your paired devices are saved without asking.")
         list.addView(View(this), LinearLayout.LayoutParams(1, dp(48)))
         refresh()
@@ -229,9 +265,10 @@ class CrossFilesActivity : CrossScreen() {
     private fun send(devices: List<CrossSync.Saved>) {
         val device = devices.firstOrNull { it.ip == selected }
         when {
+            !CrossSync.running -> Toast.makeText(this, "Switch sync on first", Toast.LENGTH_SHORT).show()
             device == null -> Toast.makeText(this, "Choose a device", Toast.LENGTH_SHORT).show()
             pending.isEmpty() -> Toast.makeText(this, "Choose files first", Toast.LENGTH_SHORT).show()
-            CrossSync.busy -> Toast.makeText(this, "A transfer is already running", Toast.LENGTH_SHORT).show()
+            CrossSync.busy && !CrossSync.queueSending -> Toast.makeText(this, "A transfer is already running", Toast.LENGTH_SHORT).show()
             else -> {
                 val files = pending.map { it.uri }
                 pending.clear()

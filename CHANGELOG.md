@@ -2,6 +2,11 @@
 
 ## 2026-12-20
 
+### Improved (Android live append queue & compact File transfer UI)
+- [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt): Added `appendFiles()` and a synchronized `sendQueue` loop in `sendFiles()` so newly picked/shared files during an active send appear live in `Transferring`, are announced to the receiver immediately, and send automatically without waiting or pressing `Send` again (auto-starting a new run if the previous one just finished).
+- [CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt): Wired `handleChosenUris()` to append live while sending and skip duplicate queued/active files; moved `Choose Files`, `Send`, and `Cancel all` directly above the `Transferring` card; shrunk `Save location` into a compact top-right header pill button (tap to change, long-press to reset to default); shrunk `RingView` (`220dp` → `156dp`) and wave/icon sizes for a tighter layout.
+- [CrossWidgets.kt](app/src/main/java/helium314/keyboard/cross/CrossWidgets.kt): Reduced `RingView` stroke (`14dp` → `11dp`) and percentage text size (`54dp` → `36dp`) to match the smaller ring cleanly.
+
 ### Improved (Windows queue append, Retry button, and compact popup menu)
 - [windows/crossclip.py](windows/crossclip.py): Shrunk the row popup menu (`96×26`) and anchored it to the left of the 3-dot button, vertically centered on its own row so it no longer overlaps adjacent files.
 - [windows/crossclip.py](windows/crossclip.py): Updated `Choose Files` to append new files instead of overwriting existing ones (skipping duplicate queued/active paths), and allowed adding new files while a send transfer is already in progress via a thread-safe live `send_queue` (notifying the receiver immediately with `send_queue()`).

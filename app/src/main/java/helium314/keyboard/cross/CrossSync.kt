@@ -79,6 +79,8 @@ object CrossSync {
     private val queueLock = Any()
     private val refusedFiles = HashSet<String>()
     private val streamItems = ConcurrentHashMap<OutputStream, QueueItem>()
+    private val sendQueue = ArrayDeque<Pair<Uri, QueueItem>>()
+    @Volatile private var senderAlive = false
     /** Bytes of the files that are not cancelled. */
     fun queueTotal() = queue.filter { !it.cancelled }.sumOf { it.size }
     fun queueDone() = queue.filter { !it.cancelled }.sumOf { if (it.state == 2) it.size else it.done }
@@ -147,6 +149,7 @@ object CrossSync {
                 item.cancelled = true
                 item.state = 3
                 if (!item.sending) refusedFiles.add(cleanName)
+                else sendQueue.removeAll { it.second === item }
             }
             refreshBusy()
             if (queueSending && queue.none { it.active }) stopAll = true
@@ -161,6 +164,7 @@ object CrossSync {
         val targetIp: String?
         synchronized(queueLock) {
             stopAll = true
+            sendQueue.clear()
             queue.forEach {
                 if (it.state == 1 || it.state == 0) {
                     it.cancelled = true
@@ -498,46 +502,113 @@ object CrossSync {
         return Uri.parse(tree).lastPathSegment?.substringAfter(':')?.ifEmpty { null } ?: "chosen folder"
     }
 
+    private fun readItemInfo(app: Context, uri: Uri): QueueItem {
+        var name = uri.lastPathSegment ?: "file"
+        var size = -1L
+        try {
+            app.contentResolver.query(uri, null, null, null, null)?.use {
+                if (it.moveToFirst()) {
+                    it.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { i -> i >= 0 }?.let { i -> name = it.getString(i) ?: name }
+                    it.getColumnIndex(OpenableColumns.SIZE).takeIf { i -> i >= 0 }?.let { i -> size = it.getLong(i) }
+                }
+            }
+            if (size < 0) size = app.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
+        } catch (e: Exception) { Log.w(TAG, "cannot read file info", e) }
+        return QueueItem(SyncCore.cleanName(name), size.coerceAtLeast(0), true)
+    }
+
+    /** Appends files to the currently running send transfer so they show up live and send automatically. */
+    fun appendFiles(context: Context, uris: List<Uri>, done: (String) -> Unit) {
+        val running = core
+        val app = context.applicationContext
+        if (running == null) { done("Switch sync on first"); return }
+        if (uris.isEmpty()) return
+        Thread {
+            val read = uris.map { it to readItemInfo(app, it) }
+            val added = mutableListOf<Pair<Uri, QueueItem>>()
+            var fallbackDevice: Saved? = null
+            var targetIp = ""
+            synchronized(queueLock) {
+                if (queueSending && senderAlive && !stopAll) {
+                    val existing = queue.filter { it.sending && (it.state == 0 || it.state == 1) }.map { it.name to it.size }.toMutableSet()
+                    for (pair in read) {
+                        val key = pair.second.name to pair.second.size
+                        if (existing.add(key)) {
+                            queue.add(pair.second)
+                            sendQueue.addLast(pair)
+                            added.add(pair)
+                        }
+                    }
+                    targetIp = peerIp() ?: ""
+                } else if (!busy) {
+                    val ip = peerIp() ?: ""
+                    if (ip.isNotEmpty()) fallbackDevice = Saved("active:$ip", queueDevice.ifEmpty { ip }, ip)
+                }
+            }
+            if (added.isNotEmpty()) {
+                if (targetIp.isNotEmpty()) {
+                    running.sendQueue(targetIp, added.map { it.second.name }.toTypedArray(), added.map { it.second.size }.toLongArray())
+                }
+                main.post { onChange?.invoke(); done("Added ${added.size} file(s) to queue") }
+            } else if (fallbackDevice != null) {
+                main.post { sendFiles(app, fallbackDevice!!, uris, done) }
+            } else if (read.isNotEmpty() && senderAlive) {
+                main.post { done("Selected file(s) are already in the queue") }
+            } else {
+                main.post { done("Could not add files to transfer") }
+            }
+        }.start()
+    }
+
     /** Sends the files one after the other to a device. [done] gets a summary on the main thread. */
     fun sendFiles(context: Context, device: Saved, uris: List<Uri>, done: (String) -> Unit) {
         val running = core
         val app = context.applicationContext
         if (running == null) { done("Switch sync on first"); return }
-        if (busy) { done("A transfer is already running"); return }
+        if (busy) {
+            if (queueSending) appendFiles(app, uris, done)
+            else done("A transfer is already running")
+            return
+        }
         stopAll = false
         busy = true
+        senderAlive = true
         Thread {
-            val items = uris.map { uri ->
-                var name = uri.lastPathSegment ?: "file"
-                var size = -1L
-                try {
-                    app.contentResolver.query(uri, null, null, null, null)?.use {
-                        if (it.moveToFirst()) {
-                            it.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { i -> i >= 0 }?.let { i -> name = it.getString(i) }
-                            it.getColumnIndex(OpenableColumns.SIZE).takeIf { i -> i >= 0 }?.let { i -> size = it.getLong(i) }
-                        }
-                    }
-                    if (size < 0) size = app.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
-                } catch (e: Exception) { Log.w(TAG, "cannot read file info", e) }
-                uri to QueueItem(name, size.coerceAtLeast(0), true)
-            }
+            val items = uris.map { it to readItemInfo(app, it) }
             synchronized(queueLock) {
                 queue.clear()
+                sendQueue.clear()
                 refusedFiles.clear()
-                queue.addAll(items.map { it.second })
+                items.forEach {
+                    queue.add(it.second)
+                    sendQueue.addLast(it)
+                }
                 queueSending = true
                 queueDevice = device.name
                 queuePeerIp = device.ip
                 speed = 0
+                senderAlive = true
             }
+            main.post { onChange?.invoke() }
             running.sendQueue(device.ip, items.map { it.second.name }.toTypedArray(), items.map { it.second.size }.toLongArray())
             var sent = 0
-            for ((uri, item) in items) {
+            var attempted = 0
+            while (true) {
+                val next = synchronized(queueLock) {
+                    if (stopAll || sendQueue.isEmpty()) {
+                        senderAlive = false
+                        null
+                    } else {
+                        sendQueue.removeFirst()
+                    }
+                } ?: break
+                val (uri, item) = next
                 if (stopAll || item.cancelled) {
                     item.cancelled = true
                     item.state = 3
                     continue
                 }
+                attempted++
                 item.state = 1
                 try {
                     val stream = app.contentResolver.openInputStream(uri)
@@ -564,10 +635,14 @@ object CrossSync {
                     fileLog.add("Sending ${item.name} failed: ${e.message}")
                 }
             }
-            transfer = ""; transferPercent = -1; transferDetail = ""
-            speed = 0
-            busy = false
-            main.post { done("Sent $sent of ${uris.size} to ${device.name}") }
+            synchronized(queueLock) {
+                senderAlive = false
+                queue.filter { it.state == 0 }.forEach { it.cancelled = true; it.state = 3 }
+                transfer = ""; transferPercent = -1; transferDetail = ""
+                speed = 0
+                busy = false
+            }
+            main.post { done("Sent $sent of $attempted to ${device.name}") }
         }.start()
     }
 

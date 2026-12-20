@@ -31,12 +31,12 @@ class RingView(context: Context) : View(context) {
     var centerText = "0%"
         set(value) { field = value; invalidate() }
     private val density = resources.displayMetrics.density
-    private val stroke = 14f * density
+    private val stroke = 11f * density
     private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = stroke; color = 0x33FFFFFF }
     private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = stroke; strokeCap = Paint.Cap.ROUND }
-    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = stroke * 1.9f; strokeCap = Paint.Cap.ROUND; alpha = 40 }
+    private val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = stroke * 1.8f; strokeCap = Paint.Cap.ROUND; alpha = 40 }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD; textSize = 54f * density
+        color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD; textSize = 36f * density
     }
     private val box = RectF()
 
