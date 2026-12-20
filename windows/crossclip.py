@@ -570,19 +570,28 @@ def tray_image():
 
 
 # ---------------------------------------------------------------- UI theme and widgets
-BG, CARD, CARD2 = "#070d1a", "#0d1a2e", "#14284a"
-BORDER, ACCENT, INDIGO = "#1f5384", "#38c8f5", "#5568f2"
+BG1, BG2 = "#0a0f24", "#0d1330"          # page gradient (top, bottom)
+BG, CARD, CARD2 = "#0b1128", "#0f1a38", "#16264d"
+BORDER, ACCENT, INDIGO = "#24508f", "#2dd4f0", "#6a63f5"
 GREEN, AMBER, RED = "#34d399", "#f5b53a", "#f05252"
-FG, DIM, TRACK, NAVBG = "#f1f5fb", "#8da2bd", "#1a2b45", "#0a1426"
+FG, DIM, TRACK, NAVBG = "#f3f6fc", "#8ea3c2", "#1b2c4e", "#0e1730"
 EMOJI = "Segoe UI Emoji"
 
 
 def font(size, bold=False):
-    return ("Segoe UI", size, "bold") if bold else ("Segoe UI", size)
+    return ("Segoe UI Semibold", size) if bold else ("Segoe UI", size)
+
+
+def mix(c1, c2, t):
+    t = max(0.0, min(1.0, t))
+    a = [int(c1[i:i + 2], 16) for i in (1, 3, 5)]
+    b = [int(c2[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#%02x%02x%02x" % tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
 
 def make_widgets(tk, ttk):
-    """Custom drawn widgets (rounded cards, buttons, toggles, progress ring). tk is passed in so that the module imports without tkinter."""
+    """Custom drawn widgets (rounded cards, gradient buttons, toggles, progress ring). tk is passed in so the module imports without tkinter."""
+    import math
     from types import SimpleNamespace
 
     def round_rect(c, x1, y1, x2, y2, r, **kw):
@@ -591,42 +600,65 @@ def make_widgets(tk, ttk):
                x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1]
         return c.create_polygon(pts, smooth=True, **kw)
 
+    def gradient_round(c, x1, y1, x2, y2, r, c1, c2, tags=""):
+        """A rounded rectangle filled with a left-to-right colour gradient (drawn as thin vertical bands)."""
+        width = max(x2 - x1, 1)
+        r = max(min(r, width / 2, (y2 - y1) / 2), 1)
+        steps = max(int(width / 3), 2)
+        for i in range(steps):
+            xa, xb = x1 + width * i / steps, x1 + width * (i + 1) / steps + 1
+            xm = (xa + xb) / 2
+            if xm < x1 + r:
+                inset = r - math.sqrt(max(r * r - (x1 + r - xm) ** 2, 0))
+            elif xm > x2 - r:
+                inset = r - math.sqrt(max(r * r - (xm - (x2 - r)) ** 2, 0))
+            else:
+                inset = 0
+            color = mix(c1, c2, (xm - x1) / width)
+            c.create_rectangle(xa, y1 + inset, xb, y2 - inset, fill=color, outline=color, tags=tags)
+
     class Card(tk.Canvas):
-        """A rounded 'glass' card. Put the content into .body."""
-        def __init__(self, parent, pad=14, fill=CARD, outline=BORDER, radius=16):
+        """A rounded card. Put the content into .body. fill_height cards take all the space they are given."""
+        def __init__(self, parent, pad=14, fill=CARD, outline=BORDER, radius=18, fill_height=False):
             tk.Canvas.__init__(self, parent, bg=parent["bg"], highlightthickness=0, bd=0, height=20)
-            self.pad, self.fill, self.outline, self.radius = pad, fill, outline, radius
+            self.pad, self.fill, self.outline, self.radius, self.fill_height = pad, fill, outline, radius, fill_height
             self.body = tk.Frame(self, bg=fill)
             self.win = self.create_window(pad, pad, window=self.body, anchor="nw")
             self.bind("<Configure>", self._on_size)
             self.body.bind("<Configure>", self._on_body)
+            if fill_height:
+                self.configure(height=110)
 
         def _on_size(self, e):
-            self.itemconfigure(self.win, width=max(e.width - 2 * self.pad, 1))
+            opts = {"width": max(e.width - 2 * self.pad, 1)}
+            if self.fill_height:
+                opts["height"] = max(e.height - 2 * self.pad, 1)
+            self.itemconfigure(self.win, **opts)
             self.delete("frame")
             round_rect(self, 1, 1, max(e.width - 2, 4), max(e.height - 2, 4), self.radius,
                        fill=self.fill, outline=self.outline, width=1, tags="frame")
             self.tag_lower("frame")
 
         def _on_body(self, e):
+            if self.fill_height:
+                return
             want = self.body.winfo_reqheight() + 2 * self.pad
             if want != self.winfo_reqheight():
                 self.configure(height=want)
 
     class Btn(tk.Canvas):
-        KINDS = {  # fill, text, hover, border
-            "primary": ("#27b5e8", "#04202c", "#52cdf5", None),
-            "indigo": (INDIGO, "#ffffff", "#6b7cf6", None),
-            "ghost": (CARD2, FG, "#1c3560", BORDER),
-            "danger": ("#25101a", "#ff7b7b", "#34141f", "#7f1d2b"),
-            "pill": ("#0f2038", DIM, "#162c4b", BORDER),
-            "pill_on": ("#12406b", FG, "#17517f", ACCENT),
+        KINDS = {  # fill (or gradient start), text, hover (or gradient end), border
+            "grad": (INDIGO, "#ffffff", ACCENT, None),
+            "ghost": (CARD2, FG, "#1d3466", BORDER),
+            "danger": ("#1d1019", "#ff7b7b", "#34141f", "#c53030"),
+            "pill": ("#122244", DIM, "#1a3060", BORDER),
+            "pill_on": ("#173b72", FG, "#1d4a8c", ACCENT),
         }
 
-        def __init__(self, parent, text, command, kind="ghost", height=40, width=100, size=10, radius=12):
+        def __init__(self, parent, text, command, kind="ghost", height=40, width=100, size=10, radius=14):
             tk.Canvas.__init__(self, parent, bg=parent["bg"], highlightthickness=0, bd=0, height=height, width=width, cursor="hand2")
             self.text, self.command, self.kind, self.size, self.radius = text, command, kind, size, radius
-            self.w, self.h, self.hover = width, height, False
+            self.w, self.h, self.hover, self.enabled = width, height, False, True
             self.bind("<Configure>", self._on_size)
             self.bind("<Enter>", lambda e: self._set_hover(True))
             self.bind("<Leave>", lambda e: self._set_hover(False))
@@ -638,11 +670,11 @@ def make_widgets(tk, ttk):
             self.draw()
 
         def _set_hover(self, value):
-            self.hover = value
+            self.hover = value and self.enabled
             self.draw()
 
         def _release(self, e):
-            if 0 <= e.x <= self.w and 0 <= e.y <= self.h and self.command:
+            if self.enabled and 0 <= e.x <= self.w and 0 <= e.y <= self.h and self.command:
                 self.command()
 
         def set_text(self, text):
@@ -650,12 +682,26 @@ def make_widgets(tk, ttk):
                 self.text = text
                 self.draw()
 
+        def set_enabled(self, enabled):
+            if enabled != self.enabled:
+                self.enabled = enabled
+                self.hover = False
+                self.configure(cursor="hand2" if enabled else "arrow")
+                self.draw()
+
         def draw(self):
             self.delete("all")
             fill, fg, hover, border = self.KINDS[self.kind]
-            now = hover if self.hover else fill
-            round_rect(self, 1, 1, max(self.w - 1, 4), max(self.h - 1, 4), self.radius,
-                       fill=now, outline=border or now, width=1)
+            x2, y2 = max(self.w - 1, 4), max(self.h - 1, 4)
+            if not self.enabled:
+                round_rect(self, 1, 1, x2, y2, self.radius, fill="#101a31", outline="#1a2a49", width=1)
+                fg = "#4b5d7e"
+            elif self.kind == "grad":
+                a, b = (mix(fill, hover, 0.15), mix(fill, hover, 1.0)) if self.hover else (fill, hover)
+                gradient_round(self, 1, 1, x2, y2, self.radius, a, b)
+            else:
+                now = hover if self.hover else fill
+                round_rect(self, 1, 1, x2, y2, self.radius, fill=now, outline=border or now, width=1)
             self.create_text(self.w // 2, self.h // 2, text=self.text, fill=fg, font=font(self.size, True))
 
     class Toggle(tk.Canvas):
@@ -667,7 +713,10 @@ def make_widgets(tk, ttk):
 
         def draw(self):
             self.delete("all")
-            round_rect(self, 2, 2, 48, 26, 12, fill=ACCENT if self.value else "#27344d", outline="")
+            if self.value:
+                gradient_round(self, 2, 2, 48, 26, 12, INDIGO, ACCENT)
+            else:
+                round_rect(self, 2, 2, 48, 26, 12, fill="#27344d", outline="")
             x = 36 if self.value else 14
             self.create_oval(x - 10, 4, x + 10, 24, fill="#ffffff", outline="")
 
@@ -682,9 +731,9 @@ def make_widgets(tk, ttk):
             self.command(self.value)
 
     class Bar(tk.Canvas):
-        def __init__(self, parent, color=ACCENT, height=6):
+        def __init__(self, parent, height=6):
             tk.Canvas.__init__(self, parent, bg=parent["bg"], highlightthickness=0, bd=0, height=height)
-            self.color, self.frac, self.w, self.h = color, 0.0, 100, height
+            self.color, self.frac, self.w, self.h = None, 0.0, 100, height
             self.bind("<Configure>", self._on_size)
 
         def _on_size(self, e):
@@ -693,16 +742,19 @@ def make_widgets(tk, ttk):
 
         def set(self, frac, color=None):
             frac = max(0.0, min(1.0, frac))
-            if frac != self.frac or (color and color != self.color):
-                self.frac = frac
-                self.color = color or self.color
+            if frac != self.frac or color != self.color:
+                self.frac, self.color = frac, color
                 self.draw()
 
         def draw(self):
             self.delete("all")
             round_rect(self, 0, 0, self.w, self.h, self.h / 2, fill=TRACK, outline="")
             if self.frac > 0:
-                round_rect(self, 0, 0, max(self.w * self.frac, self.h), self.h, self.h / 2, fill=self.color, outline="")
+                right = max(self.w * self.frac, self.h)
+                if self.color:
+                    round_rect(self, 0, 0, right, self.h, self.h / 2, fill=self.color, outline="")
+                else:
+                    gradient_round(self, 0, 0, right, self.h, self.h / 2, INDIGO, ACCENT)
 
     class Ring(tk.Canvas):
         def __init__(self, parent, size=230):
@@ -710,26 +762,39 @@ def make_widgets(tk, ttk):
             self.size, self.pct = size, -1.0
             self.set(0)
 
+        def resize(self, size):
+            size = int(size)
+            if size != self.size:
+                self.size, self.pct = size, -1.0
+                self.configure(width=size, height=size)
+                self.set(self.shown if hasattr(self, "shown") else 0)
+
         def set(self, pct):
             pct = max(0.0, min(100.0, pct))
+            self.shown = pct
             if int(pct * 10) == int(self.pct * 10):
                 return
             self.pct = pct
             self.delete("all")
-            s, m = self.size, 18
+            s = self.size
+            thick = max(int(s * 0.06), 8)
+            m = thick // 2 + 8
             box = (m, m, s - m, s - m)
-            self.create_oval(m - 8, m - 8, s - m + 8, s - m + 8, outline="#0f2542", width=1)
-            self.create_oval(*box, outline=TRACK, width=14)
-            if pct >= 99.95:
-                self.create_oval(*box, outline=ACCENT, width=14)
-            elif pct > 0:
-                self.create_arc(*box, start=90, extent=-pct * 3.6, style="arc", outline=ACCENT, width=14)
-            self.create_text(s // 2, s // 2, text=f"{int(pct)}%", fill=FG, font=("Segoe UI", 38, "bold"))
+            self.create_oval(m - 6, m - 6, s - m + 6, s - m + 6, outline="#10224a", width=1)
+            self.create_oval(*box, outline=TRACK, width=thick)
+            sweep = pct * 3.6
+            a = 0.0
+            while a < sweep:
+                b = min(a + 4, sweep)
+                self.create_arc(*box, start=90 - a, extent=-(b - a) - (0.6 if b < sweep else 0), style="arc",
+                                outline=mix(INDIGO, ACCENT, a / 360 * 1.2), width=thick)
+                a = b
+            self.create_text(s // 2, s // 2, text=f"{int(pct)}%", fill=FG, font=("Segoe UI Semibold", max(int(s * 0.17), 14)))
 
     class Wave(tk.Canvas):
-        def __init__(self, parent):
-            tk.Canvas.__init__(self, parent, height=84, bg=parent["bg"], highlightthickness=0, bd=0)
-            self.w, self.last = 600, None
+        def __init__(self, parent, width=360):
+            tk.Canvas.__init__(self, parent, height=74, width=width, bg=parent["bg"], highlightthickness=0, bd=0)
+            self.w, self.last = width, None
             self.bind("<Configure>", self._on_size)
 
         def _on_size(self, e):
@@ -738,51 +803,70 @@ def make_widgets(tk, ttk):
                 self.draw(*self.last)
 
         def draw(self, phase, sending, active):
-            import math
             self.last = (phase, sending, active)
             self.delete("all")
-            w, cy, r = self.w, 42, 30
+            w, cy, r = self.w, 37, 27
             icons = ("🖥", "📱") if sending else ("📱", "🖥")
-            for x, icon in ((r + 8, icons[0]), (w - r - 8, icons[1])):
-                self.create_oval(x - r, cy - r, x + r, cy + r, fill=CARD, outline=BORDER)
-                self.create_text(x, cy, text=icon, font=(EMOJI, 18), fill=FG)
-            x0, x1, n = r * 2 + 28, w - r * 2 - 40, 60
-            amp = 15 if active else 2
-            pts = []
+            for x, icon in ((r + 4, icons[0]), (w - r - 4, icons[1])):
+                self.create_oval(x - r, cy - r, x + r, cy + r, fill=CARD, outline=ACCENT if active else BORDER, width=2)
+                self.create_text(x, cy, text=icon, font=(EMOJI, 17), fill=FG)
+            x0, x1, n = r * 2 + 18, w - r * 2 - 30, 64
+            if x1 <= x0:
+                return
+            amp = 14 if active else 2
+            prev = None
             for i in range(n + 1):
                 x = x0 + (x1 - x0) * i / n
-                pts += [x, cy + amp * math.sin(math.pi * i / n) * math.sin(i * 0.45 - phase)]
-            if x1 > x0:
-                self.create_line(*pts, fill=ACCENT if active else TRACK, width=2, smooth=True)
-                self.create_polygon(x1 + 2, cy - 7, x1 + 16, cy, x1 + 2, cy + 7, fill=ACCENT if active else TRACK, outline="")
+                y = cy + amp * math.sin(math.pi * i / n) * math.sin(i * 0.42 - phase)
+                if prev:
+                    self.create_line(prev[0], prev[1], x, y, fill=mix(INDIGO, ACCENT, i / n) if active else TRACK, width=2)
+                prev = (x, y)
+            tip = mix(INDIGO, ACCENT, 1) if active else TRACK
+            self.create_polygon(x1 + 2, cy - 6, x1 + 15, cy, x1 + 2, cy + 6, fill=tip, outline="")
 
-    class NavItem(tk.Canvas):
-        def __init__(self, parent, icon, label, command):
-            tk.Canvas.__init__(self, parent, height=66, bg=NAVBG, highlightthickness=0, bd=0, cursor="hand2")
-            self.icon, self.label, self.command, self.active, self.w = icon, label, command, False, 200
+    class NavBar(tk.Canvas):
+        """Rounded pill navigation with a gradient highlight on the active tab."""
+        def __init__(self, parent, items, command):
+            tk.Canvas.__init__(self, parent, height=72, bg=BG1, highlightthickness=0, bd=0)
+            self.items, self.command, self.active, self.w = items, command, items[0][0], 600
             self.bind("<Configure>", self._on_size)
-            self.bind("<ButtonRelease-1>", lambda e: self.command())
+            self.bind("<ButtonRelease-1>", self._click)
+
+        def _geometry(self):
+            width = min(self.w - 24, 660)
+            return (self.w - width) / 2, width
 
         def _on_size(self, e):
             self.w = e.width
             self.draw()
 
-        def set_active(self, active):
-            self.active = active
+        def _click(self, e):
+            left, width = self._geometry()
+            if left <= e.x <= left + width:
+                index = int((e.x - left) / (width / len(self.items)))
+                self.command(self.items[min(index, len(self.items) - 1)][0])
+
+        def set_active(self, key):
+            self.active = key
             self.draw()
 
         def draw(self):
             self.delete("all")
-            cx = self.w // 2
-            if self.active:
-                round_rect(self, cx - 46, 5, cx + 46, 41, 18, fill="#1b3fa0", outline=ACCENT)
-                self.create_rectangle(cx - 12, 61, cx + 12, 64, fill=ACCENT, outline="")
-            self.create_text(cx, 23, text=self.icon, font=(EMOJI, 15), fill=FG if self.active else DIM)
-            self.create_text(cx, 52, text=self.label, font=font(9, self.active), fill=FG if self.active else DIM)
+            left, width = self._geometry()
+            round_rect(self, left, 6, left + width, 66, 30, fill=NAVBG, outline="#1d3a68", width=1)
+            seg = width / len(self.items)
+            for i, (key, icon, label) in enumerate(self.items):
+                x0 = left + seg * i
+                cx = x0 + seg / 2
+                on = key == self.active
+                if on:
+                    gradient_round(self, x0 + 8, 11, x0 + seg - 8, 61, 25, "#2c3fc4", "#2a86e0")
+                self.create_text(cx, 27, text=icon, font=(EMOJI, 14), fill=FG if on else DIM)
+                self.create_text(cx, 47, text=label, font=font(9, on), fill=FG if on else DIM)
 
     class DigitBoxes(tk.Canvas):
         def __init__(self, parent, focus):
-            tk.Canvas.__init__(self, parent, height=50, bg=parent["bg"], highlightthickness=0, bd=0, cursor="xterm")
+            tk.Canvas.__init__(self, parent, height=46, bg=parent["bg"], highlightthickness=0, bd=0, cursor="xterm")
             self.text, self.focused, self.w = "", False, 300
             self.bind("<Configure>", self._on_size)
             self.bind("<Button-1>", lambda e: focus())
@@ -798,43 +882,67 @@ def make_widgets(tk, ttk):
         def draw(self):
             self.delete("all")
             gap = 6
-            size = max(min((self.w - gap * 5) / 6, 44), 20)
+            size = max(min((self.w - gap * 5) / 6, 40), 18)
             x = (self.w - (size * 6 + gap * 5)) / 2
             for i in range(6):
                 current = self.focused and i == min(len(self.text), 5)
-                round_rect(self, x, 3, x + size, 3 + size, 9, fill="#0a1627", outline=ACCENT if current else BORDER, width=1)
+                round_rect(self, x, 3, x + size, 3 + size, 10, fill="#0a1430", outline=ACCENT if current else BORDER, width=1)
                 if i < len(self.text):
-                    self.create_text(x + size / 2, 3 + size / 2, text=self.text[i], fill=FG, font=("Consolas", 16, "bold"))
+                    self.create_text(x + size / 2, 3 + size / 2, text=self.text[i], fill=FG, font=("Consolas", 15, "bold"))
                 x += size + gap
 
-    class Page(tk.Frame):
-        """A scrollable page whose content column is centred and at most 720 px wide."""
+    class Page(tk.Canvas):
+        """A page on a navy gradient. The content (.body) always fits the window, so nothing scrolls."""
+        def __init__(self, parent, maxw=1000):
+            tk.Canvas.__init__(self, parent, bg=BG1, highlightthickness=0, bd=0)
+            self.maxw, self.size, self.resized = maxw, (0, 0), None
+            self.body = tk.Frame(self, bg=BG)
+            self.win = self.create_window(0, 0, window=self.body, anchor="n")
+            self.bind("<Configure>", self._fit)
+
+        def _fit(self, e):
+            w, h = min(max(e.width - 32, 200), self.maxw), max(e.height - 16, 100)
+            self.delete("bg")
+            steps = max(e.height // 6, 2)
+            for i in range(steps):
+                color = mix(BG1, BG2, i / steps)
+                self.create_rectangle(0, e.height * i // steps, e.width, e.height * (i + 1) // steps + 1,
+                                      fill=color, outline=color, tags="bg")
+            self.tag_lower("bg")
+            self.itemconfigure(self.win, width=w, height=h)
+            self.coords(self.win, e.width // 2, 8)
+            if (w, h) != self.size:
+                self.size = (w, h)
+                if self.resized:
+                    self.resized(w, h)
+
+    class Scroller(tk.Frame):
+        """A list area that scrolls only when it has more rows than space (used inside cards)."""
         def __init__(self, parent):
-            tk.Frame.__init__(self, parent, bg=BG)
-            self.canvas = tk.Canvas(self, bg=BG, highlightthickness=0, bd=0)
+            tk.Frame.__init__(self, parent, bg=parent["bg"])
+            self.canvas = tk.Canvas(self, bg=parent["bg"], highlightthickness=0, bd=0, height=40)
             self.scroll = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview, style="Dark.Vertical.TScrollbar")
             self.canvas.configure(yscrollcommand=self.scroll.set)
             self.scroll.pack(side="right", fill="y")
             self.canvas.pack(side="left", fill="both", expand=True)
-            self.body = tk.Frame(self.canvas, bg=BG)
-            self.win = self.canvas.create_window(0, 0, window=self.body, anchor="n")
+            self.inner = tk.Frame(self.canvas, bg=parent["bg"])
+            self.win = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
             self.canvas.bind("<Configure>", self._fit)
-            self.body.bind("<Configure>", self._region)
+            self.inner.bind("<Configure>", self._region)
 
         def _fit(self, e):
-            self.canvas.itemconfigure(self.win, width=min(max(e.width - 32, 200), 720))
-            self.canvas.coords(self.win, e.width // 2, 0)
+            self.canvas.itemconfigure(self.win, width=e.width)
             self._region(None)
 
         def _region(self, e):
-            self.canvas.configure(scrollregion=(0, 0, max(self.canvas.winfo_width(), 1), self.body.winfo_reqheight() + 16))
+            self.canvas.configure(scrollregion=(0, 0, max(self.canvas.winfo_width(), 1), self.inner.winfo_reqheight()))
 
         def wheel(self, delta):
-            if self.body.winfo_reqheight() + 16 > self.canvas.winfo_height():
+            if self.inner.winfo_reqheight() > self.canvas.winfo_height():
                 self.canvas.yview_scroll(int(-delta / 120) or (-1 if delta > 0 else 1), "units")
 
-    return SimpleNamespace(Card=Card, Btn=Btn, Toggle=Toggle, Bar=Bar, Ring=Ring, Wave=Wave, NavItem=NavItem,
-                           DigitBoxes=DigitBoxes, Page=Page, round_rect=round_rect)
+    return SimpleNamespace(Card=Card, Btn=Btn, Toggle=Toggle, Bar=Bar, Ring=Ring, Wave=Wave, NavBar=NavBar,
+                           DigitBoxes=DigitBoxes, Page=Page, Scroller=Scroller, round_rect=round_rect)
 
 
 def file_icon(file_name):
@@ -852,7 +960,7 @@ def file_icon(file_name):
     return "📎"
 
 
-def shorten(file_name, limit=34):
+def shorten(file_name, limit=30):
     if len(file_name) <= limit:
         return file_name
     base, ext = os.path.splitext(file_name)
@@ -903,21 +1011,23 @@ def main():
     clipboard = WindowsClipboard()
     events = queue.Queue()
     state = {"core": None, "host": None, "pin": new_pin(), "sequence": clipboard.sequence(), "last": None,
-             "visible": True, "target": None, "cancel": False, "page": "sync"}
+             "visible": True, "target": None, "cancel": False, "page": "sync", "skip": set()}
+    refused = set()  # names of incoming files the user cancelled before they started
     host_name = socket.gethostname()
     W = make_widgets(tk, ttk)
 
     root = tk.Tk()
     root.title("Cross Clipboard")
-    root.geometry("760x880")
-    root.minsize(560, 620)
-    root.configure(bg=BG)
+    root.geometry("900x640")
+    root.minsize(720, 560)
+    root.configure(bg=BG1)
     style = ttk.Style()
     style.theme_use("clam")
-    style.configure("Dark.Vertical.TScrollbar", background="#16294a", troughcolor=BG, bordercolor=BG,
-                    arrowcolor=BG, lightcolor="#16294a", darkcolor="#16294a", relief="flat")
+    style.configure("Dark.Vertical.TScrollbar", background="#1c3160", troughcolor=BG, bordercolor=BG,
+                    arrowcolor=BG, lightcolor="#1c3160", darkcolor="#1c3160", relief="flat", width=8)
 
     status = tk.StringVar(value="Starting...")
+    hint = tk.StringVar(value="")  # messages for the File transfer page only
     pin_var = tk.StringVar(value="")
     join_var = tk.StringVar()
     hosts_var = tk.StringVar(value=config["hosts"])
@@ -937,31 +1047,32 @@ def main():
         return tk.Label(parent, **opts)
 
     def chip(parent):
-        return tk.Label(parent, text="", font=font(9, True), padx=10, pady=3, bd=0, highlightthickness=1)
+        return tk.Label(parent, text="", font=font(9, True), padx=12, pady=3, bd=0, highlightthickness=1)
 
     def set_chip(widget, text, kind):
         color, fill = {"ok": (GREEN, "#0d3a30"), "warn": (AMBER, "#3a2c0c"), "off": (DIM, "#13233c")}[kind]
         widget.configure(text=text, fg=color, bg=fill, highlightbackground=color)
 
     def entry_box(parent, var, **kw):
-        return tk.Entry(parent, textvariable=var, bg="#0a1627", fg=FG, insertbackground=FG, relief="flat", font=font(11),
+        return tk.Entry(parent, textvariable=var, bg="#0a1430", fg=FG, insertbackground=FG, relief="flat", font=font(11),
                         highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, **kw)
 
-    def space(parent, h=10):
-        tk.Frame(parent, bg=parent["bg"], height=h).pack(fill="x")
-
     # ------------------------------------------------------------------ transfer model
-    xf = {"mode": None, "peer": "", "files": [], "state": "idle", "speed": 0.0, "phase": 0.0, "paths": [], "end": 0.0}
+    # xf["files"] entries: {name, size, done, state: queued|active|done|failed|cancelled, idx (send only), abort}
+    xf = {"mode": None, "peer": "", "files": [], "state": "idle", "speed": 0.0, "phase": 0.0, "paths": [], "end": 0.0, "touch": 0.0}
+    layout = {"wide": None, "wave": True}
     row_sig = {"v": None}
     target_sig = {"v": None}
     saved_sig = {"v": None}
     rows = []
+    tray = {"icon": None}
 
     def fmt_pin(pin):
         return f"{pin[:3]} {pin[3:]}"
 
     def toast(text):
         status.set(text)
+        hint.set(text)
         if tray["icon"] and not state["visible"]:
             try:
                 tray["icon"].notify(text, "Cross Clipboard")
@@ -983,6 +1094,13 @@ def main():
             config["devices"].append({"id": dev_id, "name": dev_name, "ip": ip, "seen": time.time()})
         save()
 
+    def open_incoming(sender, file_name, size):
+        if file_name in refused:
+            events.put(("rskip", file_name))
+            return None
+        events.put(("rstart", sender, file_name, size))
+        return FileSink(file_name)
+
     def start_core():
         if state["core"]:
             state["core"].stop()
@@ -995,7 +1113,8 @@ def main():
                         on_image=lambda n, m, d: events.put(("image", n, d)),
                         on_peer=lambda i, n, ip: events.put(("peer", i, n, ip)),
                         on_status=lambda s: events.put(("status", s)),
-                        on_file_open=lambda f, n, size: (events.put(("rstart", f, n, size)), FileSink(n))[1],
+                        on_queue=lambda f, items: events.put(("rqueue", f, items)),
+                        on_file_open=open_incoming,
                         on_file_progress=lambda f, n, got, size, speed: events.put(("rprog", f, n, got, size, speed)),
                         on_file_done=lambda f, n, size, ok, sink: events.put(("filedone", f, n, size, ok, sink.path)))
         try:
@@ -1089,34 +1208,34 @@ def main():
         start_core()
         toast("Looking for the device...")
 
-    # ------------------------------------------------------------------ files
+    # ------------------------------------------------------------------ files: choose, send, cancel
     def choose_files():
         from tkinter import filedialog
         if xf["state"] == "active":
-            status.set("A transfer is already running")
+            hint.set("A transfer is already running")
             return
         chosen = filedialog.askopenfilenames(title="Choose files to send")
         if not chosen:
             return
         xf.update(mode="send", state="ready", peer="", speed=0.0, paths=list(chosen), files=[])
-        for p in chosen:
+        for i, p in enumerate(chosen):
             try:
                 size = os.path.getsize(p)
             except OSError:
                 size = 0
-            xf["files"].append({"name": os.path.basename(p), "size": size, "done": 0, "state": "queued"})
-        status.set(f"{len(chosen)} file(s) ready, press Send")
+            xf["files"].append({"name": os.path.basename(p), "size": size, "done": 0, "state": "queued", "idx": i})
+        hint.set(f"{len(chosen)} file(s) ready, press Send")
 
     def send_files():
         core = state["core"]
         if xf["state"] == "active":
-            status.set("A transfer is already running")
+            hint.set("A transfer is already running")
             return
         if xf["state"] != "ready" or not xf["paths"]:
-            status.set("Choose files first")
+            hint.set("Choose files first")
             return
         if not core:
-            status.set("Sync is not running")
+            hint.set("Sync is not running")
             return
         target = state["target"]
         if not target:
@@ -1124,20 +1243,25 @@ def main():
             if len(online) == 1:
                 target = online[0][2]
             else:
-                status.set("Pick the device to send to first")
+                hint.set("Pick the device to send to first")
                 return
         paths = list(xf["paths"])
+        items = [(f["name"], f["size"]) for f in xf["files"]]
         peer = next((n for _, n, ip in core.online() if ip == target), "")
-        xf.update(mode="send", state="active", peer=peer, speed=0.0)
+        xf.update(mode="send", state="active", peer=peer, speed=0.0, touch=time.time())
         for f in xf["files"]:
-            f["state"], f["done"] = "queued", 0
+            f["state"], f["done"], f["abort"] = "queued", 0, False
         state["cancel"] = False
+        state["skip"] = set()
 
         def work():
             sent = 0
+            core.send_queue(target, items)  # the other device shows the whole list straight away
             for idx, p in enumerate(paths):
                 if state["cancel"]:
                     break
+                if idx in state["skip"]:
+                    continue
                 events.put(("sbegin", idx))
                 begin = time.time()
 
@@ -1154,14 +1278,49 @@ def main():
             events.put(("sent", sent, len(paths), state["cancel"]))
         threading.Thread(target=work, daemon=True).start()
 
-    def cancel_transfer():
+    def cancel_all():
         if xf["state"] != "active":
-            status.set("No transfer is running")
             return
         state["cancel"] = True
+        for f in xf["files"]:
+            if f["state"] == "queued":
+                f["state"] = "cancelled"
+                if xf["mode"] == "recv":
+                    refused.add(f["name"])
+            elif f["state"] == "active":
+                f["abort"] = True
         if state["core"]:
             state["core"].cancel_file = True
-        status.set("Cancelling...")
+        hint.set("Cancelling...")
+        finalize_receive()
+
+    def cancel_one(f):
+        if f["state"] == "queued":
+            f["state"] = "cancelled"
+            if xf["mode"] == "recv":
+                refused.add(f["name"])      # refused when its header arrives
+            else:
+                state["skip"].add(f["idx"])
+            finalize_receive()
+        elif f["state"] == "active":
+            f["abort"] = True
+            if state["core"]:
+                state["core"].cancel_file = True   # only this file; the next one carries on
+
+    def finalize_receive():
+        """A receiving session is over when no file is waiting or running."""
+        if xf["mode"] == "recv" and xf["state"] == "active" and not any(f["state"] in ("queued", "active") for f in xf["files"]):
+            xf["state"] = "cancelled" if any(f["state"] == "cancelled" for f in xf["files"]) and not any(f["state"] == "done" for f in xf["files"]) else "done"
+            xf["end"] = time.time()
+
+    def row_menu(event, f):
+        menu = tk.Menu(root, tearoff=0, bg=CARD2, fg=FG, activebackground=INDIGO, activeforeground="#ffffff", bd=0, relief="flat")
+        menu.add_command(label="Cancel", command=lambda f=f: cancel_one(f),
+                         state="normal" if f["state"] in ("queued", "active") else "disabled")
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
 
     def open_received():
         target = save_folder()
@@ -1187,6 +1346,7 @@ def main():
                 return n
         return online[0][1] if online else None
 
+    # ------------------------------------------------------------------ rendering of the transfer page
     def render_transfer():
         files = xf["files"]
         total = sum(f["size"] for f in files)
@@ -1215,15 +1375,24 @@ def main():
         ring.set(pct)
         if active:
             xf["phase"] += 0.7
-        wave.draw(xf["phase"], xf["mode"] != "recv", active)
+        if layout["wave"]:
+            wave.draw(xf["phase"], xf["mode"] != "recv", active)
         name = connected_name()
         set_chip(files_chip, f"●  Connected to {name}" if name else "●  No device connected", "ok" if name else "off")
         folder_var.set(save_folder())
+        send_btn.set_enabled(st == "ready")
+        show_cancel = active and not state["cancel"]   # hidden as soon as it was pressed, and when nothing runs
+        if show_cancel != layout.get("cancel_shown"):
+            layout["cancel_shown"] = show_cancel
+            if show_cancel:
+                cancel_btn.grid()
+            else:
+                cancel_btn.grid_remove()
         render_rows()
         render_targets()
 
     def render_rows():
-        files = xf["files"][-30:]
+        files = xf["files"][-60:]
         sig = tuple((f["name"], f["state"]) for f in files)
         if sig != row_sig["v"]:
             row_sig["v"] = sig
@@ -1235,18 +1404,21 @@ def main():
                 lab(rows_frame, "Nothing here yet.", 10, DIM, bg=CARD).pack(fill="x", pady=6)
             for f in files:
                 line = tk.Frame(rows_frame, bg=CARD)
-                line.pack(fill="x", pady=6)
-                tk.Label(line, text=file_icon(f["name"]), font=(EMOJI, 17), bg=CARD, fg=FG, width=3).pack(side="left")
+                line.pack(fill="x", pady=4)
+                tk.Label(line, text=file_icon(f["name"]), font=(EMOJI, 15), bg="#14284f", fg=FG, width=3, pady=3).pack(side="left", padx=(0, 10))
+                menu_button = tk.Label(line, text="⋮", font=font(15, True), bg=CARD, fg=DIM, cursor="hand2", padx=6)
+                menu_button.pack(side="right")
+                menu_button.bind("<Button-1>", lambda e, f=f: row_menu(e, f))
                 mid = tk.Frame(line, bg=CARD)
                 mid.pack(side="left", fill="x", expand=True)
                 top = tk.Frame(mid, bg=CARD)
                 top.pack(fill="x")
-                lab(top, shorten(f["name"]), 11, FG, True, bg=CARD).pack(side="left")
-                pct_label = lab(top, "", 10, ACCENT, True, bg=CARD, anchor="e")
+                lab(top, shorten(f["name"]), 10, FG, True, bg=CARD).pack(side="left")
+                pct_label = lab(top, "", 9, ACCENT, True, bg=CARD, anchor="e")
                 pct_label.pack(side="right")
                 bottom = tk.Frame(mid, bg=CARD)
                 bottom.pack(fill="x", pady=(2, 0))
-                sub = lab(bottom, "", 9, DIM, bg=CARD)
+                sub = lab(bottom, "", 8, DIM, bg=CARD)
                 sub.pack(side="left")
                 bar = W.Bar(bottom)
                 bar.pack(side="left", fill="x", expand=True, padx=(10, 0))
@@ -1256,7 +1428,7 @@ def main():
             frac = 1.0 if f["state"] == "done" else (f["done"] / f["size"] if f["size"] else 0)
             word = {"queued": "Queued", "active": "In progress", "done": "Completed", "failed": "Failed", "cancelled": "Cancelled"}[f["state"]]
             r["sub"].configure(text=f"{format_size(f['size'])}  ·  {word}")
-            r["bar"].set(frac, RED if f["state"] in ("failed", "cancelled") else ACCENT)
+            r["bar"].set(frac, RED if f["state"] in ("failed", "cancelled") else None)
             r["pct"].configure(
                 text="✔ 100%" if f["state"] == "done" else f"{int(frac * 100)}%" if f["state"] == "active" else "",
                 fg=GREEN if f["state"] == "done" else ACCENT)
@@ -1276,15 +1448,14 @@ def main():
         for child in targets_frame.winfo_children():
             child.destroy()
         if not devs:
-            lab(targets_frame, "No saved devices yet. Pair one on the Clipboard sync page.", 10, DIM, bg=CARD).pack(fill="x")
+            lab(targets_frame, "No saved devices yet. Pair one on the Clipboard sync page.", 9, DIM, bg=CARD).pack(fill="x")
         for d in devs:
             def pick(d=d):
                 state["target"] = d["ip"]
                 target_sig["v"] = None
-            dot = "●" if d["ip"] in online else "○"
-            label = f"{dot}  {d['name']}"
+            label = f"{'●' if d['ip'] in online else '○'}  {d['name']}"
             W.Btn(targets_frame, label, pick, kind="pill_on" if d["ip"] == state["target"] else "pill",
-                  height=34, width=max(len(label) * 8 + 28, 90), size=9, radius=17).pack(side="left", padx=(0, 6), pady=2)
+                  height=30, width=max(len(label) * 8 + 24, 90), size=9, radius=15).pack(side="left", padx=(0, 6))
 
     # ------------------------------------------------------------------ screenshots from Pictures\Screenshots
     shot_dirs = [os.path.join(os.path.expanduser("~"), "Pictures", "Screenshots"),
@@ -1315,109 +1486,154 @@ def main():
                     core.send_image("image/jpeg" if n.lower().endswith((".jpg", ".jpeg")) else "image/png", data)
                     status.set(f"Screenshot sent ({format_size(len(data))})")
 
-    # ------------------------------------------------------------------ pages: layout of the window
+    # ------------------------------------------------------------------ window: pages and the pill navigation
     root.rowconfigure(0, weight=1)
     root.columnconfigure(0, weight=1)
-    holder = tk.Frame(root, bg=BG)
+    holder = tk.Frame(root, bg=BG1)
     holder.grid(row=0, column=0, sticky="nsew")
     holder.rowconfigure(0, weight=1)
     holder.columnconfigure(0, weight=1)
-    nav = tk.Frame(root, bg=NAVBG, highlightthickness=1, highlightbackground="#12294a")
+    pages = {key: W.Page(holder) for key in ("files", "sync", "settings")}
+    for page in pages.values():
+        page.grid(row=0, column=0, sticky="nsew")
+    nav = W.NavBar(root, [("files", "⇄", "File transfer"), ("sync", "📋", "Clipboard sync"), ("settings", "⚙", "Settings")],
+                   lambda key: go(key))
     nav.grid(row=1, column=0, sticky="ew")
-    pages, nav_items = {}, {}
 
     def go(page_name):
         state["page"] = page_name
         pages[page_name].tkraise()
-        for key, item in nav_items.items():
-            item.set_active(key == page_name)
+        nav.set_active(page_name)
 
-    for key, icon, text in (("files", "⇄", "File transfer"), ("sync", "📋", "Clipboard sync"), ("settings", "⚙", "Settings")):
-        pages[key] = W.Page(holder)
-        pages[key].grid(row=0, column=0, sticky="nsew")
-        nav.columnconfigure(len(nav_items), weight=1, uniform="nav")
-        nav_items[key] = W.NavItem(nav, icon, text, lambda k=key: go(k))
-        nav_items[key].grid(row=0, column=len(nav_items) - 1, sticky="ew", padx=6, pady=(4, 2))
-    root.bind_all("<MouseWheel>", lambda e: pages[state["page"]].wheel(e.delta))
+    scrollers = []
+    root.bind_all("<MouseWheel>", lambda e: [s.wheel(e.delta) for s in scrollers if s.winfo_ismapped() and state["page"] in s.pages])
 
-    # ---------------------------------------------------------- page 1: File transfer
+    # ---------------------------------------------------------- page 1: File transfer (two columns when wide)
     b = pages["files"].body
-    space(b, 18)
-    head = tk.Frame(b, bg=BG)
-    head.pack(fill="x")
-    lab(head, size=24, bold=True, var=title_var).pack(anchor="w")
-    files_chip = chip(head)
-    files_chip.pack(anchor="w", pady=(6, 0))
+    b.columnconfigure(0, weight=1, uniform="fc")
+    b.columnconfigure(1, weight=1, uniform="fc")
+    b.rowconfigure(0, weight=1)
+    left = tk.Frame(b, bg=BG)
+    right = tk.Frame(b, bg=BG)
+    left.rowconfigure(0, weight=1)
+    left.columnconfigure(0, weight=1)
+    left_in = tk.Frame(left, bg=BG)
+    left_in.grid(row=0, column=0)
+    title_label = lab(left_in, size=28, bold=True, var=title_var, anchor="center", justify="center")
+    title_label.pack(fill="x")
+    files_chip = chip(left_in)
+    files_chip.pack(pady=(6, 0))
     set_chip(files_chip, "●  No device connected", "off")
-    ring = W.Ring(b, 230)
-    ring.pack(pady=(14, 6))
-    lab(b, size=13, bold=True, var=stat_var, anchor="center", justify="center").pack(fill="x")
-    lab(b, size=10, color=DIM, var=eta_var, anchor="center", justify="center").pack(fill="x", pady=(2, 0))
-    wave = W.Wave(b)
-    wave.pack(fill="x", pady=10)
+    ring = W.Ring(left_in, 230)
+    ring.pack(pady=(10, 4))
+    lab(left_in, size=12, bold=True, var=stat_var, anchor="center", justify="center").pack(fill="x")
+    lab(left_in, size=9, color=DIM, var=eta_var, anchor="center", justify="center").pack(fill="x", pady=(2, 0))
+    wave = W.Wave(left_in)
+    wave.pack(fill="x", pady=(8, 0))
 
-    send_card = W.Card(b)
-    send_card.pack(fill="x", pady=5)
-    lab(send_card.body, "Send to", 11, ACCENT, True, bg=CARD).pack(fill="x", pady=(0, 6))
-    targets_frame = tk.Frame(send_card.body, bg=CARD)
-    targets_frame.pack(fill="x")
+    right.columnconfigure(0, weight=1)
+    right.rowconfigure(1, weight=1)
+    send_card = W.Card(right, pad=10)
+    send_card.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+    send_row = tk.Frame(send_card.body, bg=CARD)
+    send_row.pack(fill="x")
+    lab(send_row, "Send to", 10, ACCENT, True, bg=CARD).pack(side="left", padx=(0, 10))
+    targets_frame = tk.Frame(send_row, bg=CARD)
+    targets_frame.pack(side="left", fill="x", expand=True)
 
-    list_card = W.Card(b)
-    list_card.pack(fill="x", pady=5)
+    list_card = W.Card(right, pad=12, fill_height=True)
+    list_card.grid(row=1, column=0, sticky="nsew", pady=6)
     list_head = tk.Frame(list_card.body, bg=CARD)
     list_head.pack(fill="x")
-    lab(list_head, "Transferring", 13, FG, True, bg=CARD).pack(side="left")
-    count_chip = tk.Label(list_head, text="0 files", font=font(9, True), fg=ACCENT, bg="#12304f", padx=10, pady=2)
+    lab(list_head, "Transferring", 12, FG, True, bg=CARD).pack(side="left")
+    count_chip = tk.Label(list_head, text="0 files", font=font(9, True), fg=ACCENT, bg="#123058", padx=10, pady=1)
     count_chip.pack(side="left", padx=10)
-    rows_frame = tk.Frame(list_card.body, bg=CARD)
-    rows_frame.pack(fill="x", pady=(6, 0))
+    list_scroller = W.Scroller(list_card.body)
+    list_scroller.pages = ("files",)
+    scrollers.append(list_scroller)
+    list_scroller.pack(fill="both", expand=True, pady=(6, 0))
+    rows_frame = list_scroller.inner
 
-    save_card = W.Card(b)
-    save_card.pack(fill="x", pady=5)
+    save_card = W.Card(right, pad=10)
+    save_card.grid(row=2, column=0, sticky="ew", pady=6)
     save_row = tk.Frame(save_card.body, bg=CARD)
     save_row.pack(fill="x")
-    tk.Label(save_row, text="📁", font=(EMOJI, 18), bg=CARD, fg=ACCENT).pack(side="left", padx=(0, 10))
+    tk.Label(save_row, text="📁", font=(EMOJI, 16), bg=CARD, fg=ACCENT).pack(side="left", padx=(0, 10))
+    W.Btn(save_row, "Change  ›", choose_folder, kind="ghost", height=30, width=88, size=9, radius=15).pack(side="right")
     save_text = tk.Frame(save_row, bg=CARD)
     save_text.pack(side="left", fill="x", expand=True)
-    lab(save_text, "Save location", 9, DIM, bg=CARD).pack(fill="x")
-    lab(save_text, size=10, color=FG, var=folder_var, bg=CARD, wraplength=380).pack(fill="x")
-    W.Btn(save_row, "Change  ›", choose_folder, kind="ghost", height=34, width=96, size=9).pack(side="right")
+    lab(save_text, "Save location", 8, DIM, bg=CARD).pack(fill="x")
+    lab(save_text, size=9, color=FG, var=folder_var, bg=CARD, wraplength=260).pack(fill="x")
 
-    buttons = tk.Frame(b, bg=BG)
-    buttons.pack(fill="x", pady=(8, 4))
+    buttons = tk.Frame(right, bg=BG)
+    buttons.grid(row=3, column=0, sticky="ew", pady=6)
     buttons.columnconfigure(0, weight=1, uniform="b")
     buttons.columnconfigure(1, weight=1, uniform="b")
-    W.Btn(buttons, "＋  Choose Files", choose_files, kind="indigo", height=46, size=11, radius=14).grid(row=0, column=0, sticky="ew", padx=(0, 5))
-    W.Btn(buttons, "➤  Send", send_files, kind="primary", height=46, size=11, radius=14).grid(row=0, column=1, sticky="ew", padx=(5, 0))
-    W.Btn(b, "⊗  Cancel Transfer", cancel_transfer, kind="danger", height=44, size=11, radius=14).pack(fill="x", pady=4)
-    lab(b, size=10, color=DIM, var=status, anchor="center", justify="center", wraplength=640).pack(fill="x", pady=(6, 0))
-    W.Btn(b, "Open received files", open_received, kind="ghost", height=36, size=9).pack(pady=(10, 20))
+    W.Btn(buttons, "＋  Choose Files", choose_files, kind="grad", height=42, size=11, radius=21).grid(row=0, column=0, sticky="ew", padx=(0, 5))
+    send_btn = W.Btn(buttons, "➤  Send", send_files, kind="grad", height=42, size=11, radius=21)
+    send_btn.grid(row=0, column=1, sticky="ew", padx=(5, 0))
+    send_btn.set_enabled(False)
+    cancel_btn = W.Btn(right, "⊗  Cancel all", cancel_all, kind="danger", height=40, size=10, radius=20)
+    cancel_btn.grid(row=4, column=0, sticky="ew", pady=(0, 4))
+    cancel_btn.grid_remove()
+    layout["cancel_shown"] = False
+    lab(right, size=9, color=DIM, var=hint, anchor="center", justify="center", wraplength=360).grid(row=5, column=0, sticky="ew")
+
+    def layout_files(w, h):
+        wide = w >= 800
+        if layout["wide"] != wide:
+            layout["wide"] = wide
+            if wide:
+                b.rowconfigure(0, weight=1)
+                b.rowconfigure(1, weight=0)
+                left.grid(row=0, column=0, columnspan=1, sticky="nsew", padx=(0, 10))
+                right.grid(row=0, column=1, columnspan=1, sticky="nsew", padx=(10, 0))
+            else:
+                b.rowconfigure(0, weight=0)
+                b.rowconfigure(1, weight=1)
+                left.grid(row=0, column=0, columnspan=2, sticky="ew", padx=0)
+                right.grid(row=1, column=0, columnspan=2, sticky="nsew", padx=0)
+        if wide:
+            size = max(110, min(h - 250, 270, w // 2 - 50))
+            title_label.configure(font=font(28, True))
+            want_wave = h >= 430
+        else:
+            size = max(80, min(h - 520, 190))
+            title_label.configure(font=font(22, True))
+            want_wave = h >= 700
+        ring.resize(size)
+        if want_wave != layout["wave"]:
+            layout["wave"] = want_wave
+            if want_wave:
+                wave.pack(fill="x", pady=(8, 0))
+            else:
+                wave.pack_forget()
+    pages["files"].resized = layout_files
 
     # ---------------------------------------------------------- page 2: Clipboard sync
     b = pages["sync"].body
-    space(b, 18)
+    b.columnconfigure(0, weight=1)
+    b.rowconfigure(3, weight=1)
     head = tk.Frame(b, bg=BG)
-    head.pack(fill="x")
-    lab(head, "Clipboard sync", 24, FG, True).pack(side="left")
-    W.Btn(head, "⟳", retry, kind="ghost", height=36, width=40, size=13, radius=18).pack(side="right")
+    head.grid(row=0, column=0, sticky="ew", pady=(4, 6))
+    lab(head, "Clipboard sync", 22, FG, True).pack(side="left")
+    W.Btn(head, "⟳", retry, kind="ghost", height=34, width=38, size=13, radius=17).pack(side="right")
 
-    master = W.Card(b)
-    master.pack(fill="x", pady=(12, 6))
+    master = W.Card(b, pad=12)
+    master.grid(row=1, column=0, sticky="ew", pady=4)
     mrow = tk.Frame(master.body, bg=CARD)
     mrow.pack(fill="x")
-    lab(mrow, "Clipboard Sync", 15, FG, True, bg=CARD).pack(side="left")
+    lab(mrow, "Clipboard Sync", 14, FG, True, bg=CARD).pack(side="left")
 
     def on_master(value):
         config["sync_on"] = value
         save()
         start_core() if value else stop_core()
-    master_toggle = W.Toggle(mrow, config["sync_on"], on_master)
-    master_toggle.pack(side="right")
+    W.Toggle(mrow, config["sync_on"], on_master).pack(side="right")
     sync_chip = chip(master.body)
-    sync_chip.pack(fill="x", pady=(10, 8))
-    sync_chip.configure(cursor="hand2", anchor="w", justify="left", wraplength=620)
+    sync_chip.pack(fill="x", pady=(8, 8))
+    sync_chip.configure(cursor="hand2", anchor="w", justify="left", wraplength=640)
     sync_chip.bind("<Button-1>", lambda e: retry())
-    tk.Frame(master.body, bg="#173052", height=1).pack(fill="x", pady=6)
     opts = tk.Frame(master.body, bg=CARD)
     opts.pack(fill="x")
     opts.columnconfigure(0, weight=1, uniform="o")
@@ -1426,12 +1642,12 @@ def main():
     def option(col, icon, title, sub, key):
         cell = tk.Frame(opts, bg=CARD)
         cell.grid(row=0, column=col, sticky="nsew", padx=(0, 8) if col == 0 else (8, 0))
-        tk.Label(cell, text=icon, font=(EMOJI, 15), bg=CARD, fg=DIM).pack(side="left", padx=(0, 8))
+        tk.Label(cell, text=icon, font=(EMOJI, 14), bg=CARD, fg=DIM).pack(side="left", padx=(0, 8))
         text = tk.Frame(cell, bg=CARD)
         text.pack(side="left", fill="x", expand=True)
-        lab(text, title, 10, FG, True, bg=CARD, wraplength=140).pack(fill="x")
+        lab(text, title, 10, FG, True, bg=CARD, wraplength=170).pack(fill="x")
         if sub:
-            lab(text, sub, 8, DIM, bg=CARD, wraplength=140).pack(fill="x")
+            lab(text, sub, 8, DIM, bg=CARD, wraplength=170).pack(fill="x")
 
         def changed(value, key=key):
             config[key] = value
@@ -1441,28 +1657,28 @@ def main():
     option(1, "⛶", "Auto-Sync Screenshots", "Shares new screenshots instantly", "sync_images")
 
     pair_row = tk.Frame(b, bg=BG)
-    pair_row.pack(fill="x", pady=6)
+    pair_row.grid(row=2, column=0, sticky="ew", pady=4)
     pair_row.columnconfigure(0, weight=1, uniform="p")
     pair_row.columnconfigure(1, weight=1, uniform="p")
 
-    pair_card = W.Card(pair_row)
-    pair_card.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
-    lab(pair_card.body, "Your Pairing Code", 12, ACCENT, True, bg=CARD).pack(fill="x")
-    pin_box = W.Card(pair_card.body, pad=6, fill="#0a2036", outline=ACCENT, radius=12)
-    pin_box.pack(fill="x", pady=10)
-    tk.Label(pin_box.body, textvariable=pin_var, font=("Consolas", 26, "bold"), bg="#0a2036", fg=ACCENT).pack(fill="x")
+    pair_card = W.Card(pair_row, pad=12)
+    pair_card.grid(row=0, column=0, sticky="nsew", padx=(0, 5))
+    lab(pair_card.body, "Your Pairing Code", 11, ACCENT, True, bg=CARD).pack(fill="x")
+    pin_box = W.Card(pair_card.body, pad=4, fill="#0a2042", outline=ACCENT, radius=12)
+    pin_box.pack(fill="x", pady=8)
+    tk.Label(pin_box.body, textvariable=pin_var, font=("Consolas", 22, "bold"), bg="#0a2042", fg=ACCENT).pack(fill="x")
     pin_btns = tk.Frame(pair_card.body, bg=CARD)
     pin_btns.pack(fill="x")
     pin_btns.columnconfigure(0, weight=1, uniform="q")
     pin_btns.columnconfigure(1, weight=1, uniform="q")
-    W.Btn(pin_btns, "New code ⟳", new_pairing, kind="ghost", height=34, size=9).grid(row=0, column=0, sticky="ew", padx=(0, 3))
-    W.Btn(pin_btns, "Copy ⧉", copy_pin, kind="ghost", height=34, size=9).grid(row=0, column=1, sticky="ew", padx=(3, 0))
-    lab(pair_card.body, "Enter this code on another device to link instantly.", 9, DIM, bg=CARD, wraplength=230).pack(fill="x", pady=(10, 0))
+    W.Btn(pin_btns, "New code ⟳", new_pairing, kind="ghost", height=32, size=9, radius=16).grid(row=0, column=0, sticky="ew", padx=(0, 3))
+    W.Btn(pin_btns, "Copy ⧉", copy_pin, kind="ghost", height=32, size=9, radius=16).grid(row=0, column=1, sticky="ew", padx=(3, 0))
+    lab(pair_card.body, "Enter this code on another device to link instantly.", 8, DIM, bg=CARD, wraplength=250).pack(fill="x", pady=(8, 0))
 
-    join_card = W.Card(pair_row)
-    join_card.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
-    lab(join_card.body, "Join Another Device", 12, FG, True, bg=CARD).pack(fill="x")
-    lab(join_card.body, "6-digit code of the other device", 9, DIM, bg=CARD).pack(fill="x", pady=(4, 8))
+    join_card = W.Card(pair_row, pad=12)
+    join_card.grid(row=0, column=1, sticky="nsew", padx=(5, 0))
+    lab(join_card.body, "Join Another Device", 11, FG, True, bg=CARD).pack(fill="x")
+    lab(join_card.body, "6-digit code of the other device", 8, DIM, bg=CARD).pack(fill="x", pady=(2, 6))
     focus = {"on": False}
     digits = W.DigitBoxes(join_card.body, lambda: join_entry.focus_set())
     digits.pack(fill="x")
@@ -1480,27 +1696,30 @@ def main():
     join_entry.bind("<FocusOut>", lambda e: (focus.update(on=False), draw_digits()))
     join_entry.bind("<Return>", lambda e: do_join())
     draw_digits()
-    space(join_card.body, 10)
-    W.Btn(join_card.body, "Join Device  →", do_join, kind="primary", height=40, size=10).pack(fill="x", side="bottom")
+    W.Btn(join_card.body, "Join Device  →", do_join, kind="grad", height=36, size=10, radius=18).pack(fill="x", pady=(8, 0))
 
-    saved_card = W.Card(b)
-    saved_card.pack(fill="x", pady=6)
-    lab(saved_card.body, size=13, color=FG, bold=True, var=saved_title, bg=CARD).pack(fill="x", pady=(0, 6))
-    saved_list = tk.Frame(saved_card.body, bg=CARD)
-    saved_list.pack(fill="x")
+    saved_card = W.Card(b, pad=12, fill_height=True)
+    saved_card.grid(row=3, column=0, sticky="nsew", pady=4)
+    lab(saved_card.body, size=12, color=FG, bold=True, var=saved_title, bg=CARD).pack(fill="x", pady=(0, 4))
+    saved_scroller = W.Scroller(saved_card.body)
+    saved_scroller.pages = ("sync",)
+    scrollers.append(saved_scroller)
+    saved_scroller.pack(fill="both", expand=True)
+    saved_list = saved_scroller.inner
 
-    trouble = W.Card(b)
-    trouble.pack(fill="x", pady=6)
+    trouble = W.Card(b, pad=10)
+    trouble.grid(row=4, column=0, sticky="ew", pady=(4, 0))
     t_head = tk.Frame(trouble.body, bg=CARD, cursor="hand2")
     t_head.pack(fill="x")
-    lab(t_head, "Troubleshoot / Connect via IP", 12, FG, True, bg=CARD).pack(side="left")
+    t_title = lab(t_head, "Troubleshoot / Connect via IP", 11, FG, True, bg=CARD)
+    t_title.pack(side="left")
     arrow = tk.Label(t_head, text="⌄", font=font(13, True), bg=CARD, fg=DIM)
     arrow.pack(side="right")
     t_body = tk.Frame(trouble.body, bg=CARD)
-    lab(t_body, f"This PC's IP: {my_ip()}", 10, FG, bg=CARD).pack(fill="x", pady=(10, 2))
-    lab(t_body, "Other device's IP (separate several with spaces)", 9, DIM, bg=CARD).pack(fill="x", pady=(0, 4))
-    entry_box(t_body, hosts_var).pack(fill="x", ipady=6)
-    W.Btn(t_body, "Save IP & Connect", save_ip_and_connect, kind="ghost", height=38, size=10).pack(fill="x", pady=(8, 0))
+    lab(t_body, f"This PC's IP: {my_ip()}", 9, FG, bg=CARD).pack(fill="x", pady=(8, 2))
+    lab(t_body, "Other device's IP (separate several with spaces)", 8, DIM, bg=CARD).pack(fill="x", pady=(0, 4))
+    entry_box(t_body, hosts_var).pack(fill="x", ipady=5)
+    W.Btn(t_body, "Save IP & Connect", save_ip_and_connect, kind="ghost", height=34, size=10, radius=17).pack(fill="x", pady=(8, 0))
     t_open = {"on": False}
 
     def toggle_trouble(_e=None):
@@ -1510,9 +1729,8 @@ def main():
         else:
             t_body.pack_forget()
         arrow.configure(text="⌃" if t_open["on"] else "⌄")
-    for w in (t_head, arrow, t_head.winfo_children()[0]):
+    for w in (t_head, arrow, t_title):
         w.bind("<Button-1>", toggle_trouble)
-    space(b, 20)
 
     def render_saved(online):
         devs = sorted(config["devices"], key=lambda d: d["name"].lower())
@@ -1527,25 +1745,27 @@ def main():
             lab(saved_list, "No saved devices yet. Pair a device with a code above.", 10, DIM, bg=CARD).pack(fill="x", pady=6)
         for d in devs:
             line = tk.Frame(saved_list, bg=CARD)
-            line.pack(fill="x", pady=6)
-            tk.Label(line, text="💻", font=(EMOJI, 17), bg="#14284a", fg=FG, width=3, pady=4).pack(side="left", padx=(0, 10))
+            line.pack(fill="x", pady=4)
+            tk.Label(line, text="💻", font=(EMOJI, 15), bg="#14284f", fg=FG, width=3, pady=3).pack(side="left", padx=(0, 10))
             text = tk.Frame(line, bg=CARD)
             text.pack(side="left", fill="x", expand=True)
-            lab(text, d["name"], 11, FG, True, bg=CARD).pack(fill="x")
+            lab(text, d["name"], 10, FG, True, bg=CARD).pack(fill="x")
             info = tk.Frame(text, bg=CARD)
             info.pack(fill="x")
-            lab(info, d["ip"], 9, DIM, bg=CARD).pack(side="left")
+            lab(info, d["ip"], 8, DIM, bg=CARD).pack(side="left")
             is_on = d["ip"] in online
             tk.Label(info, text="Online" if is_on else "Offline", font=font(8, True), padx=6,
                      fg=GREEN if is_on else "#ff8a8a", bg="#0d3a30" if is_on else "#3a1620").pack(side="left", padx=8)
-            W.Btn(line, "Forget", lambda d=d: forget_device(d), kind="pill", height=32, width=70, size=9, radius=16).pack(side="right", padx=(6, 0))
-            W.Btn(line, "Connect", lambda d=d: connect_device(d), kind="pill", height=32, width=80, size=9, radius=16).pack(side="right")
+            W.Btn(line, "Forget", lambda d=d: forget_device(d), kind="pill", height=30, width=70, size=9, radius=15).pack(side="right", padx=(6, 0))
+            connect = W.Btn(line, "Connect", lambda d=d: connect_device(d), kind="pill", height=30, width=82, size=9, radius=15)
+            connect.pack(side="right")
+            connect.set_enabled(not is_on)  # already connected
 
     def render_chip():
         text = status.get()
-        failed = any(text.startswith(w) for w in ("Could not", "No device", "Connection failed", "Too many", "File", "Sync is off")) or "offline" in text
+        failed = any(text.startswith(w) for w in ("Could not", "No device", "Connection failed", "Too many", "File")) or "offline" in text
         online = bool(state["core"] and state["core"].online())
-        text = text if len(text) <= 70 else text[:67] + "..."
+        text = text if len(text) <= 80 else text[:77] + "..."
         if not config["sync_on"]:
             set_chip(sync_chip, "○  Sync is off", "off")
         elif failed or not state["core"]:
@@ -1557,57 +1777,57 @@ def main():
 
     # ---------------------------------------------------------- page 3: Settings
     b = pages["settings"].body
-    space(b, 18)
-    lab(b, "Settings", 24, FG, True).pack(fill="x")
-    lab(b, "Cross Clipboard keeps running in the tray when you close this window.", 10, DIM).pack(fill="x", pady=(2, 8))
+    b.columnconfigure(0, weight=1)
+    lab(b, "Settings", 22, FG, True).pack(fill="x", pady=(4, 0))
+    lab(b, "Cross Clipboard keeps running in the tray when you close this window.", 9, DIM).pack(fill="x", pady=(2, 6))
 
     def setting(card_body, title, sub, value, command):
         line = tk.Frame(card_body, bg=CARD)
-        line.pack(fill="x", pady=6)
+        line.pack(fill="x", pady=4)
+        toggle = W.Toggle(line, value, command)
+        toggle.pack(side="right")
         text = tk.Frame(line, bg=CARD)
         text.pack(side="left", fill="x", expand=True)
-        lab(text, title, 11, FG, True, bg=CARD).pack(fill="x")
+        lab(text, title, 10, FG, True, bg=CARD).pack(fill="x")
         if sub:
-            lab(text, sub, 9, DIM, bg=CARD, wraplength=440).pack(fill="x")
-        return W.Toggle(line, value, command)
+            lab(text, sub, 8, DIM, bg=CARD, wraplength=520).pack(fill="x")
+        return toggle
 
-    startup_card = W.Card(b)
-    startup_card.pack(fill="x", pady=6)
-    lab(startup_card.body, "Startup", 12, ACCENT, True, bg=CARD).pack(fill="x")
+    startup_card = W.Card(b, pad=12)
+    startup_card.pack(fill="x", pady=4)
+    lab(startup_card.body, "Startup", 11, ACCENT, True, bg=CARD).pack(fill="x")
     setting(startup_card.body, "Start with Windows", "Opens in the tray and connects to your saved devices.",
-            autostart_enabled(), lambda v: set_autostart(v)).pack(side="right")
+            autostart_enabled(), lambda v: set_autostart(v))
 
     def watch_changed(value):
         config["watch_shots"] = value
         save()
-    shot_card = W.Card(b)
-    shot_card.pack(fill="x", pady=6)
-    lab(shot_card.body, "Screenshots", 12, ACCENT, True, bg=CARD).pack(fill="x")
-    setting(shot_card.body, "Send Win+PrtSc screenshots", "Screenshots saved in Pictures\\Screenshots go to your phone.\n"
-            "Win+Shift+S and copied pictures are covered by Auto-Sync Screenshots.", config["watch_shots"], watch_changed).pack(side="right")
+    shot_card = W.Card(b, pad=12)
+    shot_card.pack(fill="x", pady=4)
+    lab(shot_card.body, "Screenshots", 11, ACCENT, True, bg=CARD).pack(fill="x")
+    setting(shot_card.body, "Send Win+PrtSc screenshots",
+            "Screenshots saved in Pictures\\Screenshots go to your phone. Win+Shift+S and copied pictures are covered by Auto-Sync Screenshots.",
+            config["watch_shots"], watch_changed)
 
-    recv_card = W.Card(b)
-    recv_card.pack(fill="x", pady=6)
-    lab(recv_card.body, "Received files", 12, ACCENT, True, bg=CARD).pack(fill="x")
-    lab(recv_card.body, size=10, color=FG, var=folder_var, bg=CARD, wraplength=600).pack(fill="x", pady=(6, 8))
+    recv_card = W.Card(b, pad=12)
+    recv_card.pack(fill="x", pady=4)
+    lab(recv_card.body, "Received files", 11, ACCENT, True, bg=CARD).pack(fill="x")
+    lab(recv_card.body, size=9, color=FG, var=folder_var, bg=CARD, wraplength=600).pack(fill="x", pady=(4, 6))
     recv_btns = tk.Frame(recv_card.body, bg=CARD)
     recv_btns.pack(fill="x")
     recv_btns.columnconfigure(0, weight=1, uniform="r")
     recv_btns.columnconfigure(1, weight=1, uniform="r")
-    W.Btn(recv_btns, "Choose folder...", choose_folder, kind="ghost", height=38, size=10).grid(row=0, column=0, sticky="ew", padx=(0, 4))
-    W.Btn(recv_btns, "Open folder", open_received, kind="ghost", height=38, size=10).grid(row=0, column=1, sticky="ew", padx=(4, 0))
+    W.Btn(recv_btns, "Choose folder...", choose_folder, kind="ghost", height=34, size=10, radius=17).grid(row=0, column=0, sticky="ew", padx=(0, 4))
+    W.Btn(recv_btns, "Open folder", open_received, kind="ghost", height=34, size=10, radius=17).grid(row=0, column=1, sticky="ew", padx=(4, 0))
 
-    about_card = W.Card(b)
-    about_card.pack(fill="x", pady=6)
-    lab(about_card.body, "About", 12, ACCENT, True, bg=CARD).pack(fill="x")
-    lab(about_card.body, f"Cross Clipboard for Windows\nThis PC: {host_name}\nEverything is encrypted and stays on your WiFi.",
-        10, FG, bg=CARD).pack(fill="x", pady=(6, 10))
-    W.Btn(about_card.body, "Quit Cross Clipboard", lambda: events.put(("quit",)), kind="danger", height=38, size=10).pack(fill="x")
-    space(b, 20)
+    about_card = W.Card(b, pad=12)
+    about_card.pack(fill="x", pady=4)
+    lab(about_card.body, "About", 11, ACCENT, True, bg=CARD).pack(fill="x")
+    lab(about_card.body, f"Cross Clipboard for Windows  ·  This PC: {host_name}\nEverything is encrypted and stays on your WiFi.",
+        9, FG, bg=CARD).pack(fill="x", pady=(4, 8))
+    W.Btn(about_card.body, "Quit Cross Clipboard", lambda: events.put(("quit",)), kind="danger", height=34, size=10, radius=17).pack(fill="x")
 
     # ------------------------------------------------------------------ tray, show/hide, main loop
-    tray = {"icon": None}
-
     def show():
         root.deiconify()
         root.lift()
@@ -1643,106 +1863,138 @@ def main():
         root.protocol("WM_DELETE_WINDOW", root.iconify)
 
     def find_file(file_name, states):
-        for f in reversed(xf["files"]):
+        for f in xf["files"]:
             if f["name"] == file_name and f["state"] in states:
                 return f
         return None
 
+    def begin_receiving(sender):
+        """Starts a new receiving list, or keeps adding to the one that is still running."""
+        if not (xf["mode"] == "recv" and xf["state"] == "active"):
+            xf.update(mode="recv", state="active", files=[], paths=[], speed=0.0)
+            refused.clear()
+            state["cancel"] = False
+        xf.update(peer=sender, touch=time.time())
+
+    def handle(event):
+        kind = event[0]
+        if kind == "clip":
+            if config["sync_text"]:
+                state["last"] = event[2].replace("\r\n", "\n")
+                clipboard.set(event[2])
+                state["sequence"] = clipboard.sequence()
+                status.set(f"Copied from {event[1]} ({len(event[2])} characters)")
+        elif kind == "image":
+            if config["sync_images"]:
+                try:
+                    if clipboard.set_image(event[2]):
+                        state["sequence"] = clipboard.sequence()
+                        status.set(f"Screenshot from {event[1]} copied")
+                except Exception as e:
+                    status.set(f"Could not copy the picture: {e}")
+        elif kind == "rqueue":   # the sender announced its whole list
+            begin_receiving(event[1])
+            for n, size in event[2]:
+                n = SyncCore.clean_name(n)
+                if not find_file(n, ("queued", "active")):
+                    xf["files"].append({"name": n, "size": size, "done": 0, "state": "queued"})
+        elif kind == "rstart":
+            begin_receiving(event[1])
+            f = find_file(event[2], ("queued",))
+            if f:
+                f["state"], f["size"] = "active", event[3]
+            else:
+                xf["files"].append({"name": event[2], "size": event[3], "done": 0, "state": "active"})
+        elif kind == "rskip":    # a file the user cancelled arrived and was refused
+            f = find_file(event[1], ("queued",))
+            if f:
+                f["state"] = "cancelled"
+            xf["touch"] = time.time()
+            finalize_receive()
+        elif kind == "rprog":
+            f = find_file(event[2], ("active",))
+            if f:
+                f["done"], f["size"] = event[3], event[4]
+                xf["speed"] = event[5]
+                xf["touch"] = time.time()
+        elif kind == "filedone":
+            f = find_file(event[2], ("active",))
+            if event[4]:
+                if f:
+                    f["state"], f["done"] = "done", f["size"]
+                toast(f"Received {event[2]} ({format_size(event[3])}) from {event[1]}")
+            else:
+                if f:
+                    f["state"] = "cancelled" if (f.get("abort") or state["cancel"]) else "failed"
+                toast(f"Receiving {event[2]} {'cancelled' if f and f['state'] == 'cancelled' else 'failed'}")
+                try:
+                    os.remove(event[5])
+                except OSError:
+                    pass
+            xf["touch"] = time.time()
+            finalize_receive()
+        elif kind == "sbegin":
+            if event[1] < len(xf["files"]):
+                xf["files"][event[1]]["state"] = "active"
+        elif kind == "sprog":
+            if event[1] < len(xf["files"]):
+                xf["files"][event[1]]["done"] = event[2]
+                xf["speed"] = event[4]
+        elif kind == "send_end":
+            if event[1] < len(xf["files"]):
+                f = xf["files"][event[1]]
+                f["state"] = "done" if event[2] else ("cancelled" if (f.get("abort") or state["cancel"] or f["state"] == "cancelled") else "failed")
+                if event[2]:
+                    f["done"] = f["size"]
+        elif kind == "sent":
+            for f in xf["files"]:
+                if f["state"] in ("queued", "active"):
+                    f["state"] = "cancelled"
+            xf.update(state="cancelled" if event[3] else "done", paths=[], end=time.time())
+            toast(f"Sent {event[1]} of {event[2]} file(s)" + (" (cancelled)" if event[3] else ""))
+        elif kind == "peer":
+            save_device(event[1], event[2], event[3])
+        elif kind == "status":
+            status.set(event[1])
+        elif kind == "paired":
+            save_device("pair:" + event[2], event[1], event[2])
+            toast(f"{event[1]} joined")
+            new_pairing()
+        elif kind == "locked":
+            toast("Too many wrong codes, new code created")
+            new_pairing()
+        elif kind == "joined":
+            if event[1]:
+                config["key"] = event[1][0].hex()
+                save_device("pair:" + event[1][2], event[1][1], event[1][2])
+                save()
+                start_core()
+                new_pairing()
+                join_var.set("")
+                toast(f"Connected with {event[1][1]}")
+            else:
+                toast("No device found with this code")
+        elif kind == "probe":
+            toast(f"{event[1]} connected" if event[2] else f"{event[1]} is offline")
+        elif kind == "show":
+            show()
+        elif kind == "quit":
+            quit_app()
+            return True
+        return False
+
     def tick():
         core = state["core"]
         while not events.empty():
-            event = events.get()
-            kind = event[0]
-            if kind == "clip":
-                if config["sync_text"]:
-                    state["last"] = event[2].replace("\r\n", "\n")
-                    clipboard.set(event[2])
-                    state["sequence"] = clipboard.sequence()
-                    status.set(f"Copied from {event[1]} ({len(event[2])} characters)")
-            elif kind == "image":
-                if config["sync_images"]:
-                    try:
-                        if clipboard.set_image(event[2]):
-                            state["sequence"] = clipboard.sequence()
-                            status.set(f"Screenshot from {event[1]} copied")
-                    except Exception as e:
-                        status.set(f"Could not copy the picture: {e}")
-            elif kind == "rstart":
-                if not (xf["mode"] == "recv" and xf["state"] in ("active", "done") and time.time() - xf["end"] < 15):
-                    xf.update(mode="recv", files=[], paths=[], speed=0.0)
-                xf.update(state="active", peer=event[1])
-                state["cancel"] = False
-                xf["files"].append({"name": event[2], "size": event[3], "done": 0, "state": "active"})
-            elif kind == "rprog":
-                f = find_file(event[2], ("active",))
-                if f:
-                    f["done"], f["size"] = event[3], event[4]
-                    xf["speed"] = event[5]
-            elif kind == "filedone":
-                f = find_file(event[2], ("active",))
-                if event[4]:
-                    if f:
-                        f["state"], f["done"] = "done", f["size"]
-                    toast(f"Received {event[2]} ({format_size(event[3])}) from {event[1]}")
-                else:
-                    if f:
-                        f["state"] = "cancelled" if state["cancel"] else "failed"
-                    toast(f"Receiving {event[2]} failed")
-                    try:
-                        os.remove(event[5])
-                    except OSError:
-                        pass
-                xf["end"] = time.time()
-                if xf["mode"] == "recv" and not any(x["state"] == "active" for x in xf["files"]):
-                    xf["state"] = "cancelled" if state["cancel"] else "done"
-            elif kind == "sbegin":
-                if event[1] < len(xf["files"]):
-                    xf["files"][event[1]]["state"] = "active"
-            elif kind == "sprog":
-                if event[1] < len(xf["files"]):
-                    xf["files"][event[1]]["done"] = event[2]
-                    xf["speed"] = event[4]
-            elif kind == "send_end":
-                if event[1] < len(xf["files"]):
-                    f = xf["files"][event[1]]
-                    f["state"] = "done" if event[2] else ("cancelled" if state["cancel"] else "failed")
-                    if event[2]:
-                        f["done"] = f["size"]
-            elif kind == "sent":
-                for f in xf["files"]:
-                    if f["state"] in ("queued", "active"):
-                        f["state"] = "cancelled"
-                xf.update(state="cancelled" if event[3] else "done", paths=[], end=time.time())
-                toast(f"Sent {event[1]} of {event[2]} file(s)" + (" (cancelled)" if event[3] else ""))
-            elif kind == "peer":
-                save_device(event[1], event[2], event[3])
-            elif kind == "status":
-                status.set(event[1])
-            elif kind == "paired":
-                save_device("pair:" + event[2], event[1], event[2])
-                toast(f"{event[1]} joined")
-                new_pairing()
-            elif kind == "locked":
-                toast("Too many wrong codes, new code created")
-                new_pairing()
-            elif kind == "joined":
-                if event[1]:
-                    config["key"] = event[1][0].hex()
-                    save_device("pair:" + event[1][2], event[1][1], event[1][2])
-                    save()
-                    start_core()
-                    new_pairing()
-                    join_var.set("")
-                    toast(f"Connected with {event[1][1]}")
-                else:
-                    toast("No device found with this code")
-            elif kind == "probe":
-                toast(f"{event[1]} connected" if event[2] else f"{event[1]} is offline")
-            elif kind == "show":
-                show()
-            elif kind == "quit":
-                quit_app()
+            if handle(events.get()):
                 return
+        # the sender went away: do not keep waiting for files that never come
+        if (xf["mode"] == "recv" and xf["state"] == "active" and time.time() - xf["touch"] > 25
+                and not any(f["state"] == "active" for f in xf["files"])):
+            for f in xf["files"]:
+                if f["state"] == "queued":
+                    f["state"] = "cancelled"
+            finalize_receive()
         sequence = clipboard.sequence()
         if sequence != state["sequence"]:
             state["sequence"] = sequence
