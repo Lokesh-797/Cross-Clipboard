@@ -47,37 +47,47 @@ public class InteropTest {
                 gotEvents.add("cancel:" + fromId + ":" + fromIp + ":" + (name == null ? "ALL" : name));
             }
         });
-        core.start();
-        String first = got.poll(15, java.util.concurrent.TimeUnit.SECONDS);
-        check(first != null && first.startsWith("from python"), "receive: " + first);
-        String image = got.poll(15, java.util.concurrent.TimeUnit.SECONDS);
-        check("image:image/png:300000".equals(image), "receive image: " + image);
-        core.send("reply: नमस्ते 👋\nline two");
-        byte[] picture = new byte[200000];
-        new java.util.Random(1).nextBytes(picture);
-        core.sendImage("image/png", picture);
-        Thread.sleep(3000);
-        check(paired.get(), "pairing happened");
-        byte[] big = new byte[5_500_000];
-        new java.util.Random(7).nextBytes(big);
-        boolean sentOk = core.sendFile("127.0.0.1", "from-java.bin", big.length, new java.io.ByteArrayInputStream(big), null);
-        check(sentOk, "java sends file");
-        Thread.sleep(500);
-        check(files.get("incoming.bin") != null && java.util.Arrays.equals(files.get("incoming.bin").toByteArray(), pyFile()) && Boolean.TRUE.equals(fileOk.get("incoming.bin")), "java received python file");
-        core.sendQueue("127.0.0.1", new String[]{"jqueued.bin"}, new long[]{5678L});
-        core.sendCancel("127.0.0.1", "jqueued.bin");
-        core.sendCancel("127.0.0.1", null);
-        String evQueue = gotEvents.poll(10, java.util.concurrent.TimeUnit.SECONDS);
-        String evCancel1 = gotEvents.poll(10, java.util.concurrent.TimeUnit.SECONDS);
-        String evCancel2 = gotEvents.poll(10, java.util.concurrent.TimeUnit.SECONDS);
-        check("queue:py-device:127.0.0.1:queued.bin:1234".equals(evQueue), "java received queue: " + evQueue);
-        check("cancel:py-device:127.0.0.1:queued.bin".equals(evCancel1) || "cancel:py-device:127.0.0.1:ALL".equals(evCancel1), "java received cancel 1: " + evCancel1);
-        check("cancel:py-device:127.0.0.1:queued.bin".equals(evCancel2) || "cancel:py-device:127.0.0.1:ALL".equals(evCancel2), "java received cancel 2: " + evCancel2);
-        check(!evCancel1.equals(evCancel2), "java received both cancels");
-        host.stop();
-        core.stop();
-        System.out.println("JAVA OK");
-        System.exit(0);
+        int exitCode = 1;
+        try {
+            core.start();
+            String first = got.poll(15, java.util.concurrent.TimeUnit.SECONDS);
+            check(first != null && first.startsWith("from python"), "receive: " + first);
+            String image = got.poll(15, java.util.concurrent.TimeUnit.SECONDS);
+            check("image:image/png:300000".equals(image), "receive image: " + image);
+            core.send("reply: नमस्ते 👋\nline two");
+            byte[] picture = new byte[200000];
+            new java.util.Random(1).nextBytes(picture);
+            core.sendImage("image/png", picture);
+            Thread.sleep(3000);
+            check(paired.get(), "pairing happened");
+            byte[] big = new byte[5_500_000];
+            new java.util.Random(7).nextBytes(big);
+            boolean sentOk = core.sendFile("127.0.0.1", "from-java.bin", big.length, new java.io.ByteArrayInputStream(big), null);
+            check(sentOk, "java sends file");
+            Thread.sleep(500);
+            check(files.get("incoming.bin") != null && java.util.Arrays.equals(files.get("incoming.bin").toByteArray(), pyFile()) && Boolean.TRUE.equals(fileOk.get("incoming.bin")), "java received python file");
+            core.sendQueue("127.0.0.1", new String[]{"jqueued.bin"}, new long[]{5678L});
+            core.sendCancel("127.0.0.1", "jqueued.bin");
+            core.sendCancel("127.0.0.1", null);
+            // Concurrent TCP receive threads can deliver these 3 events in any order
+            java.util.Set<String> evs = new java.util.HashSet<>();
+            for (int i = 0; i < 3; i++) {
+                String ev = gotEvents.poll(10, java.util.concurrent.TimeUnit.SECONDS);
+                check(ev != null, "missing event #" + (i + 1) + ", got: " + evs);
+                evs.add(ev);
+            }
+            check(evs.contains("queue:py-device:127.0.0.1:queued.bin:1234"), "java received queue: " + evs);
+            check(evs.contains("cancel:py-device:127.0.0.1:queued.bin"), "java received file cancel: " + evs);
+            check(evs.contains("cancel:py-device:127.0.0.1:ALL"), "java received cancel all: " + evs);
+            System.out.println("JAVA OK");
+            exitCode = 0;
+        } catch (Throwable t) {
+            t.printStackTrace();
+        } finally {
+            host.stop();
+            core.stop();
+            System.exit(exitCode);
+        }
     }
     static void check(boolean ok, String what) { if (!ok) throw new AssertionError(what); }
 
