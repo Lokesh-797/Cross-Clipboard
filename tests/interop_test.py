@@ -11,6 +11,7 @@ joined = crossclip.join(pin, "py-device", "PC", ["127.0.0.1"], port + 10, 10)
 assert joined and len(joined[0]) == 32 and joined[1] == "Java phone", joined
 print("PAIRING OK")
 got = queue.Queue()
+got_events = queue.Queue()
 received, done = {}, {}
 
 
@@ -23,7 +24,9 @@ core = crossclip.SyncCore(joined[0], "py-device", "PC", port=port + 1, hosts=[],
                           on_clip=lambda n, t: got.put((n, "text", t)), on_image=lambda n, m, d: got.put((n, "image", d)),
                           on_status=lambda s: print("py status:", s),
                           on_file_open=lambda f, n, size: (received.__setitem__(n, bytearray()) or Sink(received[n])),
-                          on_file_done=lambda f, n, size, ok, sink: done.__setitem__(n, ok))
+                          on_file_done=lambda f, n, size, ok, sink: done.__setitem__(n, ok),
+                          on_queue=lambda f, items: got_events.put(("queue", f, list(items))),
+                          on_cancel=lambda f, n: got_events.put(("cancel", f, n)))
 core.start()
 core.peers["java"] = ("Java phone", "127.0.0.1", port, time.time())
 wrong = crossclip.SyncCore(os.urandom(32), "x", "x", port=port + 2)
@@ -44,4 +47,11 @@ for _ in range(100):
         break
     time.sleep(0.1)
 assert done.get("from-java.bin") is True and len(received["from-java.bin"]) == 5_500_000, done
+core.send_queue("127.0.0.1", [("queued.bin", 1234)])
+core.send_cancel("127.0.0.1", "queued.bin")
+core.send_cancel("127.0.0.1", None)
+evs = [got_events.get(timeout=10) for _ in range(3)]
+assert ("queue", "Java phone", [("jqueued.bin", 5678)]) in evs, evs
+assert ("cancel", "Java phone", "jqueued.bin") in evs, evs
+assert ("cancel", "Java phone", None) in evs, evs
 print("PYTHON OK")

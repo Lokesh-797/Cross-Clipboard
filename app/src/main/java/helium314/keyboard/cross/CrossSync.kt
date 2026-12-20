@@ -40,14 +40,20 @@ object CrossSync {
     const val PREF_SYNC_TEXT = "cross_sync_text"
     fun syncText(context: Context) = context.prefs().getBoolean(PREF_SYNC_TEXT, true)
     private const val PREF_SAVED = "cross_sync_saved"
+    private const val PREF_LAST_IP = "cross_sync_last_ip"
     private const val PREF_DEVICE = "cross_sync_device"
+    private const val KEYSTORE_ALIAS = "cross_clip_master_key"
     private const val SENSITIVE = "android.content.extra.IS_SENSITIVE"
-    private const val MAX_IMAGE = 25 * 1024 * 1024
+    private const val MAX_IMAGE = 12 * 1024 * 1024
 
     class Saved(val id: String, val name: String, val ip: String)
 
     private var core: SyncCore? = null
     private var pairHost: SyncCore.PairHost? = null
+    private val pairLock = Any()
+    @Volatile private var pairingGen = 0
+    @Volatile private var syncGen = 0
+    private val savedLock = Any()
     private var multicastLock: WifiManager.MulticastLock? = null
     private var listener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var lastText: String? = null
@@ -74,6 +80,7 @@ object CrossSync {
     @Volatile var busy = false; private set
     @Volatile var queueSending = true; private set
     @Volatile var queueDevice = ""; private set
+    @Volatile private var queuePeerId = ""
     @Volatile private var queuePeerIp = ""
     @Volatile var speed = 0L; private set
     private val queueLock = Any()
@@ -90,7 +97,8 @@ object CrossSync {
     private var recvTime = 0L
     private var recvBytes = 0L
 
-    private fun peerIp(): String? = queuePeerIp.ifEmpty { core?.peerIpByName(queueDevice) }
+    private fun peerIp(): String? =
+        queuePeerIp.ifEmpty { core?.peerIpById(queuePeerId) ?: core?.peerIpByName(queueDevice) }
 
     private fun refreshBusy() {
         val active = queue.any { it.active }
@@ -117,7 +125,7 @@ object CrossSync {
     }
 
     /** Receiving side: the other device announced the files of a batch. */
-    fun onQueue(from: String, names: Array<String>, sizes: LongArray) {
+    fun onQueue(from: String, names: Array<String>, sizes: LongArray, fromId: String = "", fromIp: String = "") {
         synchronized(queueLock) {
             if (busy && queueSending) return
             if (!busy) {
@@ -125,8 +133,12 @@ object CrossSync {
                 refusedFiles.clear()
                 queueSending = false
                 queueDevice = from
-                queuePeerIp = core?.peerIpByName(from) ?: ""
+                queuePeerId = fromId
+                queuePeerIp = fromIp.ifEmpty { core?.peerIpById(fromId) ?: core?.peerIpByName(from) ?: "" }
                 speed = 0
+            } else if (fromIp.isNotEmpty()) {
+                queuePeerId = fromId
+                queuePeerIp = fromIp
             }
             refuseUntil = 0
             names.forEachIndexed { i, name -> queue.add(QueueItem(SyncCore.cleanName(name), sizes[i], false)) }
@@ -181,7 +193,11 @@ object CrossSync {
         main.post { onChange?.invoke() }
     }
 
-    private fun handleRemoteCancel(from: String, name: String?) {
+    private fun handleRemoteCancel(from: String, name: String?, fromId: String = "", fromIp: String = "") {
+        if (fromIp.isNotEmpty()) {
+            queuePeerId = fromId
+            queuePeerIp = fromIp
+        }
         if (name == null) {
             cancelAll(notify = false)
             return
@@ -213,11 +229,79 @@ object CrossSync {
     fun onlineIps(): Set<String> = core?.peerList()?.map { it.ip }?.toSet() ?: emptySet()
     val running get() = core != null
 
+    private fun ksSecretKey(): javax.crypto.SecretKey? {
+        if (Build.VERSION.SDK_INT < 23) return null
+        return try {
+            val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+            (ks.getKey(KEYSTORE_ALIAS, null) as? javax.crypto.SecretKey) ?: run {
+                val gen = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+                gen.init(
+                    android.security.keystore.KeyGenParameterSpec.Builder(
+                        KEYSTORE_ALIAS,
+                        android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT
+                    )
+                        .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+                        .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+                        .setKeySize(256)
+                        .build()
+                )
+                gen.generateKey()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "keystore unavailable", e)
+            null
+        }
+    }
+
+    private fun storeKey(prefs: android.content.SharedPreferences, rawKey: ByteArray) {
+        val hex = SyncCore.toHex(rawKey)
+        val sk = ksSecretKey()
+        val encoded = if (sk != null) {
+            try {
+                val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, sk)
+                "ks:${SyncCore.toHex(cipher.iv)}:${SyncCore.toHex(cipher.doFinal(rawKey))}"
+            } catch (e: Exception) {
+                hex
+            }
+        } else hex
+        prefs.edit().putString(PREF_KEY, encoded).apply()
+    }
+
     private fun key(context: Context): ByteArray {
         val prefs = context.prefs()
-        prefs.getString(PREF_KEY, null)?.let { return SyncCore.fromHex(it) }
+        val stored = prefs.getString(PREF_KEY, null)
+        if (stored != null) {
+            if (stored.startsWith("ks:")) {
+                val parts = stored.split(':')
+                val sk = ksSecretKey()
+                if (parts.size == 3 && sk != null) {
+                    try {
+                        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                        cipher.init(
+                            javax.crypto.Cipher.DECRYPT_MODE,
+                            sk,
+                            javax.crypto.spec.GCMParameterSpec(128, SyncCore.fromHex(parts[1]))
+                        )
+                        val dec = cipher.doFinal(SyncCore.fromHex(parts[2]))
+                        if (dec.size == 32) return dec
+                    } catch (e: Exception) {
+                        Log.w(TAG, "failed to unwrap stored key", e)
+                    }
+                }
+            } else {
+                return try {
+                    SyncCore.fromHex(stored).also { raw ->
+                        // Transparently migrate legacy plaintext hex into Android Keystore on API 23+
+                        if (Build.VERSION.SDK_INT >= 23 && raw.size == 32) storeKey(prefs, raw)
+                    }
+                } catch (e: Exception) {
+                    SyncCore.newKey().also { storeKey(prefs, it) }
+                }
+            }
+        }
         val created = SyncCore.newKey()
-        prefs.edit().putString(PREF_KEY, SyncCore.toHex(created)).apply()
+        storeKey(prefs, created)
         return created
     }
 
@@ -228,24 +312,56 @@ object CrossSync {
 
     // ---- saved devices ----
 
-    fun saved(context: Context): List<Saved> = (context.prefs().getString(PREF_SAVED, "") ?: "").lines().mapNotNull {
-        val f = it.split('\t')
-        if (f.size == 3) Saved(f[0], f[1], f[2]) else null
+    private fun cleanField(s: String) = s.replace(Regex("[\\t\\r\\n]+"), " ").trim()
+
+    fun saved(context: Context): List<Saved> = synchronized(savedLock) {
+        (context.prefs().getString(PREF_SAVED, "") ?: "").lines().mapNotNull {
+            val f = it.split('\t')
+            if (f.size == 3) Saved(f[0], f[1], f[2]) else null
+        }
+    }
+
+    fun lastConnectedIp(context: Context): String = context.prefs().getString(PREF_LAST_IP, "") ?: ""
+
+    private fun markLastIp(context: Context, ip: String) {
+        val clean = cleanField(ip)
+        if (clean.isNotEmpty()) context.prefs().edit().putString(PREF_LAST_IP, clean).apply()
     }
 
     private fun writeSaved(context: Context, list: List<Saved>) =
-        context.prefs().edit().putString(PREF_SAVED, list.joinToString("\n") { "${it.id}\t${it.name}\t${it.ip}" }).apply()
+        context.prefs().edit().putString(PREF_SAVED, list.joinToString("\n") {
+            "${cleanField(it.id)}\t${cleanField(it.name)}\t${cleanField(it.ip)}"
+        }).apply()
 
-    private fun saveDevice(context: Context, id: String, name: String, ip: String) {
-        val list = saved(context).filter { it.id != id && it.ip != ip } + Saved(id, name, ip)
+    private fun saveDevice(context: Context, id: String, name: String, ip: String) = synchronized(savedLock) {
+        val cid = cleanField(id)
+        val cname = cleanField(name).ifEmpty { "Device" }
+        val cip = cleanField(ip)
+        val current = (context.prefs().getString(PREF_SAVED, "") ?: "").lines().mapNotNull {
+            val f = it.split('\t')
+            if (f.size == 3) Saved(f[0], f[1], f[2]) else null
+        }
+        val list = current.filter { it.id != cid && it.ip != cip } + Saved(cid, cname, cip)
         writeSaved(context, list.sortedBy { it.name })
+        markLastIp(context, cip)
     }
 
-    fun forget(context: Context, device: Saved) = writeSaved(context, saved(context).filter { it.id != device.id })
+    fun forget(context: Context, device: Saved) = synchronized(savedLock) {
+        val current = (context.prefs().getString(PREF_SAVED, "") ?: "").lines().mapNotNull {
+            val f = it.split('\t')
+            if (f.size == 3) Saved(f[0], f[1], f[2]) else null
+        }
+        writeSaved(context, current.filter { it.id != device.id })
+        if (lastConnectedIp(context) == device.ip) context.prefs().edit().remove(PREF_LAST_IP).apply()
+    }
 
-    private fun hosts(context: Context): List<String> =
-        ((context.prefs().getString(PREF_HOSTS, "") ?: "").split(Regex("[\\s,]+")) + saved(context).map { it.ip })
-            .filter { it.isNotEmpty() }.distinct()
+    /** Prioritizes the last connected device first for fast background auto-connect. */
+    private fun hosts(context: Context): List<String> {
+        val last = lastConnectedIp(context)
+        val manual = (context.prefs().getString(PREF_HOSTS, "") ?: "").split(Regex("[\\s,]+"))
+        val savedIps = saved(context).map { it.ip }
+        return (listOf(last) + manual + savedIps).filter { it.isNotEmpty() }.distinct()
+    }
 
     fun localAddresses(): List<String> = try {
         NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
@@ -255,23 +371,45 @@ object CrossSync {
 
     // ---- pairing ----
 
-    /** While the sync screen is open this phone shows a PIN and lets other devices join. */
+    /** While the sync screen is open this phone shows a 6-digit PIN and lets other devices join. */
     fun startPairing(context: Context, done: () -> Unit) {
-        stopPairing()
+        val gen: Int
+        val currentPin = SyncCore.newPin()
+        synchronized(pairLock) {
+            pairingGen++
+            gen = pairingGen
+            pairHost?.stop()
+            pairHost = null
+            pin = currentPin
+        }
         val app = context.applicationContext
-        pin = SyncCore.newPin()
         Thread {
             try {
-                val host = SyncCore.PairHost(pin, key(app), deviceId(app), Build.MODEL, SyncCore.PORT, SyncCore.PAIR_PORT,
+                val host = SyncCore.PairHost(currentPin, key(app), deviceId(app), Build.MODEL, SyncCore.PORT, SyncCore.PAIR_PORT,
                     object : SyncCore.PairListener {
                         override fun onPaired(name: String, ip: String) {
                             saveDevice(app, "pair:$ip", name, ip)
                             main.post { status = "$name joined"; done() }
                         }
-                        override fun onLocked() { main.post { startPairing(app, done); done() } }
+                        override fun onLocked() {
+                            main.post {
+                                // Only regenerate PIN if the pairing screen is still active
+                                val stillOpen = synchronized(pairLock) { gen == pairingGen }
+                                if (stillOpen) {
+                                    startPairing(app, done)
+                                    done()
+                                }
+                            }
+                        }
                     })
-                host.start()
-                pairHost = host
+                synchronized(pairLock) {
+                    if (gen != pairingGen) {
+                        host.stop()
+                        return@Thread
+                    }
+                    host.start()
+                    pairHost = host
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "pairing not available", e)
             }
@@ -279,9 +417,12 @@ object CrossSync {
     }
 
     fun stopPairing() {
-        pairHost?.stop()
-        pairHost = null
-        pin = ""
+        synchronized(pairLock) {
+            pairingGen++
+            pairHost?.stop()
+            pairHost = null
+            pin = ""
+        }
     }
 
     /** Enters the group of another device. Result is delivered on the main thread. */
@@ -293,7 +434,8 @@ object CrossSync {
                 main.post {
                     if (joined == null) result(null)
                     else {
-                        app.prefs().edit().putString(PREF_KEY, SyncCore.toHex(joined.key)).putBoolean(PREF_ENABLED, true).apply()
+                        storeKey(app.prefs(), joined.key)
+                        app.prefs().edit().putBoolean(PREF_ENABLED, true).apply()
                         saveDevice(app, "pair:${joined.ip}", joined.name, joined.ip)
                         restart(app)
                         result(joined.name)
@@ -321,6 +463,7 @@ object CrossSync {
     fun restart(context: Context) {
         val app = context.applicationContext
         stop(app)
+        val gen = ++syncGen
         val prefs = app.prefs()
         if (!prefs.getBoolean(PREF_ENABLED, false)) return
         val groupKey = key(app)
@@ -338,8 +481,14 @@ object CrossSync {
                         Log.i(TAG, message)
                     }
                     override fun openFile(from: String, name: String, size: Long): OutputStream? = openIncoming(app, from, name, size)
+                    override fun openFile(fromId: String, fromName: String, fromIp: String, name: String, size: Long): OutputStream? =
+                        openIncoming(app, fromName, name, size, fromId, fromIp)
                     override fun onQueue(fromName: String, names: Array<String>, sizes: LongArray) = this@CrossSync.onQueue(fromName, names, sizes)
+                    override fun onQueue(fromId: String, fromName: String, fromIp: String, names: Array<String>, sizes: LongArray) =
+                        this@CrossSync.onQueue(fromName, names, sizes, fromId, fromIp)
                     override fun onCancel(fromName: String, name: String?) = handleRemoteCancel(fromName, name)
+                    override fun onCancel(fromId: String, fromName: String, fromIp: String, name: String?) =
+                        handleRemoteCancel(fromName, name, fromId, fromIp)
                     override fun fileProgress(fromName: String, name: String, got: Long, size: Long, stream: OutputStream) {
                         val active = streamItems[stream] ?: return
                         if (active.cancelled || active.state != 1) return
@@ -358,16 +507,20 @@ object CrossSync {
                         finishIncoming(app, from, name, size, ok, stream)
                 })
                 started.start()
-                main.post { attach(app, started) }
+                main.post { attach(app, started, gen) }
             } catch (e: Exception) {
-                status = "Could not start: ${e.message}"
+                if (gen == syncGen) status = "Could not start: ${e.message}"
                 Log.w(TAG, "could not start sync", e)
             }
         }.start()
     }
 
-    private fun attach(context: Context, started: SyncCore) {
-        stop(context) // in case restart was called twice
+    private fun attach(context: Context, started: SyncCore, gen: Int) {
+        if (gen != syncGen || !context.prefs().getBoolean(PREF_ENABLED, false)) {
+            started.stop()
+            return
+        }
+        stop(context, bumpGen = false)
         core = started
         status = "Searching for devices"
         val wifi = context.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -379,7 +532,10 @@ object CrossSync {
     }
 
     @JvmStatic
-    fun stop(context: Context) {
+    fun stop(context: Context) = stop(context, bumpGen = true)
+
+    private fun stop(context: Context, bumpGen: Boolean) {
+        if (bumpGen) syncGen++
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         listener?.let { clipboard.removePrimaryClipChangedListener(it) }
         listener = null
@@ -392,11 +548,12 @@ object CrossSync {
 
     // ---- files ----
 
-    private fun openIncoming(context: Context, from: String, name: String, size: Long): OutputStream? {
+    private fun openIncoming(context: Context, from: String, name: String, size: Long, fromId: String = "", fromIp: String = ""): OutputStream? {
         val clean = SyncCore.cleanName(name)
         val current: QueueItem
         synchronized(queueLock) {
-            val waiting = queue.firstOrNull { !it.sending && it.state == 0 && it.name == clean }
+            val waiting = queue.firstOrNull { !it.sending && it.state == 0 && it.name == clean && it.size == size }
+                ?: queue.firstOrNull { !it.sending && it.state == 0 && it.name == clean }
             if (waiting != null && waiting.cancelled) { // the user skipped this one
                 waiting.state = 3
                 refreshBusy()
@@ -412,10 +569,14 @@ object CrossSync {
                 busy = true
                 queueSending = false
                 queueDevice = from
-                queuePeerIp = core?.peerIpByName(from) ?: ""
+                queuePeerId = fromId
+                queuePeerIp = fromIp.ifEmpty { core?.peerIpById(fromId) ?: core?.peerIpByName(from) ?: "" }
                 speed = 0
+            } else if (fromIp.isNotEmpty()) {
+                queuePeerId = fromId
+                queuePeerIp = fromIp
             } else if (queuePeerIp.isEmpty()) {
-                queuePeerIp = core?.peerIpByName(from) ?: ""
+                queuePeerIp = core?.peerIpById(queuePeerId) ?: core?.peerIpByName(from) ?: ""
             }
             current = waiting ?: QueueItem(clean, size, false).also { queue.add(it) }
             current.state = 1
@@ -439,7 +600,7 @@ object CrossSync {
                 Incoming(uri, null, java.io.BufferedOutputStream(context.contentResolver.openOutputStream(uri)!!, 1 shl 20), current)
             } else {
                 val folder = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "CrossClipboard").apply { mkdirs() }
-                val file = File(folder, clean)
+                val file = File(folder, "$clean.part")
                 Incoming(null, file, java.io.BufferedOutputStream(file.outputStream(), 1 shl 20), current)
             }
             synchronized(incoming) { incoming[item.stream] = item }
@@ -472,8 +633,22 @@ object CrossSync {
             } else if (item.uri != null) {
                 if (actuallyOk) context.contentResolver.update(item.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                 else context.contentResolver.delete(item.uri, null, null)
-            } else if (!actuallyOk) item.file?.delete()
+            } else if (item.file != null) {
+                if (actuallyOk && item.file.name.endsWith(".part")) {
+                    var target = File(item.file.parentFile, item.file.name.removeSuffix(".part"))
+                    if (target.exists()) {
+                        val base = target.nameWithoutExtension
+                        val ext = target.extension.let { if (it.isEmpty()) "" else ".$it" }
+                        var n = 1
+                        while (target.exists()) target = File(item.file.parentFile, "$base (${n++})$ext")
+                    }
+                    item.file.renameTo(target)
+                } else if (!actuallyOk) {
+                    item.file.delete()
+                }
+            }
         } catch (e: Exception) { Log.w(TAG, "could not finish file", e) }
+        if (actuallyOk && queuePeerIp.isNotEmpty()) markLastIp(context, queuePeerIp)
         synchronized(queueLock) {
             finished.state = if (actuallyOk) 2 else 3
             if (actuallyOk) finished.done = finished.size
@@ -491,7 +666,8 @@ object CrossSync {
     fun formatSize(bytes: Long): String = when {
         bytes >= 1L shl 30 -> "%.1f GB".format(bytes / 1073741824.0)
         bytes >= 1L shl 20 -> "%.1f MB".format(bytes / 1048576.0)
-        else -> "%d KB".format(bytes / 1024)
+        bytes >= 1024L -> "%d KB".format(bytes / 1024)
+        else -> "%d B".format(bytes.coerceAtLeast(0))
     }
 
     /** Same as [cancelAll]. */
@@ -626,7 +802,7 @@ object CrossSync {
                         }
                         val actuallyOk = ok && !item.cancelled && !stopAll
                         item.state = if (actuallyOk) 2 else 3
-                        if (actuallyOk) { item.done = item.size; sent++ }
+                        if (actuallyOk) { item.done = item.size; sent++; markLastIp(app, device.ip) }
                         else if (stopAll) item.cancelled = true
                         fileLog.add(if (actuallyOk) "Sent ${item.name} (${formatSize(item.size)}) to ${device.name}" else if (item.cancelled) "Sending ${item.name} cancelled" else "Sending ${item.name} to ${device.name} failed")
                     }
@@ -661,8 +837,21 @@ object CrossSync {
             if (mime.startsWith("image/") && uri != null) {
                 Thread {
                     try {
-                        val data = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return@Thread
-                        if (data.isEmpty() || data.size > MAX_IMAGE) { status = "Picture too big to share"; return@Thread }
+                        val data = context.contentResolver.openInputStream(uri)?.use { stream ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0
+                            while (true) {
+                                val n = stream.read(buf)
+                                if (n < 0) break
+                                total += n
+                                if (total > MAX_IMAGE) return@use null
+                                out.write(buf, 0, n)
+                            }
+                            out.toByteArray()
+                        }
+                        if (data == null) { status = "Picture too big to share"; return@Thread }
+                        if (data.isEmpty()) return@Thread
                         val hash = sha(data)
                         if (hash == lastImage) return@Thread
                         lastImage = hash

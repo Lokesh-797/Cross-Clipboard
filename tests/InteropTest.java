@@ -20,6 +20,7 @@ public class InteropTest {
         check(again.suggest("kar", "r", 3).equals(Collections.singletonList("rahe")), "reload");
 
         java.util.concurrent.LinkedBlockingQueue<String> got = new java.util.concurrent.LinkedBlockingQueue<>();
+        java.util.concurrent.LinkedBlockingQueue<String> gotEvents = new java.util.concurrent.LinkedBlockingQueue<>();
         int port = Integer.parseInt(args[1]);
         java.util.Map<String, java.io.ByteArrayOutputStream> files = new java.util.concurrent.ConcurrentHashMap<>();
         java.util.Map<String, Boolean> fileOk = new java.util.concurrent.ConcurrentHashMap<>();
@@ -39,6 +40,12 @@ public class InteropTest {
             public java.io.OutputStream openFile(String from, String name, long size) { files.put(name, new java.io.ByteArrayOutputStream()); return files.get(name); }
             public void fileDone(String from, String name, long size, boolean ok, java.io.OutputStream s) { fileOk.put(name, ok); }
             public void onStatus(String s) { System.out.println("java status: " + s); }
+            public void onQueue(String fromId, String fromName, String fromIp, String[] names, long[] sizes) {
+                if (names.length == 1) gotEvents.add("queue:" + fromId + ":" + fromIp + ":" + names[0] + ":" + sizes[0]);
+            }
+            public void onCancel(String fromId, String fromName, String fromIp, String name) {
+                gotEvents.add("cancel:" + fromId + ":" + fromIp + ":" + (name == null ? "ALL" : name));
+            }
         });
         core.start();
         String first = got.poll(15, java.util.concurrent.TimeUnit.SECONDS);
@@ -57,6 +64,16 @@ public class InteropTest {
         check(sentOk, "java sends file");
         Thread.sleep(500);
         check(files.get("incoming.bin") != null && java.util.Arrays.equals(files.get("incoming.bin").toByteArray(), pyFile()) && Boolean.TRUE.equals(fileOk.get("incoming.bin")), "java received python file");
+        core.sendQueue("127.0.0.1", new String[]{"jqueued.bin"}, new long[]{5678L});
+        core.sendCancel("127.0.0.1", "jqueued.bin");
+        core.sendCancel("127.0.0.1", null);
+        String evQueue = gotEvents.poll(10, java.util.concurrent.TimeUnit.SECONDS);
+        String evCancel1 = gotEvents.poll(10, java.util.concurrent.TimeUnit.SECONDS);
+        String evCancel2 = gotEvents.poll(10, java.util.concurrent.TimeUnit.SECONDS);
+        check("queue:py-device:127.0.0.1:queued.bin:1234".equals(evQueue), "java received queue: " + evQueue);
+        check("cancel:py-device:127.0.0.1:queued.bin".equals(evCancel1) || "cancel:py-device:127.0.0.1:ALL".equals(evCancel1), "java received cancel 1: " + evCancel1);
+        check("cancel:py-device:127.0.0.1:queued.bin".equals(evCancel2) || "cancel:py-device:127.0.0.1:ALL".equals(evCancel2), "java received cancel 2: " + evCancel2);
+        check(!evCancel1.equals(evCancel2), "java received both cancels");
         host.stop();
         core.stop();
         System.out.println("JAVA OK");

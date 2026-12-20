@@ -72,7 +72,7 @@ def broadcast_targets(hosts):
 
 
 class PairHost:
-    """Answers pairing requests for one PIN, locks after 5 wrong tries."""
+    """Answers pairing requests for one 6-digit PIN with per-IP cooldown and sliding-window lock."""
     def __init__(self, pin, group_key, device, name, sync_port=PORT, pair_port=PAIR_PORT, on_paired=print, on_locked=print):
         self.pin, self.group_key, self.device, self.name = pin_key(pin), group_key, device, name
         self.sync_port, self.pair_port, self.on_paired, self.on_locked = sync_port, pair_port, on_paired, on_locked
@@ -87,10 +87,16 @@ class PairHost:
 
     def stop(self):
         self.running = False
-        self.sock.close()
+        sock = getattr(self, "sock", None)
+        if sock is not None:
+            try:
+                sock.close()
+            except OSError:
+                pass
 
     def _loop(self):
-        failures = 0
+        last_fail_by_ip = {}
+        fail_times = []
         while self.running:
             try:
                 packet, addr = self.sock.recvfrom(2048)
@@ -98,18 +104,28 @@ class PairHost:
                 continue
             except OSError:
                 return
+            if len(packet) <= 28:  # ignore tiny stray UDP noise
+                continue
+            now = time.time()
+            ip = addr[0]
             msg = unseal(self.pin, packet)
             if not msg or msg[0] != PAIR_REQ or not fresh(msg[1]):
-                failures += 1
-                if failures >= 5:
+                prev = last_fail_by_ip.get(ip, 0.0)
+                last_fail_by_ip[ip] = now
+                if now - prev < 0.35:  # per-IP cooldown
+                    continue
+                fail_times = [t for t in fail_times if now - t <= 60.0]
+                fail_times.append(now)
+                if len(fail_times) >= 12:
                     self.stop()
                     self.on_locked()
                 continue
+            last_fail_by_ip.pop(ip, None)
             try:
                 self.sock.sendto(seal(self.pin, PAIR_OK, self.device, self.name, self.sync_port, "", self.group_key), addr)
             except OSError:
                 continue
-            self.on_paired(msg[4], addr[0])
+            self.on_paired(msg[4], ip)
 
 
 def join(pin, device, name, hosts=(), pair_port=PAIR_PORT, timeout=12):
@@ -160,10 +176,11 @@ class SyncCore:
     def peer_ip_by_name(self, name):
         if not name:
             return None
-        for n, ip, _, _ in list(self.peers.values()):
-            if n == name:
-                return ip
-        return None
+        best_ip, best_seen = None, -1.0
+        for n, ip, _, seen in list(self.peers.values()):
+            if n == name and seen > best_seen:
+                best_ip, best_seen = ip, seen
+        return best_ip
 
     @staticmethod
     def _abort_tx(tx):
@@ -389,6 +406,11 @@ class SyncCore:
                 except OSError:
                     pass
                 final_ok = ok and not (tx and tx["cancelled"])
+                if final_ok and hasattr(sink, "commit"):
+                    try:
+                        sink.commit()
+                    except OSError:
+                        final_ok = False
                 if self.on_file_done:
                     self.on_file_done(msg[4], name, size if isinstance(size, int) else 0, final_ok, sink)
 
@@ -398,11 +420,12 @@ class SyncCore:
         if not fresh(msg[1]):
             self.on_status(f"Ignored {msg[4]}: check date and time on both devices")
             return None
-        if msg[2] in self.seen:
-            return None
-        self.seen[msg[2]] = True
-        if len(self.seen) > 500:
-            self.seen.pop(next(iter(self.seen)))
+        with self._lock:
+            if msg[2] in self.seen:
+                return None
+            self.seen[msg[2]] = True
+            if len(self.seen) > 5000:
+                self.seen.pop(next(iter(self.seen)))
         return msg
 
     def _remember(self, msg, ip):
@@ -502,26 +525,80 @@ def save_folder():
 
 
 class FileSink:
-    """A file being received; written to the chosen folder (default Downloads\\CrossClipboard)."""
+    """Writes incoming file to a .part temp file, renamed atomically on completion."""
     def __init__(self, name):
         folder = save_folder()
         os.makedirs(folder, exist_ok=True)
         base, ext = os.path.splitext(name)
-        path, n = os.path.join(folder, name), 1
-        while os.path.exists(path):
-            path, n = os.path.join(folder, f"{base} ({n}){ext}"), n + 1
-        self.path = path
-        self.file = open(path, "wb", buffering=1 << 20)
+        target, n = os.path.join(folder, name), 1
+        while os.path.exists(target) or os.path.exists(target + ".part"):
+            target, n = os.path.join(folder, f"{base} ({n}){ext}"), n + 1
+        self.final_path = target
+        self.path = target + ".part"
+        self.file = open(self.path, "wb", buffering=1 << 20)
 
     def write(self, data):
         self.file.write(data)
 
+    def flush(self):
+        self.file.flush()
+
     def close(self):
         self.file.close()
 
+    def commit(self):
+        target = self.final_path
+        if os.path.exists(target):
+            base, ext = os.path.splitext(target)
+            n = 1
+            while os.path.exists(f"{base} ({n}){ext}"):
+                n += 1
+            target = f"{base} ({n}){ext}"
+        os.replace(self.path, target)
+        self.path = target
+
 
 def format_size(n):
-    return f"{n / 1073741824:.1f} GB" if n >= 1 << 30 else f"{n / 1048576:.1f} MB" if n >= 1 << 20 else f"{n // 1024} KB"
+    if n >= 1 << 30:
+        return f"{n / 1073741824:.1f} GB"
+    if n >= 1 << 20:
+        return f"{n / 1048576:.1f} MB"
+    if n >= 1024:
+        return f"{n // 1024} KB"
+    return f"{max(0, int(n))} B"
+
+
+def _dpapi_call(data, protect=True):
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes as w
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", w.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.LocalFree.argtypes = [w.HLOCAL]
+        buf = ctypes.create_string_buffer(data, len(data))
+        blob_in = DATA_BLOB(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+        blob_out = DATA_BLOB()
+        if protect:
+            ok = crypt32.CryptProtectData(ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out))
+        else:
+            ok = crypt32.CryptUnprotectData(ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out))
+        if not ok:
+            return None
+        try:
+            return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+        finally:
+            kernel32.LocalFree(blob_out.pbData)
+    except Exception:
+        return None
+
+
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
 
 
 class WindowsClipboard:
@@ -536,6 +613,7 @@ class WindowsClipboard:
         k.GlobalAlloc.argtypes, k.GlobalAlloc.restype = [w.UINT, ctypes.c_size_t], w.HGLOBAL
         k.GlobalLock.argtypes, k.GlobalLock.restype = [w.HGLOBAL], ctypes.c_void_p
         k.GlobalUnlock.argtypes = [w.HGLOBAL]
+        k.GlobalFree.argtypes, k.GlobalFree.restype = [w.HGLOBAL], w.HGLOBAL
         self.u, self.k = u, k
         # password managers mark secrets with this format
         self.last_error = ""
@@ -564,6 +642,8 @@ class WindowsClipboard:
             if not handle:
                 return None
             pointer = self.k.GlobalLock(handle)
+            if not pointer:
+                return None
             try:
                 return self.c.wstring_at(pointer).replace("\r\n", "\n")
             finally:
@@ -572,7 +652,7 @@ class WindowsClipboard:
             self.u.CloseClipboard()
 
     def get_image(self):
-        """PNG bytes of a copied picture or screenshot, or None."""
+        """PNG bytes of a copied picture or screenshot (capped at 12 MB), or None."""
         try:
             from PIL import ImageGrab
             if self.private():
@@ -582,7 +662,11 @@ class WindowsClipboard:
                 return None
             out = io.BytesIO()
             image.save(out, "PNG")
-            return out.getvalue()
+            data = out.getvalue()
+            if len(data) > MAX_IMAGE_BYTES:
+                self.last_error = "Picture too big to share"
+                return None
+            return data
         except Exception as e:
             self.last_error = str(e)
             return None
@@ -593,9 +677,20 @@ class WindowsClipboard:
         try:
             self.u.EmptyClipboard()
             handle = self.k.GlobalAlloc(2, len(data))
-            self.c.memmove(self.k.GlobalLock(handle), data, len(data))
-            self.k.GlobalUnlock(handle)
-            return bool(self.u.SetClipboardData(fmt, handle))
+            if not handle:
+                return False
+            ptr = self.k.GlobalLock(handle)
+            if not ptr:
+                self.k.GlobalFree(handle)
+                return False
+            try:
+                self.c.memmove(ptr, data, len(data))
+            finally:
+                self.k.GlobalUnlock(handle)
+            if not self.u.SetClipboardData(fmt, handle):
+                self.k.GlobalFree(handle)
+                return False
+            return True
         finally:
             self.u.CloseClipboard()
 
@@ -1647,14 +1742,36 @@ def main():
     config.setdefault("id", uuid.uuid4().hex)
     config.setdefault("hosts", "")
     config.setdefault("devices", [])  # saved devices: {id, name, ip, seen}
+    config.setdefault("last_ip", "")
     config.setdefault("save_dir", "")
     config.setdefault("watch_shots", True)   # Win+PrtSc screenshots from Pictures\Screenshots
     config.setdefault("sync_on", True)       # master switch
     config.setdefault("sync_text", True)     # text and links
     config.setdefault("sync_images", True)   # clipboard pictures and screenshots
     SAVE_DIR["path"] = config["save_dir"]
-    if "key" not in config:
-        config["key"] = secrets.token_hex(32)
+
+    def _store_group_key(raw_bytes):
+        enc = _dpapi_call(raw_bytes, protect=True)
+        config["key"] = f"dpapi:{enc.hex()}" if enc else raw_bytes.hex()
+
+    def _load_group_key():
+        stored = config.get("key", "")
+        if isinstance(stored, str) and stored.startswith("dpapi:"):
+            dec = _dpapi_call(bytes.fromhex(stored[6:]), protect=False)
+            if dec and len(dec) == 32:
+                return dec
+        elif isinstance(stored, str) and len(stored) == 64:
+            try:
+                raw = bytes.fromhex(stored)
+                _store_group_key(raw)  # migrate plaintext hex to DPAPI
+                return raw
+            except ValueError:
+                pass
+        raw = secrets.token_bytes(32)
+        _store_group_key(raw)
+        return raw
+
+    group_key = {"raw": _load_group_key()}
 
     def save():
         with open(path, "w", encoding="utf-8") as f:
@@ -1762,15 +1879,30 @@ def main():
         return [d["ip"] for d in config["devices"] if d.get("ip")]
 
     def hosts():
-        return hosts_var.get().replace(",", " ").split() + [ip for ip in known_ips() if ip not in hosts_var.get()]
+        manual = [h for h in hosts_var.get().replace(",", " ").split() if h]
+        manual_set = set(manual)
+        last_ip = config.get("last_ip", "")
+        ordered = []
+        if last_ip:
+            ordered.append(last_ip)
+        for ip in manual:
+            if ip not in ordered:
+                ordered.append(ip)
+        for ip in known_ips():
+            if ip not in manual_set and ip not in ordered:
+                ordered.append(ip)
+        return ordered
 
     def save_device(dev_id, dev_name, ip):
+        clean_name = "".join(" " if c in "\t\r\n" else c for c in str(dev_name)).strip() or "Device"
         for d in config["devices"]:
             if d["id"] == dev_id or d["ip"] == ip:
-                d.update(id=dev_id, name=dev_name, ip=ip, seen=time.time())
+                d.update(id=dev_id, name=clean_name, ip=ip, seen=time.time())
                 break
         else:
-            config["devices"].append({"id": dev_id, "name": dev_name, "ip": ip, "seen": time.time()})
+            config["devices"].append({"id": dev_id, "name": clean_name, "ip": ip, "seen": time.time()})
+        if ip:
+            config["last_ip"] = ip
         save()
 
     def open_incoming(sender, file_name, size):
@@ -1794,7 +1926,7 @@ def main():
         if not config["sync_on"]:
             status.set("Sync is off")
             return
-        core = SyncCore(bytes.fromhex(config["key"]), config["id"], host_name, hosts=hosts(),
+        core = SyncCore(group_key["raw"], config["id"], host_name, hosts=hosts(),
                         on_clip=lambda n, t: events.put(("clip", n, t)),
                         on_image=lambda n, m, d: events.put(("image", n, d)),
                         on_peer=lambda i, n, ip: events.put(("peer", i, n, ip)),
@@ -1819,16 +1951,24 @@ def main():
             state["core"] = None
         status.set("Sync is off")
 
-    def new_pairing():
+    def stop_pairing():
         if state["host"]:
             try:
                 state["host"].stop()
             except OSError:
                 pass
+            state["host"] = None
+        state["pin"] = ""
+        pin_var.set("··· ···")
+
+    def new_pairing():
+        stop_pairing()
+        if not state["visible"] or state["page"] != "sync":
+            return
         state["pin"] = new_pin()
         pin_var.set(fmt_pin(state["pin"]))
         try:
-            host = PairHost(state["pin"], bytes.fromhex(config["key"]), config["id"], host_name,
+            host = PairHost(state["pin"], group_key["raw"], config["id"], host_name,
                             on_paired=lambda n, ip: events.put(("paired", n, ip)),
                             on_locked=lambda: events.put(("locked",)))
             host.start()
@@ -2358,14 +2498,18 @@ def main():
                   height=30, width=max(len(label) * 8 + 26, 92), size=9, radius=15).pack(side="left", padx=(0, S(6)))
 
     # ------------------------------------------------------------------ screenshots from Pictures\Screenshots
-    shot_dirs = [os.path.join(os.path.expanduser("~"), "Pictures", "Screenshots"),
-                 os.path.join(os.environ.get("OneDrive", ""), "Pictures", "Screenshots")]
+    shot_dirs = [os.path.join(os.path.expanduser("~"), "Pictures", "Screenshots")]
+    _onedrive = os.environ.get("OneDrive", "").strip()
+    if _onedrive:
+        shot_dirs.append(os.path.join(_onedrive, "Pictures", "Screenshots"))
     shots = {"mark": time.time(), "tick": 0}
 
     def look_for_screenshots(core):
         shots["tick"] += 1
         if shots["tick"] % 4 or not core or not config["watch_shots"] or not config["sync_images"]:
             return
+        prev_mark = shots["mark"]
+        new_mark = prev_mark
         for shot_dir in shot_dirs:
             try:
                 names = [n for n in os.listdir(shot_dir) if n.lower().endswith((".png", ".jpg", ".jpeg"))]
@@ -2375,16 +2519,17 @@ def main():
                 full = os.path.join(shot_dir, n)
                 try:
                     modified = os.path.getmtime(full)
-                    if modified <= shots["mark"] or time.time() - modified < 0.8:
+                    if modified <= prev_mark or time.time() - modified < 0.8:
                         continue
-                    shots["mark"] = max(shots["mark"], modified)
+                    new_mark = max(new_mark, modified)
                     with open(full, "rb") as f:
                         data = f.read()
                 except OSError:
                     continue
-                if 0 < len(data) <= 25 * 1024 * 1024:
+                if 0 < len(data) <= MAX_IMAGE_BYTES:
                     core.send_image("image/jpeg" if n.lower().endswith((".jpg", ".jpeg")) else "image/png", data)
                     status.set(f"Screenshot sent ({format_size(len(data))})")
+        shots["mark"] = new_mark
 
     # ------------------------------------------------------------------ window: pages and the pill navigation
     root.rowconfigure(0, weight=1)
@@ -2406,6 +2551,11 @@ def main():
         # Page subclasses tk.Canvas, where .tkraise() is aliased to tag_raise()
         tk.Misc.tkraise(pages[page_name])
         nav.set_active(page_name)
+        # Pairing mode is active ONLY while the Clipboard sync screen is open & visible
+        if page_name == "sync" and state["visible"]:
+            new_pairing()
+        else:
+            stop_pairing()
 
     scrollers = []
     root.bind_all("<MouseWheel>", lambda e: [s.wheel(e.delta) for s in scrollers if s.winfo_ismapped() and state["page"] in s.pages])
@@ -2529,7 +2679,8 @@ def main():
         lab(body, "Troubleshoot / Connect via IP", 13, FG, True, bg=CARD).pack(anchor="w")
         lab(body, f"This PC's IP: {my_ip()}", 10, ACCENT, True, bg=CARD).pack(anchor="w", pady=(S(10), S(2)))
         lab(body, "Other device's IP (separate several with spaces)", 8, DIM, bg=CARD).pack(anchor="w", pady=(0, S(6)))
-        ip_entry = entry_box(body, hosts_var)
+        draft_hosts = tk.StringVar(value=hosts_var.get())
+        ip_entry = entry_box(body, draft_hosts)
         ip_entry.pack(fill="x", ipady=S(6), ipadx=S(6))
         ip_entry.focus_set()
         btn_row = tk.Frame(body, bg=CARD)
@@ -2537,7 +2688,7 @@ def main():
         btn_row.columnconfigure(0, weight=1, uniform="td")
         btn_row.columnconfigure(1, weight=1, uniform="td")
         W.Btn(btn_row, "Close", dlg.destroy, kind="ghost", height=34, size=9, radius=17).grid(row=0, column=0, sticky="ew", padx=(0, S(4)))
-        W.Btn(btn_row, "Save IP & Connect", lambda: (save_ip_and_connect(), dlg.destroy()),
+        W.Btn(btn_row, "Save IP & Connect", lambda: (hosts_var.set(draft_hosts.get().strip()), save_ip_and_connect(), dlg.destroy()),
               kind="grad", height=34, size=9, radius=17).grid(row=0, column=1, sticky="ew", padx=(S(4), 0))
         dlg.update_idletasks()
         dw, dh = max(S(380), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
@@ -2792,18 +2943,14 @@ def main():
         root.deiconify()
         root.lift()
         state["visible"] = True
-        new_pairing()
+        if state["page"] == "sync":
+            new_pairing()
 
     def hide():
         close_menu()
         root.withdraw()
         state["visible"] = False
-        if state["host"]:  # the pairing code is only active while the window is open
-            try:
-                state["host"].stop()
-            except OSError:
-                pass
-            state["host"] = None
+        stop_pairing()
 
     def quit_app():
         if tray["icon"]:
@@ -2823,7 +2970,11 @@ def main():
         tray["icon"] = None
         root.protocol("WM_DELETE_WINDOW", root.iconify)
 
-    def find_file(file_name, states):
+    def find_file(file_name, states, size=None):
+        if size is not None:
+            for f in xf["files"]:
+                if f["name"] == file_name and f["state"] in states and f["size"] == size:
+                    return f
         for f in xf["files"]:
             if f["name"] == file_name and f["state"] in states:
                 return f
@@ -2864,7 +3015,7 @@ def main():
                     xf["files"].append({"name": n, "size": size, "done": 0, "state": "queued"})
         elif kind == "rstart":
             begin_receiving(event[1])
-            f = find_file(event[2], ("queued",))
+            f = find_file(event[2], ("queued",), size=event[3])
             if f:
                 f["state"], f["size"] = "active", event[3]
             else:
@@ -2889,13 +3040,13 @@ def main():
             xf["touch"] = time.time()
             finalize_receive()
         elif kind == "rprog":
-            f = find_file(event[2], ("active",))
+            f = find_file(event[2], ("active",), size=event[4])
             if f and not f.get("abort"):
                 f["done"], f["size"] = event[3], event[4]
                 xf["speed"] = event[5]
                 xf["touch"] = time.time()
         elif kind == "filedone":
-            f = find_file(event[2], ("active",)) or find_file(event[2], ("cancelled",))
+            f = find_file(event[2], ("active",), size=event[3]) or find_file(event[2], ("cancelled",), size=event[3])
             if event[4] and not (f and (f.get("abort") or f["state"] == "cancelled")):
                 if f:
                     f["state"], f["done"] = "done", f["size"]
@@ -2939,9 +3090,11 @@ def main():
             for f in xf["files"]:
                 if f["state"] in ("queued", "active"):
                     f["state"] = "cancelled"
+            run_completed = (not event[3]) and event[2] > 0 and event[1] == event[2]
             any_cancelled = any(f["state"] == "cancelled" for f in xf["files"])
-            xf.update(state="cancelled" if (event[3] or any_cancelled) else "done", paths=[], end=time.time(), speed=0.0)
-            file_toast(f"Sent {event[1]} of {event[2]} file(s)" + (" (cancelled)" if (event[3] or any_cancelled) else ""))
+            is_cancelled = bool(event[3] or (any_cancelled and not run_completed))
+            xf.update(state="cancelled" if is_cancelled else "done", paths=[], end=time.time(), speed=0.0)
+            file_toast(f"Sent {event[1]} of {event[2]} file(s)" + (" (cancelled)" if is_cancelled else ""))
         elif kind == "peer":
             save_device(event[1], event[2], event[3])
         elif kind == "status":
@@ -2954,11 +3107,13 @@ def main():
             toast(f"{event[1]} joined")
             new_pairing()
         elif kind == "locked":
-            toast("Too many wrong codes, new code created")
-            new_pairing()
+            if state["visible"] and state["page"] == "sync":
+                toast("Too many wrong codes, new code created")
+                new_pairing()
         elif kind == "joined":
             if event[1]:
-                config["key"] = event[1][0].hex()
+                group_key["raw"] = event[1][0]
+                _store_group_key(event[1][0])
                 save_device("pair:" + event[1][2], event[1][1], event[1][2])
                 save()
                 start_core()
@@ -3018,11 +3173,13 @@ def main():
         else:
             root.after(150, anim_tick)
 
-    new_pairing()
     folder_var.set(save_folder())
+    start_minimized = "--minimized" in sys.argv and tray["icon"]
+    if start_minimized:
+        state["visible"] = False
     go("sync")
     start_core()
-    if "--minimized" in sys.argv and tray["icon"]:
+    if start_minimized:
         hide()
     tick()
     anim_tick()

@@ -271,7 +271,7 @@ class CrossEditorActivity : CrossScreen() {
                         keyDialog("Key: $symbol", symbol.lowercase(), symbol) { replacement ->
                             val edited = pageRows(page)
                             val value = replacement?.replace(" ", "")
-                                ?: SymbolPages.defaultText(page).lines()[r].split(" ").getOrNull(c) ?: symbol
+                                ?: SymbolPages.defaultText(page).lines().getOrNull(r)?.split(" ")?.getOrNull(c) ?: symbol
                             edited[r][c] = value
                             savePage(page, edited.joinToString("\n") { it.joinToString(" ") })
                         }

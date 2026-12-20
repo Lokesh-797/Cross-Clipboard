@@ -72,8 +72,20 @@ public final class SyncCore {
         }
         /** The other device announces the files it is about to send, so they can be shown as queued. */
         default void onQueue(String fromName, String[] names, long[] sizes) { }
+        /** Same as onQueue, with exact sender device ID and IP so duplicate names never collide. */
+        default void onQueue(String fromId, String fromName, String fromIp, String[] names, long[] sizes) {
+            onQueue(fromName, names, sizes);
+        }
         /** The other device cancelled one file (clean name) or the whole transfer (name == null). */
         default void onCancel(String fromName, String name) { }
+        /** Same as onCancel, with exact sender device ID and IP. */
+        default void onCancel(String fromId, String fromName, String fromIp, String name) {
+            onCancel(fromName, name);
+        }
+        /** Same as openFile, with exact sender device ID and IP. */
+        default OutputStream openFile(String fromId, String fromName, String fromIp, String name, long size) {
+            return openFile(fromName, name, size);
+        }
     }
 
     private static final class ActiveTransfer {
@@ -132,7 +144,7 @@ public final class SyncCore {
     private final Listener listener;
     private final Map<String, Peer> peers = new ConcurrentHashMap<>();
     private final Map<String, Boolean> seenIds = new LinkedHashMap<String, Boolean>() {
-        @Override protected boolean removeEldestEntry(Map.Entry<String, Boolean> e) { return size() > 500; }
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Boolean> e) { return size() > 5000; }
     };
     private ServerSocket server;
     private DatagramSocket udp;
@@ -265,8 +277,12 @@ public final class SyncCore {
                 for (InterfaceAddress a : nif.getInterfaceAddresses())
                     if (a.getBroadcast() != null) targets.add(a.getBroadcast());
             }
-            for (String host : hosts) targets.add(InetAddress.getByName(host));
         } catch (IOException ignored) { }
+        for (String host : hosts) {
+            try {
+                if (host != null && !host.trim().isEmpty()) targets.add(InetAddress.getByName(host.trim()));
+            } catch (IOException ignored) { }
+        }
         return targets;
     }
 
@@ -277,7 +293,7 @@ public final class SyncCore {
         void onLocked();
     }
 
-    /** Answers pairing requests for one PIN. Locks itself after 5 wrong tries. */
+    /** Answers pairing requests for one 6-digit PIN with per-IP cooldown and sliding-window lock. */
     public static final class PairHost {
         private final byte[] pin, groupKey;
         private final String device, name;
@@ -307,19 +323,30 @@ public final class SyncCore {
 
         private void loop() {
             byte[] buffer = new byte[2048];
-            int failures = 0;
+            Map<String, Long> lastFailByIp = new ConcurrentHashMap<>();
+            List<Long> failTimes = new ArrayList<>();
             while (running) {
                 try {
                     DatagramPacket p = new DatagramPacket(buffer, buffer.length);
                     socket.receive(p);
+                    if (p.getLength() <= 28) continue; // ignore stray tiny UDP noise
+                    String ip = p.getAddress().getHostAddress();
+                    long now = System.currentTimeMillis();
                     Message m = open(pin, p.getData(), p.getLength());
                     if (m == null || m.type != PAIR_REQ || !fresh(m)) {
-                        if (++failures >= 5) { stop(); listener.onLocked(); }
+                        Long prev = lastFailByIp.put(ip, now);
+                        // Ignore rapid duplicate retries from the same IP within 350 ms
+                        if (prev != null && now - prev < 350) continue;
+                        // Keep a 60s sliding window (API 21 compatible)
+                        while (!failTimes.isEmpty() && now - failTimes.get(0) > 60_000) failTimes.remove(0);
+                        failTimes.add(now);
+                        if (failTimes.size() >= 12) { stop(); listener.onLocked(); }
                         continue;
                     }
+                    lastFailByIp.remove(ip);
                     byte[] reply = seal(pin, PAIR_OK, device, name, syncPort, "", groupKey);
                     socket.send(new DatagramPacket(reply, reply.length, p.getAddress(), p.getPort()));
-                    listener.onPaired(m.name, p.getAddress().getHostAddress());
+                    listener.onPaired(m.name, ip);
                 } catch (IOException | GeneralSecurityException e) {
                     if (!running) return;
                 }
@@ -400,10 +427,19 @@ public final class SyncCore {
         return list;
     }
 
+    public String peerIpById(String id) {
+        if (id == null || id.isEmpty()) return null;
+        Peer p = peers.get(id);
+        return p != null ? p.ip : null;
+    }
+
     public String peerIpByName(String name) {
         if (name == null || name.isEmpty()) return null;
-        for (Peer p : peers.values()) if (name.equals(p.name)) return p.ip;
-        return null;
+        Peer best = null;
+        for (Peer p : peers.values()) {
+            if (name.equals(p.name) && (best == null || p.seen > best.seen)) best = p;
+        }
+        return best != null ? best.ip : null;
     }
 
     public List<String> peerNames() {
@@ -494,11 +530,12 @@ public final class SyncCore {
             in.readFully(packet);
             Message m = accept(open(keyBytes, packet, length));
             if (m == null) return;
+            String senderIp = s.getInetAddress().getHostAddress();
             if (m.type == CLIP) { remember(m, s.getInetAddress()); listener.onClip(m.name, m.text); }
             else if (m.type == IMAGE) { remember(m, s.getInetAddress()); listener.onImage(m.name, m.text, m.data); }
-            else if (m.type == FILE) { remember(m, s.getInetAddress()); receiveFile(s, in, m); }
-            else if (m.type == QUEUE) { remember(m, s.getInetAddress()); receiveQueue(m); }
-            else if (m.type == CANCEL) { remember(m, s.getInetAddress()); receiveCancel(m); }
+            else if (m.type == FILE) { remember(m, s.getInetAddress()); receiveFile(s, in, m, senderIp); }
+            else if (m.type == QUEUE) { remember(m, s.getInetAddress()); receiveQueue(m, senderIp); }
+            else if (m.type == CANCEL) { remember(m, s.getInetAddress()); receiveCancel(m, senderIp); }
         } catch (IOException ignored) {
         }
     }
@@ -524,7 +561,7 @@ public final class SyncCore {
         return n.isEmpty() || n.equals(".") || n.equals("..") ? "file" : n;
     }
 
-    private void receiveQueue(Message m) {
+    private void receiveQueue(Message m, String senderIp) {
         String[] lines = m.text.split("\n");
         String[] names = new String[Math.min(lines.length, 500)];
         long[] sizes = new long[names.length];
@@ -535,7 +572,7 @@ public final class SyncCore {
             try { sizes[count] = Long.parseLong(line.substring(0, tab)); } catch (NumberFormatException e) { continue; }
             names[count++] = cleanName(line.substring(tab + 1));
         }
-        listener.onQueue(m.name, java.util.Arrays.copyOf(names, count), java.util.Arrays.copyOf(sizes, count));
+        listener.onQueue(m.device, m.name, senderIp, java.util.Arrays.copyOf(names, count), java.util.Arrays.copyOf(sizes, count));
     }
 
     /** Tells a device which files are coming, before the first one is sent. */
@@ -562,14 +599,14 @@ public final class SyncCore {
         return toHex(idBytes);
     }
 
-    private void receiveCancel(Message m) {
+    private void receiveCancel(Message m, String senderIp) {
         if ("ALL".equals(m.text)) {
             cancelAll();
-            listener.onCancel(m.name, null);
+            listener.onCancel(m.device, m.name, senderIp, null);
         } else if (m.text.startsWith("FILE\t")) {
             String name = cleanName(m.text.substring(5));
             cancelFile(name);
-            listener.onCancel(m.name, name);
+            listener.onCancel(m.device, m.name, senderIp, name);
         }
     }
 
@@ -596,7 +633,7 @@ public final class SyncCore {
         });
     }
 
-    private void receiveFile(Socket socket, DataInputStream in, Message m) {
+    private void receiveFile(Socket socket, DataInputStream in, Message m, String senderIp) {
         long size = -1;
         String name = "file";
         OutputStream out = null;
@@ -607,7 +644,7 @@ public final class SyncCore {
             size = Long.parseLong(m.text.substring(0, tab));
             name = cleanName(m.text.substring(tab + 1));
             if (size < 0) return;
-            out = listener.openFile(m.name, name, size);
+            out = listener.openFile(m.device, m.name, senderIp, name, size);
             if (out == null) return;
             tx = new ActiveTransfer(name, socket);
             activeRecvs.put(out, tx);

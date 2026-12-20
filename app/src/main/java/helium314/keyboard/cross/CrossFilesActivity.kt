@@ -185,8 +185,13 @@ class CrossFilesActivity : CrossScreen() {
     override fun content() {
         val devices = CrossSync.saved(this)
         val online = CrossSync.onlineIps()
-        if (selected == null || devices.none { it.ip == selected })
-            selected = devices.firstOrNull { it.ip in online }?.ip ?: devices.firstOrNull()?.ip
+        if (selected == null || devices.none { it.ip == selected }) {
+            val last = CrossSync.lastConnectedIp(this)
+            selected = devices.firstOrNull { it.ip == last && it.ip in online }?.ip
+                ?: devices.firstOrNull { it.ip in online }?.ip
+                ?: devices.firstOrNull { it.ip == last }?.ip
+                ?: devices.firstOrNull()?.ip
+        }
         shownSending = CrossSync.queueSending
 
         // who gets the files
