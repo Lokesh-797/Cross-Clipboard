@@ -61,7 +61,8 @@ object CrossSync {
     private var listener: ClipboardManager.OnPrimaryClipChangedListener? = null
     @Volatile private var lastText: String? = null
     @Volatile private var lastImage: String? = null
-    @Volatile private var skipNextClip = false
+    /** Own clipboard writes (received picture, new PIN) must not echo back; the skip expires so a failed write cannot swallow a real copy. */
+    @Volatile private var skipUntil = 0L
     private val main = Handler(Looper.getMainLooper())
 
     /** Finished transfers, newest last, and the one running now. */
@@ -955,10 +956,10 @@ object CrossSync {
 
     private fun sha(data: ByteArray) = MessageDigest.getInstance("SHA-256").digest(data).joinToString("") { "%02x".format(it) }
 
-    fun ignoreNextClipboardChange() { skipNextClip = true }
+    fun ignoreNextClipboardChange() { skipUntil = System.currentTimeMillis() + 3000 }
 
     private fun send(context: Context, clipboard: ClipboardManager) {
-        if (skipNextClip) { skipNextClip = false; return }
+        if (System.currentTimeMillis() < skipUntil) { skipUntil = 0L; return }
         try {
             val clip = clipboard.primaryClip ?: return
             if (clip.description?.extras?.getBoolean(SENSITIVE) == true) return // passwords stay on this device
@@ -1037,7 +1038,7 @@ object CrossSync {
             val file = File(folder, "sync_${System.currentTimeMillis()}_${java.util.UUID.randomUUID().toString().take(6)}.$extension")
             file.writeBytes(data)
             lastImage = sha(data)
-            skipNextClip = true
+            skipUntil = System.currentTimeMillis() + 3000
             val uri = FileProvider.getUriForFile(context, context.getString(helium314.keyboard.latin.R.string.clipboard_provider_authority), file)
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newUri(context.contentResolver, "Cross Clipboard", uri))

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-21
+
+### Fixed (deep review round 3)
+- **Windows screenshot skipped once**: [windows/crossclip.py](windows/crossclip.py) set `skip_next_img` after writing a received picture, but the clipboard sequence was already synced, so the flag was never consumed and the user's next real screenshot copy was silently dropped. Flag removed (sequence sync already prevents echo-back).
+- **Windows threads that could hang the UI**: `do_join()` and `connect_device()` workers now catch every exception and always post their result event; the file-sender loop catches any exception per file (not only `OSError`) so a failure ends that file instead of killing the sender thread and leaving the transfer "active" forever.
+- **Android clipboard echo guard**: [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt) used a boolean `skipNextClip`; if `setPrimaryClip` failed the flag stayed set and swallowed the next real copy. It is now a 3 s expiring `skipUntil` timestamp.
+- Verified: Java `cleanName` and Python `clean_name` give identical results for 15 hostile names (reserved names, traversal, trailing dots, long names).
+
 ## 2026-12-20 (deep audit fixes)
 
 ### Fixed (deep audit after `72518a5` — pairing lockout, protocol parity, API 21/37, concurrency & Windows hardening)

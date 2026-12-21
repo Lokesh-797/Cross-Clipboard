@@ -2325,7 +2325,10 @@ def main():
         status.set("Looking for the device...")
 
         def work():
-            result = join(pin, config["id"], host_name, manual_hosts)
+            try:
+                result = join(pin, config["id"], host_name, manual_hosts)
+            except Exception:
+                result = None
             events.put(("joined", result))
         threading.Thread(target=work, daemon=True).start()
 
@@ -2336,7 +2339,10 @@ def main():
 
         def work():
             core = state["core"]
-            ok = bool(core and core.probe(device["ip"], 3.5))
+            try:
+                ok = bool(core and core.probe(device["ip"], 3.5))
+            except Exception:
+                ok = False
             events.put(("probe", device["name"], ok))
         threading.Thread(target=work, daemon=True).start()
 
@@ -2439,8 +2445,8 @@ def main():
                 try:
                     with open(p, "rb", buffering=1 << 20) as src:
                         ok = core.send_file(target, f["name"], os.path.getsize(p), src, progress)
-                except OSError as e:
-                    events.put(("status", f"Could not read {f['name']}: {e}"))
+                except Exception as e:  # any failure must end this file, never kill the sender thread
+                    events.put(("status", f"Could not send {f['name']}: {e}"))
                 if state["cancel"] or idx in state["skip"] or f.get("abort"):
                     ok = False
                 sent += 1 if ok else 0
@@ -3450,7 +3456,7 @@ def main():
                     if clipboard.set_image(event[2]):
                         state["last"] = None
                         state["last_img_hash"] = hashlib.sha256(event[2]).hexdigest()
-                        state["skip_next_img"] = True  # avoid echo-back after CF_DIB round-trip
+                        # state["sequence"] is updated below, so our own write is never seen as a new copy
                         state["sequence"] = clipboard.sequence()
                         status.set(f"Screenshot from {event[1]} copied")
                 except Exception as e:
