@@ -108,6 +108,32 @@ class ClipboardHistoryView @JvmOverloads constructor(
             colors.setBackground(key, ColorType.STRIP_BACKGROUND)
             toolbarKeys.add(key)
         }
+        // Compact 8dp Cross Sync status dot on the clipboard strip (tap opens Cross Sync)
+        val d = resources.displayMetrics.density
+        val dotSize = (8 * d).toInt().coerceAtLeast(10)
+        val dotPad = (8 * d).toInt()
+        val dot = View(context).apply {
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(0xFF6B778D.toInt())
+            }
+            layoutParams = LayoutParams(dotSize, dotSize).apply {
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                marginStart = dotPad
+                marginEnd = dotPad / 2
+            }
+            isClickable = true
+            setOnClickListener {
+                try {
+                    val i = android.content.Intent(context, helium314.keyboard.cross.CrossSyncActivity::class.java)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    context.startActivity(i)
+                } catch (_: Exception) { }
+            }
+        }
+        syncDot = dot
+        clipboardStrip.addView(dot, 0)
+        updateSyncDot()
     }
 
     private fun setupClipKey(params: KeyDrawParams) {
@@ -119,10 +145,30 @@ class ClipboardHistoryView @JvmOverloads constructor(
         }
     }
 
+    private var syncDot: View? = null
+
+    private fun updateSyncDot() {
+        val dot = syncDot ?: return
+        val enabled = context.prefs().getBoolean(helium314.keyboard.cross.CrossSync.PREF_ENABLED, false)
+        val connected = helium314.keyboard.cross.CrossSync.peers().isNotEmpty()
+        val color = when {
+            !enabled -> 0xFF6B778D.toInt()
+            connected -> 0xFF3CE08E.toInt()
+            else -> 0xFFF6BD41.toInt()
+        }
+        (dot.background as? android.graphics.drawable.GradientDrawable)?.setColor(color)
+        dot.contentDescription = when {
+            !enabled -> "Cross Sync off"
+            connected -> "Cross Sync connected"
+            else -> "Cross Sync searching"
+        }
+    }
+
     private fun setupToolbarKeys() {
         // set layout params
         val toolbarKeyLayoutParams = LayoutParams(resources.getDimensionPixelSize(R.dimen.config_suggestions_strip_edge_key_width), LayoutParams.MATCH_PARENT)
         toolbarKeys.forEach { it.layoutParams = toolbarKeyLayoutParams }
+        updateSyncDot()
     }
 
     private fun setupBottomRowKeyboard(editorInfo: EditorInfo, listener: KeyboardActionListener) {

@@ -138,6 +138,19 @@ class CrossKeyboardSettingsActivity : CrossScreen() {
             Row("Advanced", "Key hold delay, input features, reset", R.drawable.ic_settings_advanced, SettingsDestination.Advanced),
             Row("About", "Version, privacy and terms", R.drawable.ic_settings_about, SettingsDestination.About),
         )
+        list.addSpaced(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = glassDrawable(20)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            isClickable = true
+            setOnClickListener { startActivity(Intent(this@CrossKeyboardSettingsActivity, CrossDiagnosticsActivity::class.java)) }
+            addView(iconTile(R.drawable.ic_cross_settings, size = 42, round = false))
+            val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
+            txt.addView(label("Diagnostics & Backup", 17f, TEXT))
+            txt.addView(label("Network status, export/import settings, reset", 13f, SECONDARY))
+            addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
+        }, 8)
     }
 
     private companion object { const val Color_WHITE = 0xFFFFFFFF.toInt() }

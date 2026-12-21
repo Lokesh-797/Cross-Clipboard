@@ -66,6 +66,16 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
                  android:foregroundServiceType="dataSync"
                  android:exported="false" />
 
+        <service android:name="helium314.keyboard.cross.CrossSyncTileService"
+                 android:label="Cross Sync"
+                 android:icon="@drawable/ic_cross_transfer"
+                 android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+                 android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- Activities -->
         <activity android:name="helium314.keyboard.settings.SettingsActivity"
                 android:theme="@style/platformActivityTheme"
@@ -83,7 +93,13 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
+        <activity android:name="helium314.keyboard.cross.CrossDiagnosticsActivity"
+                android:windowSoftInputMode="adjustResize"
+                android:exported="false" />
         <activity android:name="helium314.keyboard.cross.CrossKeyboardSettingsActivity"
                 android:windowSoftInputMode="adjustResize"
                 android:exported="false" />

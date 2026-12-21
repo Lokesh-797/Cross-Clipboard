@@ -69,6 +69,120 @@ object CrossSync {
 
     /** Finished transfers, newest last, and the one running now. */
     val fileLog = CopyOnWriteArrayList<String>()
+    /** Recent synced clipboard text entries (newest first, non-sensitive only). */
+    class ClipEntry(val text: String, val from: String, val time: Long)
+    val clipHistory = CopyOnWriteArrayList<ClipEntry>()
+    private const val PREF_CLIP_HISTORY = "cross_clip_history"
+    private const val PREF_SNIPPETS = "cross_snippets"
+    private const val MAX_CLIP_HISTORY = 40
+    @Volatile private var historyLoaded = false
+
+    val DEFAULT_KAOMOJI = listOf(
+        "¯\\_(ツ)_/¯", "(╯°□°)╯︵ ┻━┻", "ಠ_ಠ", "(づ｡◕‿‿◕｡)づ",
+        "(^_^)", "(っ˘̩╭╮˘̩)っ", "♪~ ᕕ(ᐛ)ᕗ", "(☞ﾟヮﾟ)☞", "ʕ•ᴥ•ʔ", "✓ Done!", "🙏 Thanks!"
+    )
+    val DEFAULT_EMOJIS = listOf(
+        "👍", "🔥", "❤️", "😂", "🎉", "🙏", "✅", "⚡", "🚀", "👀", "💯", "🤝", "📎", "📁", "🔗", "✨"
+    )
+
+    fun ensureHistoryLoaded(context: Context) {
+        if (historyLoaded) return
+        historyLoaded = true
+        try {
+            val raw = context.prefs().getString(PREF_CLIP_HISTORY, "") ?: ""
+            if (raw.isEmpty()) return
+            val arr = org.json.JSONArray(raw)
+            clipHistory.clear()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val t = o.optString("t")
+                if (t.isNotEmpty()) clipHistory.add(ClipEntry(t, o.optString("f", "Device"), o.optLong("ts", 0L)))
+            }
+        } catch (_: Exception) { }
+    }
+
+    fun recordClipHistory(context: Context, from: String, text: String) {
+        if (text.isEmpty() || text.length > 4000) return
+        ensureHistoryLoaded(context)
+        val existingIdx = clipHistory.indexOfFirst { it.text == text }
+        if (existingIdx >= 0) clipHistory.removeAt(existingIdx)
+        clipHistory.add(0, ClipEntry(text, from, System.currentTimeMillis()))
+        while (clipHistory.size > MAX_CLIP_HISTORY) clipHistory.removeAt(clipHistory.size - 1)
+        saveClipHistory(context)
+    }
+
+    fun clearClipHistory(context: Context) {
+        clipHistory.clear()
+        context.prefs().edit().remove(PREF_CLIP_HISTORY).apply()
+    }
+
+    private fun saveClipHistory(context: Context) {
+        try {
+            val arr = org.json.JSONArray()
+            clipHistory.take(MAX_CLIP_HISTORY).forEach { e ->
+                arr.put(org.json.JSONObject().apply {
+                    put("t", e.text)
+                    put("f", e.from)
+                    put("ts", e.time)
+                })
+            }
+            context.prefs().edit().putString(PREF_CLIP_HISTORY, arr.toString()).apply()
+        } catch (_: Exception) { }
+    }
+
+    fun loadSnippets(context: Context): List<String> {
+        return try {
+            val raw = context.prefs().getString(PREF_SNIPPETS, "") ?: ""
+            if (raw.isEmpty()) return emptyList()
+            val arr = org.json.JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    fun saveSnippets(context: Context, items: List<String>) {
+        val arr = org.json.JSONArray()
+        items.filter { it.isNotBlank() }.take(50).forEach { arr.put(it.take(500)) }
+        context.prefs().edit().putString(PREF_SNIPPETS, arr.toString()).apply()
+    }
+
+    fun peerKeyCount(context: Context): Int =
+        (context.prefs().getString(PREF_PEER_KEYS, "") ?: "").lines().count { it.contains('\t') }
+
+    fun revokedCount(context: Context): Int =
+        context.prefs().getStringSet(PREF_REVOKED, emptySet())?.size ?: 0
+
+    fun sendTextNow(text: String) {
+        if (text.isEmpty()) return
+        lastText = text
+        core?.send(text)
+    }
+
+    fun updateDirectShareShortcuts(context: Context) {
+        if (Build.VERSION.SDK_INT < 25) return
+        try {
+            val sm = context.getSystemService(android.content.pm.ShortcutManager::class.java) ?: return
+            val devices = saved(context).take(4)
+            val list = devices.mapIndexed { idx, d ->
+                val intent = android.content.Intent(context, CrossFilesActivity::class.java).apply {
+                    action = android.content.Intent.ACTION_SEND
+                    type = "*/*"
+                    putExtra("cross_target_ip", d.ip)
+                }
+                val builder = android.content.pm.ShortcutInfo.Builder(context, "peer_${d.id.replace(Regex("[^A-Za-z0-9_]"), "_").take(24)}")
+                    .setShortLabel(d.name.take(20))
+                    .setLongLabel("Send to ${d.name}")
+                    .setIcon(android.graphics.drawable.Icon.createWithResource(context, helium314.keyboard.latin.R.drawable.ic_cross_transfer))
+                    .setIntent(intent)
+                    .setRank(idx)
+                if (Build.VERSION.SDK_INT >= 29) {
+                    builder.setCategories(setOf("com.lokesh.crossclipboard.SHARE_TARGET"))
+                    builder.setLongLived(true)
+                }
+                builder.build()
+            }
+            sm.dynamicShortcuts = list
+        } catch (_: Exception) { }
+    }
     @Volatile var transfer = ""; private set
     /** -1 = nothing running, -2 = running but the size is not shown (receiving), 0..100 = sending. */
     @Volatile var transferPercent = -1; private set
@@ -524,6 +638,7 @@ object CrossSync {
             writeSaved(context, list.sortedBy { it.name })
             if (updateLastIp) markLastIp(context, cip)
         }
+        updateDirectShareShortcuts(context)
         core?.setHosts(hosts(context))
     }
 
@@ -603,6 +718,7 @@ object CrossSync {
                 .apply()
         }
         core?.revokeDevice(device.id)
+        updateDirectShareShortcuts(context)
         core?.setHosts(hosts(context))
     }
 
@@ -1461,6 +1577,7 @@ object CrossSync {
             val text = item.text?.toString() ?: return
             if (text.isEmpty() || text == lastText) return
             lastText = text
+            recordClipHistory(context, "This phone", text)
             core?.send(text)
         } catch (e: Exception) {
             Log.w(TAG, "could not read clipboard", e)
@@ -1473,6 +1590,7 @@ object CrossSync {
         try {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             clipboard.setPrimaryClip(ClipData.newPlainText("Cross Clipboard", text))
+            recordClipHistory(context, from, text)
             status = "Copied from $from"
         } catch (e: Exception) {
             status = "Could not copy: ${e.message}"

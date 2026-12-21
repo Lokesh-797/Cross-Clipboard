@@ -188,6 +188,7 @@ class CrossFilesActivity : CrossScreen() {
         } catch (_: Exception) {
             emptyList()
         }
+        intent.getStringExtra("cross_target_ip")?.takeIf { it.isNotBlank() }?.let { selected = it }
         if (uris.isNotEmpty()) {
             intent.action = Intent.ACTION_MAIN // prevent re-adding on screen rotation
             handleChosenUris(uris)

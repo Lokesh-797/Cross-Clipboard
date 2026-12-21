@@ -2,6 +2,21 @@
 
 ## 2026-12-21
 
+### Added (Phase 4: Clipboard History, Compact Sync Indicator, Snippets, QS Tile, Direct Share & Diagnostics/Backup)
+- **Clipboard History (both sides)**:
+  - **Android** ([CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt), [CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt)): Persists up to 40 recent non-sensitive synced text clips (`cross_clip_history`); accessible from **Clipboard History** in the 3-dot menu (tap to copy & re-send, or **Clear all**).
+  - **Windows** ([windows/crossclip.py](windows/crossclip.py)): Persists up to 40 recent text clips (`config["clip_history"]`); accessible from **Clipboard History** in the 3-dot menu (**Copy & Send** / **Clear all**).
+- **Compact Keyboard Clipboard Strip Sync Indicator**:
+  - [ClipboardHistoryView.kt](app/src/main/java/helium314/keyboard/keyboard/clipboard/ClipboardHistoryView.kt): Added a tiny `8 dp` circular status dot inside the keyboard clipboard strip (green = connected, amber = searching, grey = off; tap opens `CrossSyncActivity`).
+- **Emoji / Kaomoji / Snippet Shortcuts**:
+  - **Android & Windows** ([CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt), [CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt), [windows/crossclip.py](windows/crossclip.py)): Added **Emoji / Kaomoji / Snippets** dialog with curated kaomoji, quick emojis, and persistent custom user snippets (`Copy & Send` + `Add`).
+- **Android Quick Settings Tile & Direct Share Target**:
+  - Added [CrossSyncTileService.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncTileService.kt) (`TileService`, API 24+) to toggle Clipboard Sync ON/OFF from the notification shade.
+  - Added [shortcuts.xml](app/src/main/res/xml/shortcuts.xml) + dynamic `ShortcutManager` direct share shortcuts in [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt) and target pre-selection in [CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt) so paired devices appear right in Android's Share Sheet.
+- **Settings Backup / Reset & Diagnostics Screen**:
+  - **Android**: Added [CrossDiagnosticsActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDiagnosticsActivity.kt) linked from both [CrossKeyboardSettingsActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossKeyboardSettingsActivity.kt) and [CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt) (live diagnostics, copy report, non-secret JSON backup copy/import, and reset).
+  - **Windows** ([windows/crossclip.py](windows/crossclip.py)): Added **Diagnostics & Backup** card on Settings page (live diagnostics, **Diagnostics** copy, **Export JSON**, **Import JSON**, **Reset**).
+
 ### Fixed (Phase 3 CI fix — `tests/run.sh`)
 - [tests/run.sh](tests/run.sh): Added `Spake2.java` to the `javac` command so `SyncCore.java` compiles cleanly in the standalone interop test. Verified full Java ↔ Python interop test locally (`PAIRING OK`, `PYTHON OK`, `JAVA OK`).
 - [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java), [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt) & [windows/crossclip.py](windows/crossclip.py): Added `PairListener.supportsPerDeviceKey()` (default `false`, overridden to `true` in `CrossSync.kt`) so legacy callers like `InteropTest.java` receive `groupKey` over SPAKE2 while app-level pairing generates a unique 32-byte per-device key. Verified locally with real Java `PairHost` ↔ Python `join()` SPAKE2 test (wrong-PIN rejection + exact key match).

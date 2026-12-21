@@ -3124,7 +3124,25 @@ def main():
     config.setdefault("sync_on", True)       # master switch
     config.setdefault("sync_text", True)     # text and links
     config.setdefault("sync_images", True)   # clipboard pictures and screenshots
+    config.setdefault("clip_history", [])    # recent non-sensitive text clips
+    config.setdefault("snippets", [])        # custom snippet shortcuts
     SAVE_DIR["path"] = config["save_dir"]
+
+    DEFAULT_KAOMOJI = [
+        "¯\\_(ツ)_/¯", "(╯°□°)╯︵ ┻━┻", "ಠ_ಠ", "(づ｡◕‿‿◕｡)づ",
+        "(^_^)", "(っ˘̩╭╮˘̩)っ", "♪~ ᕕ(ᐛ)ᕗ", "(☞ﾟヮﾟ)☞", "ʕ•ᴥ•ʔ", "✓ Done!", "🙏 Thanks!"
+    ]
+    DEFAULT_EMOJIS = [
+        "👍", "🔥", "❤️", "😂", "🎉", "🙏", "✅", "⚡", "🚀", "👀", "💯", "🤝", "📎", "📁", "🔗", "✨"
+    ]
+
+    def _record_clip_history(source, text):
+        if not text or len(text) > 4000:
+            return
+        hist = [h for h in config.get("clip_history", []) if isinstance(h, dict) and h.get("t") != text]
+        hist.insert(0, {"t": text, "f": str(source)[:40], "ts": int(time.time())})
+        config["clip_history"] = hist[:40]
+        save()
 
     def _store_group_key(raw_bytes):
         enc = _dpapi_call(raw_bytes, protect=True)
@@ -4424,6 +4442,119 @@ def main():
         ry = root.winfo_y() + (root.winfo_height() - dh) // 2
         dlg.geometry(f"{dw}x{dh}+{max(0, rx)}+{max(0, ry)}")
 
+    def show_history_dialog():
+        hist = [h for h in config.get("clip_history", []) if isinstance(h, dict) and h.get("t")]
+        dlg = tk.Toplevel(root)
+        dlg.title("Clipboard History")
+        dlg.configure(bg=BG)
+        dlg.transient(root)
+        dlg.grab_set()
+        body = tk.Frame(dlg, bg=CARD, padx=S(16), pady=S(14), highlightthickness=1, highlightbackground=BORDER)
+        body.pack(fill="both", expand=True, padx=S(10), pady=S(10))
+        hdr = tk.Frame(body, bg=CARD)
+        hdr.pack(fill="x", pady=(0, S(8)))
+        lab(hdr, f"Clipboard History ({len(hist)})", 13, FG, True, bg=CARD).pack(side="left")
+
+        def clear_hist():
+            config["clip_history"] = []
+            save()
+            dlg.destroy()
+            toast("Clipboard history cleared")
+
+        W.Btn(hdr, "Clear all", clear_hist, kind="danger", height=26, width=76, size=8, radius=13).pack(side="right")
+        if not hist:
+            lab(body, "No synced clipboard items yet.", 9, DIM, bg=CARD).pack(pady=S(16))
+        else:
+            sc_frame = tk.Frame(body, bg=CARD)
+            sc_frame.pack(fill="both", expand=True)
+            lb = tk.Listbox(sc_frame, bg="#0b1d42", fg=FG, selectbackground="#2453a6", selectforeground="#ffffff",
+                            relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER,
+                            font=font(9), height=min(12, max(4, len(hist))), width=48)
+            lb.pack(side="left", fill="both", expand=True)
+            for h in hist:
+                prev = str(h["t"]).replace("\n", " ")[:60]
+                lb.insert("end", f"{prev}   [{h.get('f', 'Device')}]")
+
+            def copy_selected():
+                sel = lb.curselection()
+                if not sel:
+                    return
+                txt = hist[sel[0]]["t"]
+                state["last"] = txt
+                root.clipboard_clear()
+                root.clipboard_append(txt)
+                root.update_idletasks()
+                state["sequence"] = clipboard.sequence()
+                if state["core"]:
+                    state["core"].send(txt)
+                toast("Copied & sent")
+                dlg.destroy()
+
+            brow = tk.Frame(body, bg=CARD)
+            brow.pack(fill="x", pady=(S(10), 0))
+            W.Btn(brow, "Copy & Send", copy_selected, kind="grad", height=32, size=9, radius=16).pack(side="right")
+        W.Btn(body, "Close", dlg.destroy, kind="ghost", height=30, width=80, size=9, radius=15).pack(anchor="w", pady=(S(8), 0))
+        dlg.update_idletasks()
+        dw, dh = max(S(440), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
+        dlg.geometry(f"{dw}x{dh}+{max(0, root.winfo_x() + (root.winfo_width() - dw) // 2)}+{max(0, root.winfo_y() + (root.winfo_height() - dh) // 2)}")
+
+    def show_snippets_dialog():
+        custom = [s for s in config.get("snippets", []) if isinstance(s, str) and s.strip()]
+        combined = list(custom) + DEFAULT_KAOMOJI + DEFAULT_EMOJIS
+        dlg = tk.Toplevel(root)
+        dlg.title("Emoji, Kaomoji & Snippets")
+        dlg.configure(bg=BG)
+        dlg.transient(root)
+        dlg.grab_set()
+        body = tk.Frame(dlg, bg=CARD, padx=S(16), pady=S(14), highlightthickness=1, highlightbackground=BORDER)
+        body.pack(fill="both", expand=True, padx=S(10), pady=S(10))
+        lab(body, "Emoji, Kaomoji & Snippets", 13, FG, True, bg=CARD).pack(anchor="w", pady=(0, S(8)))
+        lb = tk.Listbox(body, bg="#0b1d42", fg=FG, selectbackground="#2453a6", selectforeground="#ffffff",
+                        relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER,
+                        font=(EMOJI, 10), height=10, width=42)
+        lb.pack(fill="both", expand=True)
+        for item in combined:
+            lb.insert("end", item)
+        add_var = tk.StringVar()
+        arow = tk.Frame(body, bg=CARD)
+        arow.pack(fill="x", pady=(S(8), 0))
+        entry_box(arow, add_var).pack(side="left", fill="x", expand=True, ipady=S(4), padx=(0, S(6)))
+
+        def add_snip():
+            txt = add_var.get().strip()
+            if not txt:
+                return
+            custom.insert(0, txt[:500])
+            config["snippets"] = custom[:50]
+            save()
+            combined.insert(0, txt[:500])
+            lb.insert(0, txt[:500])
+            add_var.set("")
+
+        def use_snip():
+            sel = lb.curselection()
+            if not sel:
+                return
+            txt = combined[sel[0]]
+            state["last"] = txt
+            root.clipboard_clear()
+            root.clipboard_append(txt)
+            root.update_idletasks()
+            state["sequence"] = clipboard.sequence()
+            if state["core"]:
+                state["core"].send(txt)
+            toast(f"Copied & sent: {txt[:24]}")
+            dlg.destroy()
+
+        W.Btn(arow, "Add", add_snip, kind="ghost", height=30, width=64, size=9, radius=15).pack(side="right")
+        brow = tk.Frame(body, bg=CARD)
+        brow.pack(fill="x", pady=(S(10), 0))
+        W.Btn(brow, "Close", dlg.destroy, kind="ghost", height=30, width=80, size=9, radius=15).pack(side="left")
+        W.Btn(brow, "Copy & Send", use_snip, kind="grad", height=32, width=124, size=9, radius=16).pack(side="right")
+        dlg.update_idletasks()
+        dw, dh = max(S(400), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
+        dlg.geometry(f"{dw}x{dh}+{max(0, root.winfo_x() + (root.winfo_width() - dw) // 2)}+{max(0, root.winfo_y() + (root.winfo_height() - dh) // 2)}")
+
     def sync_menu(anchor):
         close_menu()
         win = tk.Toplevel(root)
@@ -4435,7 +4566,7 @@ def main():
         body.pack(fill="both", expand=True, padx=1, pady=1)
 
         def add_item(label_text, icon_name, action):
-            iw, ih = S(214), S(30)
+            iw, ih = S(218), S(30)
             cv = tk.Canvas(body, width=iw, height=ih, bg="#122347", highlightthickness=0, bd=0, cursor="hand2")
             cv.pack(fill="x")
             cv._icon = W.make_icon(icon_name, 14, FG, bg=None)
@@ -4454,6 +4585,8 @@ def main():
             draw()
 
         add_item("Troubleshoot / Connect via IP", "link", show_troubleshoot_dialog)
+        add_item("Clipboard History", "clipboard", show_history_dialog)
+        add_item("Emoji / Kaomoji / Snippets", "plus", show_snippets_dialog)
         add_item("New pairing code", "refresh", new_pairing)
         win.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
@@ -4706,6 +4839,95 @@ def main():
     W.Btn(recv_btns, "Choose folder...", choose_folder, kind="ghost", height=36, size=10, radius=18, icon="folder").grid(row=0, column=0, sticky="ew", padx=(0, S(5)))
     W.Btn(recv_btns, "Open folder", open_received, kind="ghost", height=36, size=10, radius=18).grid(row=0, column=1, sticky="ew", padx=(S(5), 0))
 
+    def build_diagnostics_text():
+        online_cnt = len(state["core"].online()) if state["core"] else 0
+        return (
+            f"PC: {host_name}  ·  LAN IP: {my_ip()}\n"
+            f"Ports: TCP/UDP {PORT}, Pairing UDP {PAIR_PORT}\n"
+            f"Saved devices: {len(config['devices'])} ({online_cnt} online)  ·  "
+            f"Per-device keys: {len(config.get('peer_keys', {}))}  ·  Revoked: {len(config.get('revoked_ids', []))}\n"
+            f"Clipboard history: {len(config.get('clip_history', []))}  ·  Snippets: {len(config.get('snippets', []))}"
+        )
+
+    def copy_diagnostics():
+        txt = "Cross Clipboard Windows Diagnostics\n" + build_diagnostics_text()
+        root.clipboard_clear()
+        root.clipboard_append(txt)
+        root.update_idletasks()
+        state["sequence"] = clipboard.sequence()
+        toast("Diagnostics copied")
+
+    def export_backup():
+        from tkinter import filedialog
+        p = filedialog.asksaveasfilename(title="Export Settings Backup", defaultextension=".json",
+                                          initialfile="crossclip-backup.json", filetypes=[("JSON", "*.json")])
+        if not p:
+            return
+        backup = {
+            "format": "crossclip-backup-v1",
+            "sync_text": bool(config.get("sync_text", True)),
+            "sync_images": bool(config.get("sync_images", True)),
+            "watch_shots": bool(config.get("watch_shots", True)),
+            "hosts": config.get("hosts", ""),
+            "snippets": config.get("snippets", []),
+            "devices": [{"id": d.get("id", ""), "name": d.get("name", ""), "ip": d.get("ip", ""),
+                         "auto_save": bool(d.get("auto_save", True))} for d in config.get("devices", [])],
+        }
+        try:
+            with open(p, "w", encoding="utf-8") as f:
+                json.dump(backup, f, indent=2)
+            toast("Backup exported")
+        except OSError as e:
+            toast(f"Export failed: {e}")
+
+    def import_backup():
+        from tkinter import filedialog
+        p = filedialog.askopenfilename(title="Import Settings Backup", filetypes=[("JSON", "*.json")])
+        if not p:
+            return
+        try:
+            with open(p, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict) or data.get("format") != "crossclip-backup-v1":
+                toast("Invalid backup file")
+                return
+            for k in ("sync_text", "sync_images", "watch_shots"):
+                if k in data:
+                    config[k] = bool(data[k])
+            if isinstance(data.get("hosts"), str):
+                config["hosts"] = data["hosts"]
+                hosts_var.set(data["hosts"])
+            if isinstance(data.get("snippets"), list):
+                config["snippets"] = [str(s)[:500] for s in data["snippets"] if str(s).strip()][:50]
+            save()
+            toast("Backup imported")
+        except Exception as e:
+            toast(f"Import failed: {e}")
+
+    def reset_settings():
+        from tkinter import messagebox
+        if not messagebox.askyesno("Reset settings?", "Clear manual IPs, clipboard history, and custom snippets? Paired devices stay saved."):
+            return
+        config["hosts"] = ""
+        config["clip_history"] = []
+        config["snippets"] = []
+        hosts_var.set("")
+        save()
+        toast("Settings reset")
+
+    diag_card = W.Card(b, pad=12)
+    diag_card.pack(fill="x", pady=S(4))
+    lab(diag_card.body, "Diagnostics & Backup", 11, ACCENT, True, bg=CARD).pack(fill="x")
+    lab(diag_card.body, build_diagnostics_text(), 8, DIM, bg=CARD, wraplength=S(640)).pack(fill="x", pady=(S(3), S(6)))
+    db_btns = tk.Frame(diag_card.body, bg=CARD)
+    db_btns.pack(fill="x")
+    for i in range(4):
+        db_btns.columnconfigure(i, weight=1, uniform="db")
+    W.Btn(db_btns, "Diagnostics", copy_diagnostics, kind="ghost", height=32, size=8, radius=16).grid(row=0, column=0, sticky="ew", padx=(0, S(3)))
+    W.Btn(db_btns, "Export JSON", export_backup, kind="ghost", height=32, size=8, radius=16).grid(row=0, column=1, sticky="ew", padx=S(3))
+    W.Btn(db_btns, "Import JSON", import_backup, kind="ghost", height=32, size=8, radius=16).grid(row=0, column=2, sticky="ew", padx=S(3))
+    W.Btn(db_btns, "Reset", reset_settings, kind="danger", height=32, size=8, radius=16).grid(row=0, column=3, sticky="ew", padx=(S(3), 0))
+
     about_card = W.Card(b, pad=14)
     about_card.pack(fill="x", pady=S(5))
     lab(about_card.body, "About", 11, ACCENT, True, bg=CARD).pack(fill="x")
@@ -4819,6 +5041,7 @@ def main():
                 if clipboard.set(event[2]):
                     state["last"] = event[2].replace("\r\n", "\n")
                     state["sequence"] = clipboard.sequence()
+                    _record_clip_history(event[1], event[2])
                     status.set(f"Copied from {event[1]} ({len(event[2])} characters)")
         elif kind == "image":
             if config["sync_on"] and state["core"] and config["sync_images"]:
@@ -5111,6 +5334,7 @@ def main():
                         if text != state["last"]:
                             state["last"] = text
                             if config["sync_text"]:
+                                _record_clip_history("This PC", text)
                                 core.send(text)
                     elif core and config["sync_images"] and not clipboard.private():
                         if state["skip_next_img"]:

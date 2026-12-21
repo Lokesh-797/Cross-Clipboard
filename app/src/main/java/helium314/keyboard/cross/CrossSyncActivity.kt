@@ -271,14 +271,92 @@ class CrossSyncActivity : CrossScreen() {
             .show()
     }
 
+    private fun showHistoryDialog() {
+        CrossSync.ensureHistoryLoaded(this)
+        val items = CrossSync.clipHistory.toList()
+        if (items.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Clipboard History")
+                .setMessage("No synced clipboard items yet.")
+                .setPositiveButton("Close", null).show()
+            return
+        }
+        val labels = items.map { e ->
+            val preview = e.text.replace('\n', ' ').take(48)
+            "$preview\n(${e.from})"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Clipboard History (${items.size})")
+            .setItems(labels) { _, which ->
+                val chosen = items[which].text
+                CrossSync.ignoreNextClipboardChange()
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    .setPrimaryClip(ClipData.newPlainText("Cross Clipboard", chosen))
+                CrossSync.sendTextNow(chosen)
+                toast("Copied & sent to paired device")
+            }
+            .setNeutralButton("Clear all") { _, _ ->
+                CrossSync.clearClipHistory(this)
+                toast("Clipboard history cleared")
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun showSnippetsDialog() {
+        val custom = CrossSync.loadSnippets(this).toMutableList()
+        val combined = mutableListOf<String>()
+        combined.addAll(custom)
+        combined.addAll(CrossSync.DEFAULT_KAOMOJI)
+        combined.addAll(CrossSync.DEFAULT_EMOJIS)
+        AlertDialog.Builder(this)
+            .setTitle("Emoji, Kaomoji & Snippets")
+            .setItems(combined.toTypedArray()) { _, which ->
+                val text = combined[which]
+                CrossSync.ignoreNextClipboardChange()
+                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                    .setPrimaryClip(ClipData.newPlainText("Cross Snippet", text))
+                CrossSync.sendTextNow(text)
+                toast("Copied & sent: $text")
+            }
+            .setNeutralButton("Add snippet") { _, _ ->
+                val input = EditText(this).apply {
+                    hint = "Type custom snippet (e.g. email, address, reply)"
+                    setTextColor(TEXT); setHintTextColor(SECONDARY)
+                    background = glassDrawable(12, 0x22000000, 0x44FFFFFF)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("New snippet shortcut")
+                    .setView(input)
+                    .setPositiveButton("Save") { _, _ ->
+                        val s = input.text.toString().trim()
+                        if (s.isNotEmpty()) {
+                            custom.add(0, s)
+                            CrossSync.saveSnippets(this, custom)
+                            toast("Snippet saved")
+                        }
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
     private fun menu(anchor: View) {
         PopupMenu(this, anchor).apply {
             menu.add(0, 3, 0, "Troubleshoot / Connect via IP")
-            menu.add(0, 1, 1, "New pairing code")
-            menu.add(0, 2, 2, "Forget all devices")
+            menu.add(0, 4, 1, "Clipboard History")
+            menu.add(0, 5, 2, "Emoji / Kaomoji / Snippets")
+            menu.add(0, 6, 3, "Diagnostics & Backup")
+            menu.add(0, 1, 4, "New pairing code")
+            menu.add(0, 2, 5, "Forget all devices")
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     3 -> showTroubleshootDialog()
+                    4 -> showHistoryDialog()
+                    5 -> showSnippetsDialog()
+                    6 -> startActivity(android.content.Intent(this@CrossSyncActivity, CrossDiagnosticsActivity::class.java))
                     1 -> { CrossSync.startPairing(this@CrossSyncActivity) { if (resumed && !isFinishing) rebuild() }; rebuild() }
                     2 -> AlertDialog.Builder(this@CrossSyncActivity).setTitle("Forget all saved devices?")
                         .setPositiveButton("Forget") { _, _ ->
