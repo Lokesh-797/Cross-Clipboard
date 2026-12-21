@@ -2,6 +2,18 @@
 
 ## 2026-12-21
 
+### Added (Phase 2: Transfer Engine v3 — Resume, Parallel small files, Per-device approval & mDNS)
+- **Byte-offset resume (`FILE_RESUME = 9`)**:
+  - [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java) & [windows/crossclip.py](windows/crossclip.py): Added `FILE_RESUME = 9` alongside legacy `FILE = 6` (100% backwards-compatible with existing interop tests). Header carries a fast 16-hex SHA-256 fingerprint (size + first 64 KB); receiver replies with an 8-byte byte offset so interrupted transfers resume cleanly from `.part` without re-sending already received bytes.
+  - [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt) & [windows/crossclip.py](windows/crossclip.py): Preserves `.part` + resume metadata (`cross_resume_map` / `.part.meta`) on disconnect/network drop, deletes immediately on user cancel, and cleans up metadata on commit. Supports MediaStore `"wa"` append and legacy file append on Android.
+- **Multiple parallel small files (`< 25 MB`, up to 3 concurrent streams)**:
+  - [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt) & [windows/crossclip.py](windows/crossclip.py): Sends up to 3 small files (`< 25 MB`) concurrently while running large files (`≥ 25 MB`) exclusively for maximum throughput. Converted Windows `_active_send` into `_active_sends` set so cancelling parallel sends hits every stream cleanly.
+- **Per-device receive approval toggle (with Auto-save ON/OFF)**:
+  - **Android** ([CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt), [CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt), [CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt)): Added **Auto-save: ON / Ask before saving** pill per saved device (defaults ON for existing devices); when OFF, prompts once per batch with **Accept / Decline** and **"Always auto-save"** checkbox.
+  - **Windows** ([windows/crossclip.py](windows/crossclip.py)): Added **Auto-save / Ask first** pill per saved device plus non-blocking **Accept / Decline** dialog with **"Always auto-save"** checkbox.
+- **Auto-detect best interface & mDNS fallback (`_crossclip._tcp.local.`)**:
+  - [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java), [CrossMdns.kt](app/src/main/java/helium314/keyboard/cross/CrossMdns.kt) & [windows/crossclip.py](windows/crossclip.py): Skips VPN/virtual/link-local interfaces when picking LAN IPs and broadcast targets. Added zero-dependency mDNS fallback via Android `NsdManager` and Python stdlib multicast DNS (`224.0.0.251:5353`) calling `addDynamicHost` / `add_dynamic_host`.
+
 ### Added (Phase 1: Folder transfer, Quick actions, Keep-awake service, Windows toasts & Context menu)
 - **Folder transfer (both sides)**:
   - [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java) & [windows/crossclip.py](windows/crossclip.py): Added `cleanRelPath()` / `clean_rel_path()` to preserve safe relative subfolder paths (blocks `..`, drive prefixes, reserved DOS names, caps depth at 16 and UTF-8 length at 480 bytes; plain filenames remain identical to `cleanName`/`clean_name`). Used consistently in `QUEUE`, `CANCEL`, `cancelFile`/`cancel_file_transfer`, `sendFile`/`send_file`, and `receiveFile`/`_receive_file`.

@@ -36,10 +36,41 @@ class CrossSyncActivity : CrossScreen() {
     private var devicesBox: LinearLayout? = null
     private var devicesSignature = ""
     private var failedDevice: CrossSync.Saved? = null
+    private var approvalDialogShown: CrossSync.ApprovalRequest? = null
     private var resumed = false
+
+    private fun checkPendingApproval() {
+        val req = CrossSync.pendingApproval
+        if (req == null || req === approvalDialogShown || isFinishing || isDestroyed) return
+        approvalDialogShown = req
+        val cb = android.widget.CheckBox(this).apply {
+            text = "Always auto-save files from ${req.fromName}"
+            setTextColor(TEXT)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), 0)
+            addView(label("${req.fromName} wants to send:\n${req.summary}", 14f, TEXT))
+            addView(cb, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Incoming file transfer")
+            .setView(box)
+            .setCancelable(false)
+            .setPositiveButton("Accept") { _, _ ->
+                CrossSync.answerApproval(true, cb.isChecked, this)
+                approvalDialogShown = null
+            }
+            .setNegativeButton("Decline") { _, _ ->
+                CrossSync.answerApproval(false, false, this)
+                approvalDialogShown = null
+            }
+            .show()
+    }
 
     private val ticker = object : Runnable {
         override fun run() {
+            checkPendingApproval()
             updateChip()
             val signature = CrossSync.onlineIps().sorted().joinToString() + "|" + CrossSync.saved(this@CrossSyncActivity).joinToString { it.id + it.ip }
             if (signature != devicesSignature) fillDevices()
@@ -252,6 +283,17 @@ class CrossSyncActivity : CrossScreen() {
                 maxLines = 1; isSingleLine = true
             })
             info.addView(sub)
+            val autoSave = CrossSync.isAutoSave(this, device.id, device.ip)
+            val autoChip = pill(if (autoSave) "Auto-save: ON" else "Ask before saving",
+                if (autoSave) 0xFF5EB8FF.toInt() else 0xFFFFB74D.toInt(),
+                if (autoSave) 0x223A82F7 else 0x22FF9800, 10.5f).apply {
+                isClickable = true
+                setOnClickListener {
+                    CrossSync.setAutoSave(this@CrossSyncActivity, device, !autoSave)
+                    fillDevices()
+                }
+            }
+            info.addView(autoChip, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
             line.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
             val connectButton = smallButton(if (isOn) "Connected" else "Connect", textSizeSp = 12f, padH = 8) { if (!isOn) connect(device) }
             if (isOn) { connectButton.alpha = 0.4f; connectButton.isEnabled = false; connectButton.isClickable = false }

@@ -96,6 +96,17 @@ object CrossSync {
     private val streamItems = ConcurrentHashMap<OutputStream, QueueItem>()
     private val sendQueue = ArrayDeque<Pair<Uri, QueueItem>>()
     private val safFolderCache = HashMap<String, Uri>()
+    private val resumeLock = Any()
+    private const val PREF_RESUME = "cross_resume_map"
+    private const val PREF_AUTO_SAVE = "cross_auto_save_"
+    private const val SMALL_FILE_THRESHOLD = 25L * 1024 * 1024
+    private const val MAX_PARALLEL_SMALL = 3
+    @Volatile private var batchApprovedIp = ""
+    class ApprovalRequest(val fromName: String, val fromId: String, val fromIp: String, val summary: String) {
+        val latch = java.util.concurrent.CountDownLatch(1)
+        @Volatile var approved = false
+    }
+    @Volatile var pendingApproval: ApprovalRequest? = null; private set
     @Volatile private var appCtx: Context? = null
     @Volatile private var senderAlive = false
     /** Bytes of the files that are not cancelled. */
@@ -115,6 +126,7 @@ object CrossSync {
         if (!queueSending) busy = active
         if (!active) {
             speed = 0
+            batchApprovedIp = ""
             transfer = ""; transferPercent = -1; transferDetail = ""
             appCtx?.let { CrossTransferService.update(it, false) }
         }
@@ -257,8 +269,119 @@ object CrossSync {
         }
     }
 
-    private class Incoming(val uri: Uri?, val file: File?, val stream: OutputStream, val queueItem: QueueItem, val tree: Boolean = false)
+    private class Incoming(
+        val uri: Uri?, val file: File?, val stream: OutputStream, val queueItem: QueueItem,
+        val tree: Boolean = false, val resumeKey: String = "", val fingerprint: String = "", val baseOffset: Long = 0L
+    )
     private val incoming = HashMap<OutputStream, Incoming>()
+
+    private fun autoSaveKey(idOrIp: String) = PREF_AUTO_SAVE + idOrIp.replace(Regex("[^A-Za-z0-9._:-]"), "_")
+
+    fun isAutoSave(context: Context, deviceId: String, ip: String = ""): Boolean {
+        val prefs = context.prefs()
+        if (deviceId.isNotEmpty() && prefs.contains(autoSaveKey(deviceId))) return prefs.getBoolean(autoSaveKey(deviceId), true)
+        if (ip.isNotEmpty() && prefs.contains(autoSaveKey(ip))) return prefs.getBoolean(autoSaveKey(ip), true)
+        return true
+    }
+
+    fun setAutoSave(context: Context, device: Saved, autoSave: Boolean) {
+        context.prefs().edit()
+            .putBoolean(autoSaveKey(device.id), autoSave)
+            .putBoolean(autoSaveKey(device.ip), autoSave)
+            .apply()
+    }
+
+    fun answerApproval(approved: Boolean, rememberAutoSave: Boolean = false, context: Context? = null) {
+        val req = pendingApproval ?: return
+        pendingApproval = null
+        req.approved = approved
+        if (approved) {
+            batchApprovedIp = req.fromIp
+            if (rememberAutoSave && context != null) {
+                context.prefs().edit()
+                    .putBoolean(autoSaveKey(req.fromId), true)
+                    .putBoolean(autoSaveKey(req.fromIp), true)
+                    .apply()
+            }
+        }
+        req.latch.countDown()
+        main.post { onChange?.invoke() }
+    }
+
+    private fun awaitApprovalIfNeeded(context: Context, fromId: String, fromName: String, fromIp: String, fileName: String, size: Long): Boolean {
+        if (isAutoSave(context, fromId, fromIp)) return true
+        if (fromIp.isNotEmpty() && fromIp == batchApprovedIp) return true
+        val req = ApprovalRequest(fromName, fromId, fromIp, "${fileName.substringAfterLast('/')} (${formatSize(size)})")
+        pendingApproval = req
+        main.post { onChange?.invoke() }
+        return try {
+            val answered = req.latch.await(60, java.util.concurrent.TimeUnit.SECONDS)
+            answered && req.approved
+        } catch (_: InterruptedException) {
+            false
+        } finally {
+            if (pendingApproval === req) pendingApproval = null
+        }
+    }
+
+    private fun resumeKey(cleanPath: String, size: Long, fp: String): String =
+        if (fp.isEmpty()) "" else sha("$cleanPath\t$size\t$fp".toByteArray()).take(24)
+
+    private fun saveResumeEntry(context: Context, key: String, uriOrPath: String, isUri: Boolean, offset: Long, size: Long, fp: String) {
+        if (key.isEmpty() || offset <= 0L) return
+        synchronized(resumeLock) {
+            val prefs = context.prefs()
+            val lines = (prefs.getString(PREF_RESUME, "") ?: "").lines().filter { it.isNotBlank() && !it.startsWith("$key\t") }.toMutableList()
+            lines.add("$key\t${if (isUri) "U" else "F"}\t$offset\t$size\t$fp\t$uriOrPath")
+            val trimmed = if (lines.size > 40) lines.takeLast(40) else lines
+            prefs.edit().putString(PREF_RESUME, trimmed.joinToString("\n")).apply()
+        }
+    }
+
+    private class ResumeEntry(val isUri: Boolean, val offset: Long, val size: Long, val fp: String, val loc: String)
+
+    private fun loadResumeEntry(context: Context, key: String, size: Long, fp: String): ResumeEntry? {
+        if (key.isEmpty()) return null
+        return synchronized(resumeLock) {
+            val raw = context.prefs().getString(PREF_RESUME, "") ?: ""
+            val line = raw.lines().firstOrNull { it.startsWith("$key\t") } ?: return@synchronized null
+            val p = line.split('\t', limit = 6)
+            if (p.size != 6) return@synchronized null
+            val off = p[2].toLongOrNull() ?: return@synchronized null
+            val sz = p[3].toLongOrNull() ?: return@synchronized null
+            if (sz != size || p[4] != fp || off <= 0L || off > size) return@synchronized null
+            ResumeEntry(p[1] == "U", off, sz, p[4], p[5])
+        }
+    }
+
+    private fun clearResumeEntry(context: Context, key: String) {
+        if (key.isEmpty()) return
+        synchronized(resumeLock) {
+            val prefs = context.prefs()
+            val raw = prefs.getString(PREF_RESUME, "") ?: ""
+            if (raw.isEmpty()) return
+            val kept = raw.lines().filter { it.isNotBlank() && !it.startsWith("$key\t") }
+            prefs.edit().putString(PREF_RESUME, kept.joinToString("\n")).apply()
+        }
+    }
+
+    private fun computeFingerprint(app: Context, uri: Uri, size: Long): String {
+        return try {
+            val md = MessageDigest.getInstance("SHA-256")
+            md.update(size.toString().toByteArray())
+            app.contentResolver.openInputStream(uri)?.use { ins ->
+                val buf = ByteArray(64 * 1024)
+                var total = 0
+                while (total < buf.size) {
+                    val n = ins.read(buf, total, buf.size - total)
+                    if (n < 0) break
+                    total += n
+                }
+                if (total > 0) md.update(buf, 0, total)
+            }
+            md.digest().joinToString("") { "%02x".format(it) }.take(16)
+        } catch (_: Exception) { "" }
+    }
 
     @Volatile var status = "Off"; private set
     fun note(text: String) { status = text }
@@ -422,11 +545,7 @@ object CrossSync {
         return (listOf(last) + manual + savedIps).filter { it.isNotEmpty() }.distinct()
     }
 
-    fun localAddresses(): List<String> = try {
-        NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
-            .flatMap { it.inetAddresses.toList() }.filterIsInstance<Inet4Address>()
-            .filter { it.isSiteLocalAddress }.mapNotNull { it.hostAddress }
-    } catch (e: Exception) { emptyList() }
+    fun localAddresses(): List<String> = SyncCore.bestLocalAddresses()
 
     // ---- pairing ----
 
@@ -559,6 +678,8 @@ object CrossSync {
                     override fun openFile(from: String, name: String, size: Long): OutputStream? = openIncoming(app, from, name, size)
                     override fun openFile(fromId: String, fromName: String, fromIp: String, name: String, size: Long): OutputStream? =
                         openIncoming(app, fromName, name, size, fromId, fromIp)
+                    override fun openFileResumable(fromId: String, fromName: String, fromIp: String, name: String, size: Long, fingerprint: String): SyncCore.Listener.ResumeHandle? =
+                        openIncomingResumable(app, fromName, name, size, fromId, fromIp, fingerprint)
                     override fun onQueue(fromName: String, names: Array<String>, sizes: LongArray) = this@CrossSync.onQueue(fromName, names, sizes)
                     override fun onQueue(fromId: String, fromName: String, fromIp: String, names: Array<String>, sizes: LongArray) =
                         this@CrossSync.onQueue(fromName, names, sizes, fromId, fromIp)
@@ -585,10 +706,12 @@ object CrossSync {
                         updateServiceProgress()
                     }
                     override fun fileDone(from: String, name: String, size: Long, ok: Boolean, stream: OutputStream) {
-                        finishIncoming(app, from, name, size, ok, stream)
+                        finishIncoming(app, from, name, size, ok, stream, got = -1L, cancelledFlag = false)
                     }
                     override fun fileDoneAndConfirm(from: String, name: String, size: Long, ok: Boolean, stream: OutputStream): Boolean =
-                        finishIncoming(app, from, name, size, ok, stream)
+                        finishIncoming(app, from, name, size, ok, stream, got = -1L, cancelledFlag = false)
+                    override fun fileDoneResumable(from: String, name: String, size: Long, got: Long, ok: Boolean, cancelled: Boolean, stream: OutputStream): Boolean =
+                        finishIncoming(app, from, name, size, ok, stream, got = got, cancelledFlag = cancelled)
                 })
                 started.start()
                 main.post { attach(app, started, gen) }
@@ -613,6 +736,9 @@ object CrossSync {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             listener = ClipboardManager.OnPrimaryClipChangedListener { send(context, clipboard) }
                 .also { clipboard.addPrimaryClipChangedListener(it) }
+            CrossMdns.start(context, Build.MODEL, SyncCore.PORT) { ip ->
+                core?.addDynamicHost(ip)
+            }
             onChange?.invoke()
         }
     }
@@ -628,8 +754,14 @@ object CrossSync {
         core?.cancelAll()
         core?.stop()
         core = null
+        CrossMdns.stop()
         multicastLock?.release()
         multicastLock = null
+        pendingApproval?.let { req ->
+            req.approved = false
+            req.latch.countDown()
+            pendingApproval = null
+        }
         synchronized(queueLock) {
             stopAll = true
             sendQueue.clear()
@@ -684,12 +816,26 @@ object CrossSync {
         return current
     }
 
-    private fun openIncoming(context: Context, from: String, name: String, size: Long, fromId: String = "", fromIp: String = ""): OutputStream? {
+    private fun openIncoming(context: Context, from: String, name: String, size: Long, fromId: String = "", fromIp: String = ""): OutputStream? =
+        openIncomingResumable(context, from, name, size, fromId, fromIp, "")?.stream
+
+    private fun openIncomingResumable(context: Context, from: String, name: String, size: Long, fromId: String = "", fromIp: String = "", fingerprint: String = ""): SyncCore.Listener.ResumeHandle? {
         appCtx = context.applicationContext
         val clean = SyncCore.cleanRelPath(name)
         val parts = clean.split('/')
         val dirParts = if (parts.size > 1) parts.dropLast(1) else emptyList()
         val fileName = parts.last()
+        // Per-device receive approval (auto-save ON by default; Ask first prompts once per batch)
+        if (!awaitApprovalIfNeeded(context, fromId, from, fromIp, clean, size)) {
+            synchronized(queueLock) {
+                queue.firstOrNull { !it.sending && it.state == 0 && it.relPath == clean }?.let {
+                    it.cancelled = true; it.state = 3
+                }
+                refreshBusy()
+            }
+            main.post { onChange?.invoke() }
+            return null
+        }
         val current: QueueItem
         synchronized(queueLock) {
             val waiting = queue.firstOrNull { !it.sending && it.state == 0 && it.relPath == clean && it.size == size }
@@ -729,23 +875,45 @@ object CrossSync {
             transfer = "Receiving $clean"; transferPercent = -2; transferDetail = "Receiving, please keep the app and WiFi on"
         }
         updateServiceProgress()
+        val rKey = resumeKey(clean, size, fingerprint)
         return try {
             val tree = context.prefs().getString(PREF_SAVE_TREE, null)?.let { Uri.parse(it) }
-            if (tree == null && size > 0) {
+            val existing = loadResumeEntry(context, rKey, size, fingerprint)
+            var resumedItem: Incoming? = null
+            if (existing != null) {
+                try {
+                    if (existing.isUri) {
+                        val u = Uri.parse(existing.loc)
+                        val os = context.contentResolver.openOutputStream(u, "wa")
+                        if (os != null) {
+                            resumedItem = Incoming(u, null, java.io.BufferedOutputStream(os, 1 shl 20), current, tree != null, rKey, fingerprint, existing.offset)
+                        }
+                    } else {
+                        val f = File(existing.loc)
+                        if (f.exists() && f.length() == existing.offset) {
+                            val os = java.io.BufferedOutputStream(java.io.FileOutputStream(f, true), 1 shl 20)
+                            resumedItem = Incoming(null, f, os, current, false, rKey, fingerprint, existing.offset)
+                        }
+                    }
+                } catch (_: Exception) {
+                    clearResumeEntry(context, rKey)
+                }
+            }
+            if (resumedItem == null && tree == null && size > 0) {
                 val targetDir = if (Build.VERSION.SDK_INT >= 29) Environment.getExternalStorageDirectory()
                 else context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: Environment.getExternalStorageDirectory()
                 val free = try { android.os.StatFs(targetDir.path).availableBytes } catch (e: Exception) { Long.MAX_VALUE }
                 val reserve = 64L * 1024 * 1024
                 if (size > Long.MAX_VALUE - reserve || size + reserve > free) throw java.io.IOException("not enough free storage")
             }
-            val item = if (tree != null) {
+            val item = resumedItem ?: if (tree != null) {
                 val parent = ensureSafDir(context, tree, dirParts)
                 val uri = DocumentsContract.createDocument(context.contentResolver, parent, "application/octet-stream", fileName)!!
                 val os = context.contentResolver.openOutputStream(uri) ?: run {
                     try { DocumentsContract.deleteDocument(context.contentResolver, uri) } catch (_: Exception) { }
                     throw java.io.IOException("cannot open output stream")
                 }
-                Incoming(uri, null, java.io.BufferedOutputStream(os, 1 shl 20), current, true)
+                Incoming(uri, null, java.io.BufferedOutputStream(os, 1 shl 20), current, true, rKey, fingerprint, 0L)
             } else if (Build.VERSION.SDK_INT >= 29) {
                 val relDir = if (dirParts.isEmpty()) "Download/CrossClipboard"
                 else "Download/CrossClipboard/${dirParts.joinToString("/")}"
@@ -759,7 +927,7 @@ object CrossSync {
                     try { context.contentResolver.delete(uri, null, null) } catch (_: Exception) { }
                     throw java.io.IOException("cannot open output stream")
                 }
-                Incoming(uri, null, java.io.BufferedOutputStream(os, 1 shl 20), current)
+                Incoming(uri, null, java.io.BufferedOutputStream(os, 1 shl 20), current, false, rKey, fingerprint, 0L)
             } else {
                 val baseFolder = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "CrossClipboard").apply { mkdirs() }
                 val folder = if (dirParts.isEmpty()) baseFolder else File(baseFolder, dirParts.joinToString("/")).apply { mkdirs() }
@@ -778,16 +946,17 @@ object CrossSync {
                     file.delete()
                     throw e
                 }
-                Incoming(null, file, os, current)
+                Incoming(null, file, os, current, false, rKey, fingerprint, 0L)
             }
+            if (item.baseOffset > 0L) current.done = item.baseOffset
             synchronized(incoming) { incoming[item.stream] = item }
             streamItems[item.stream] = current
             // Cancel may have arrived while creating the file
             if (current.cancelled) {
-                finishIncoming(context, from, clean, size, false, item.stream)
+                finishIncoming(context, from, clean, size, false, item.stream, got = item.baseOffset, cancelledFlag = true)
                 return null
             }
-            item.stream
+            SyncCore.Listener.ResumeHandle(item.stream, item.baseOffset)
         } catch (e: Exception) {
             Log.w(TAG, "cannot store incoming file", e)
             synchronized(queueLock) {
@@ -798,22 +967,29 @@ object CrossSync {
         }
     }
 
-    private fun finishIncoming(context: Context, from: String, name: String, size: Long, ok: Boolean, stream: OutputStream): Boolean {
+    private fun finishIncoming(context: Context, from: String, name: String, size: Long, ok: Boolean, stream: OutputStream, got: Long = -1L, cancelledFlag: Boolean = false): Boolean {
         streamItems.remove(stream)
         val item = synchronized(incoming) { incoming.remove(stream) } ?: return false
         val finished = item.queueItem
-        var actuallyOk = ok && !finished.cancelled
+        val userCancelled = finished.cancelled || cancelledFlag
+        var actuallyOk = ok && !userCancelled
         try {
             stream.close()
         } catch (e: Exception) {
             actuallyOk = false
             Log.w(TAG, "could not close incoming file", e)
         }
+        val keepPart = !actuallyOk && !userCancelled && item.resumeKey.isNotEmpty() && got in 1 until size
         try {
-            if (item.tree) {
+            if (keepPart) {
+                val loc = item.uri?.toString() ?: item.file?.absolutePath ?: ""
+                if (loc.isNotEmpty()) saveResumeEntry(context, item.resumeKey, loc, item.uri != null, got, size, item.fingerprint)
+            } else if (item.tree) {
+                clearResumeEntry(context, item.resumeKey)
                 if (actuallyOk) finished.savedUri = item.uri
                 else DocumentsContract.deleteDocument(context.contentResolver, item.uri!!)
             } else if (item.uri != null) {
+                clearResumeEntry(context, item.resumeKey)
                 if (actuallyOk) {
                     val rows = context.contentResolver.update(item.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                     if (rows <= 0) {
@@ -824,6 +1000,7 @@ object CrossSync {
                     }
                 } else context.contentResolver.delete(item.uri, null, null)
             } else if (item.file != null) {
+                clearResumeEntry(context, item.resumeKey)
                 if (actuallyOk && item.file.name.endsWith(".part")) {
                     var target = File(item.file.parentFile, item.file.name.removeSuffix(".part"))
                     if (target.exists()) {
@@ -851,13 +1028,16 @@ object CrossSync {
         synchronized(queueLock) {
             finished.state = if (actuallyOk) 2 else 3
             if (actuallyOk) finished.done = finished.size
+            else if (keepPart && got > 0) finished.done = got
             speed = 0
             refreshBusy()
             touch()
         }
-        val text = if (actuallyOk) "Received $name (${formatSize(size)}) from $from, saved in ${saveFolderName(context)}"
-        else if (finished.cancelled) "Receiving $name cancelled"
-        else "Receiving $name failed"
+        val shortName = name.substringAfterLast('/')
+        val text = if (actuallyOk) "Received $shortName (${formatSize(size)}) from $from, saved in ${saveFolderName(context)}"
+        else if (userCancelled) "Receiving $shortName cancelled"
+        else if (keepPart) "Receiving $shortName paused (${formatSize(got)} saved for resume)"
+        else "Receiving $shortName failed"
         fileLog.add(text)
         main.post { Toast.makeText(context, text, Toast.LENGTH_LONG).show(); onChange?.invoke() }
         return actuallyOk
@@ -1030,8 +1210,12 @@ object CrossSync {
         }
         updateServiceProgress()
         Thread {
-            var sent = 0
-            var attempted = 0
+            val sentCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val attemptedCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val activeSmall = java.util.concurrent.atomic.AtomicInteger(0)
+            val activeLarge = java.util.concurrent.atomic.AtomicBoolean(false)
+            val sendPool = java.util.concurrent.Executors.newFixedThreadPool(MAX_PARALLEL_SMALL)
+            val doneLatch = Object()
             try {
                 val items = entries.map { (u, rp) -> u to readItemInfo(app, u, rp) }
                 synchronized(queueLock) {
@@ -1043,55 +1227,86 @@ object CrossSync {
                 main.post { onChange?.invoke() }
                 running.sendQueue(device.ip, items.map { it.second.relPath }.toTypedArray(), items.map { it.second.size }.toLongArray())
                 while (true) {
-                    val next = synchronized(queueLock) {
-                        if (stopAll || sendQueue.isEmpty()) {
+                    val next: Pair<Uri, QueueItem>? = synchronized(queueLock) {
+                        if (stopAll) {
                             senderAlive = false
                             null
+                        } else if (sendQueue.isEmpty()) {
+                            if (activeSmall.get() == 0 && !activeLarge.get()) {
+                                senderAlive = false
+                                null
+                            } else {
+                                null // wait for running workers
+                            }
                         } else {
-                            sendQueue.removeFirst()
+                            val peek = sendQueue.first()
+                            val isSmall = peek.second.size < SMALL_FILE_THRESHOLD
+                            if (isSmall && !activeLarge.get() && activeSmall.get() < MAX_PARALLEL_SMALL) {
+                                sendQueue.removeFirst()
+                            } else if (!isSmall && activeSmall.get() == 0 && !activeLarge.get()) {
+                                sendQueue.removeFirst()
+                            } else {
+                                null // wait for slot
+                            }
                         }
-                    } ?: break
+                    }
+                    if (next == null) {
+                        val shouldExit = synchronized(queueLock) { !senderAlive }
+                        if (shouldExit) break
+                        synchronized(doneLatch) { try { doneLatch.wait(200) } catch (_: InterruptedException) { } }
+                        continue
+                    }
                     val (uri, item) = next
                     if (stopAll || item.cancelled) {
                         item.cancelled = true
                         item.state = 3
                         continue
                     }
-                    attempted++
+                    val isSmall = item.size < SMALL_FILE_THRESHOLD
+                    if (isSmall) activeSmall.incrementAndGet() else activeLarge.set(true)
+                    attemptedCount.incrementAndGet()
                     item.state = 1
-                    try {
-                        val stream = app.contentResolver.openInputStream(uri)
-                        if (stream == null) { item.state = 3; continue }
-                        if (synchronized(queueLock) { stopAll || item.cancelled }) {
-                            try { stream.close() } catch (_: Exception) { }
-                            item.cancelled = true
-                            item.state = 3
-                            continue
-                        }
-                        val begin = System.currentTimeMillis()
-                        stream.use {
-                            val ok = running.sendFile(device.ip, item.relPath, item.size, it) { doneBytes, total ->
-                                if (item.cancelled || stopAll) return@sendFile
-                                val seconds = ((System.currentTimeMillis() - begin) / 1000.0).coerceAtLeast(0.1)
-                                item.done = doneBytes
-                                speed = (doneBytes / seconds).toLong()
-                                val pct = if (total > 0) (doneBytes * 100 / total).toInt() else 0
-                                transfer = "Sending ${item.name}"; transferPercent = pct
-                                transferDetail = "$pct%  ·  ${formatSize(doneBytes)} of ${formatSize(total)}  ·  ${formatSize(speed)}/s"
-                                updateServiceProgress()
+                    sendPool.execute {
+                        try {
+                            val fp = computeFingerprint(app, uri, item.size)
+                            val stream = app.contentResolver.openInputStream(uri)
+                            if (stream == null) { item.state = 3; return@execute }
+                            if (synchronized(queueLock) { stopAll || item.cancelled }) {
+                                try { stream.close() } catch (_: Exception) { }
+                                item.cancelled = true
+                                item.state = 3
+                                return@execute
                             }
-                            val actuallyOk = ok && !item.cancelled && !stopAll
-                            item.state = if (actuallyOk) 2 else 3
-                            if (actuallyOk) { item.done = item.size; sent++; markLastIp(app, device.ip) }
-                            else if (stopAll) item.cancelled = true
-                            fileLog.add(if (actuallyOk) "Sent ${item.name} (${formatSize(item.size)}) to ${device.name}" else if (item.cancelled) "Sending ${item.name} cancelled" else "Sending ${item.name} to ${device.name} failed")
+                            val begin = System.currentTimeMillis()
+                            stream.use {
+                                val ok = running.sendFileResumable(device.ip, item.relPath, item.size, fp, it) { doneBytes, total ->
+                                    if (item.cancelled || stopAll) return@sendFileResumable
+                                    val seconds = ((System.currentTimeMillis() - begin) / 1000.0).coerceAtLeast(0.1)
+                                    item.done = doneBytes
+                                    speed = (queueDone() / seconds).toLong().coerceAtLeast(speed / 2)
+                                    val pct = if (total > 0) (doneBytes * 100 / total).toInt() else 0
+                                    transfer = "Sending ${item.name.substringAfterLast('/')}"; transferPercent = pct
+                                    transferDetail = "$pct%  ·  ${formatSize(doneBytes)} of ${formatSize(total)}  ·  ${formatSize(speed)}/s"
+                                    updateServiceProgress()
+                                }
+                                val actuallyOk = ok && !item.cancelled && !stopAll
+                                item.state = if (actuallyOk) 2 else 3
+                                if (actuallyOk) { item.done = item.size; sentCount.incrementAndGet(); markLastIp(app, device.ip) }
+                                else if (stopAll) item.cancelled = true
+                                fileLog.add(if (actuallyOk) "Sent ${item.name} (${formatSize(item.size)}) to ${device.name}" else if (item.cancelled) "Sending ${item.name} cancelled" else "Sending ${item.name} to ${device.name} failed")
+                            }
+                        } catch (e: Exception) {
+                            item.state = 3
+                            fileLog.add("Sending ${item.name} failed: ${e.message}")
+                        } finally {
+                            if (isSmall) activeSmall.decrementAndGet() else activeLarge.set(false)
+                            synchronized(doneLatch) { doneLatch.notifyAll() }
                         }
-                    } catch (e: Exception) {
-                        item.state = 3
-                        fileLog.add("Sending ${item.name} failed: ${e.message}")
                     }
                 }
             } finally {
+                sendPool.shutdown()
+                try { sendPool.awaitTermination(5, java.util.concurrent.TimeUnit.MINUTES) } catch (_: InterruptedException) { }
                 synchronized(queueLock) {
                     senderAlive = false
                     queue.filter { it.state == 0 }.forEach { it.cancelled = true; it.state = 3 }
@@ -1100,7 +1315,7 @@ object CrossSync {
                     busy = false
                 }
                 CrossTransferService.update(app, false)
-                main.post { done("Sent $sent of $attempted to ${device.name}") }
+                main.post { done("Sent ${sentCount.get()} of ${attemptedCount.get()} to ${device.name}") }
             }
         }.start()
     }

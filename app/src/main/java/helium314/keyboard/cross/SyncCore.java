@@ -52,7 +52,7 @@ public final class SyncCore {
     private static final int MAX_DATA = 28 * 1024 * 1024;
     private static final long MAX_AGE_MS = 15 * 60 * 1000;
     private static final long PEER_TTL_MS = 60 * 1000;
-    private static final byte HELLO = 1, CLIP = 2, PAIR_REQ = 3, PAIR_OK = 4, IMAGE = 5, FILE = 6, QUEUE = 7, CANCEL = 8;
+    private static final byte HELLO = 1, CLIP = 2, PAIR_REQ = 3, PAIR_OK = 4, IMAGE = 5, FILE = 6, QUEUE = 7, CANCEL = 8, FILE_RESUME = 9;
     private static final int CHUNK = 1024 * 1024;
     static final int PIN_ITERATIONS = 300_000;
     private static final int MAX_CONNECTIONS = 24, MAX_CONNECTIONS_PER_IP = 6;
@@ -94,6 +94,21 @@ public final class SyncCore {
         default boolean fileDoneAndConfirm(String fromName, String name, long size, boolean ok, OutputStream stream) {
             fileDone(fromName, name, size, ok, stream);
             return ok;
+        }
+        /** Resumable receive handle containing the output stream and the already-written byte offset. */
+        final class ResumeHandle {
+            public final OutputStream stream;
+            public final long offset;
+            public ResumeHandle(OutputStream stream, long offset) { this.stream = stream; this.offset = offset; }
+        }
+        /** Opens or resumes an incoming file transfer; return null to refuse. */
+        default ResumeHandle openFileResumable(String fromId, String fromName, String fromIp, String name, long size, String fingerprint) {
+            OutputStream s = openFile(fromId, fromName, fromIp, name, size);
+            return s == null ? null : new ResumeHandle(s, 0L);
+        }
+        /** Finishes a resumable file transfer; keepPart=true preserves .part for later resume after disconnect. */
+        default boolean fileDoneResumable(String fromName, String name, long size, long got, boolean ok, boolean cancelled, OutputStream stream) {
+            return fileDoneAndConfirm(fromName, name, size, ok, stream);
         }
     }
 
@@ -286,12 +301,50 @@ public final class SyncCore {
 
     private static boolean fresh(Message m) { return Math.abs(System.currentTimeMillis() - m.time) <= MAX_AGE_MS; }
 
+    /** Ranks real Wi-Fi/LAN/hotspot IPv4 addresses ahead of virtual/VPN adapters. */
+    public static List<String> bestLocalAddresses() {
+        List<String> preferred = new ArrayList<>();
+        List<String> fallback = new ArrayList<>();
+        try {
+            for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!nif.isUp() || nif.isLoopback()) continue;
+                String lname = nif.getName().toLowerCase(Locale.ROOT);
+                boolean isVirtual = lname.startsWith("tun") || lname.startsWith("tap") || lname.startsWith("wg")
+                        || lname.startsWith("ppp") || lname.startsWith("docker") || lname.startsWith("veth")
+                        || lname.startsWith("vbox") || lname.startsWith("vmnet") || lname.startsWith("dummy")
+                        || lname.startsWith("rmnet") || lname.startsWith("ccmni") || lname.contains("tailscale");
+                for (InterfaceAddress a : nif.getInterfaceAddresses()) {
+                    InetAddress addr = a.getAddress();
+                    if (!(addr instanceof java.net.Inet4Address) || addr.isLoopbackAddress() || addr.isLinkLocalAddress()) continue;
+                    String ip = addr.getHostAddress();
+                    if (ip == null) continue;
+                    if (!isVirtual && addr.isSiteLocalAddress()) preferred.add(ip);
+                    else fallback.add(ip);
+                }
+            }
+        } catch (IOException ignored) { }
+        preferred.addAll(fallback);
+        return preferred;
+    }
+
+    /** Adds a peer IP discovered via mDNS fallback and pokes it with a hello. */
+    public void addDynamicHost(String ip) {
+        if (!running || ip == null || ip.trim().isEmpty()) return;
+        String clean = ip.trim();
+        try {
+            InetAddress addr = InetAddress.getByName(clean);
+            sendHello(addr);
+        } catch (IOException ignored) { }
+    }
+
     private static List<InetAddress> broadcastTargets(List<String> hosts) {
         List<InetAddress> targets = new ArrayList<>();
         try {
             targets.add(InetAddress.getByName("255.255.255.255"));
             for (NetworkInterface nif : Collections.list(NetworkInterface.getNetworkInterfaces())) {
                 if (!nif.isUp() || nif.isLoopback()) continue;
+                String lname = nif.getName().toLowerCase(Locale.ROOT);
+                if (lname.startsWith("tun") || lname.startsWith("tap") || lname.startsWith("docker") || lname.startsWith("veth")) continue;
                 for (InterfaceAddress a : nif.getInterfaceAddresses())
                     if (a.getBroadcast() != null) targets.add(a.getBroadcast());
             }
@@ -652,6 +705,7 @@ public final class SyncCore {
             if (m.type == CLIP) { remember(m, s.getInetAddress()); listener.onClip(m.name, m.text); }
             else if (m.type == IMAGE) { remember(m, s.getInetAddress()); listener.onImage(m.name, m.text, m.data); }
             else if (m.type == FILE) { remember(m, s.getInetAddress()); receiveFile(s, in, m, senderIp); }
+            else if (m.type == FILE_RESUME) { remember(m, s.getInetAddress()); receiveFileResumable(s, in, m, senderIp); }
             else if (m.type == QUEUE) { remember(m, s.getInetAddress()); receiveQueue(m, senderIp); }
             else if (m.type == CANCEL) { remember(m, s.getInetAddress()); receiveCancel(m, senderIp); }
         } catch (IOException ignored) {
@@ -866,7 +920,146 @@ public final class SyncCore {
         }
     }
 
+    private void receiveFileResumable(Socket socket, DataInputStream in, Message m, String senderIp) {
+        long size = -1, got = 0;
+        String name = "file", fp = "";
+        OutputStream out = null;
+        ActiveTransfer tx = null;
+        boolean ok = false;
+        boolean doneNotified = false;
+        try {
+            String[] hdr = m.text.split("\t", 3);
+            if (hdr.length < 2) return;
+            size = Long.parseLong(hdr[0]);
+            name = cleanRelPath(hdr[1]);
+            fp = hdr.length >= 3 ? hdr[2] : "";
+            if (size < 0) return;
+            Listener.ResumeHandle handle = listener.openFileResumable(m.device, m.name, senderIp, name, size, fp);
+            DataOutputStream reply = new DataOutputStream(socket.getOutputStream());
+            if (handle == null || handle.stream == null) {
+                reply.writeLong(-1L);
+                reply.flush();
+                return;
+            }
+            out = handle.stream;
+            got = Math.max(0L, Math.min(handle.offset, size));
+            tx = new ActiveTransfer(name, socket);
+            activeRecvs.put(out, tx);
+            socket.setSoTimeout(30000);
+            socket.setReceiveBufferSize(1 << 20);
+            reply.writeLong(got);
+            reply.flush();
+            if (got > 0) listener.fileProgress(m.name, name, got, size, out);
+            SecretKeySpec fk = new SecretKeySpec(fileKey(m.id), "AES");
+            long counter = 0;
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            byte[] buffer = new byte[CHUNK + 16];
+            while (true) {
+                if (tx.cancelled) throw new IOException("cancelled");
+                int length = in.readInt();
+                if (length == 0) break;
+                if (length < 16 || length > CHUNK + 16) throw new IOException("bad chunk");
+                in.readFully(buffer, 0, length);
+                cipher.init(Cipher.DECRYPT_MODE, fk, new GCMParameterSpec(128, chunkNonce(counter++)));
+                byte[] plain = cipher.doFinal(buffer, 0, length);
+                if (tx.cancelled) throw new IOException("cancelled");
+                out.write(plain);
+                got += plain.length;
+                if (got > size) throw new IOException("too much data");
+                listener.fileProgress(m.name, name, got, size, out);
+            }
+            if (!tx.cancelled && got == size) {
+                out.flush();
+                ok = !tx.cancelled;
+            }
+            activeRecvs.remove(out);
+            doneNotified = true;
+            boolean finalOk = listener.fileDoneResumable(m.name, name, size, got, ok && !tx.cancelled, tx.cancelled, out);
+            socket.getOutputStream().write(finalOk ? 1 : 0);
+            socket.getOutputStream().flush();
+        } catch (Exception e) {
+            if (tx == null || !tx.cancelled) listener.onStatus("File receive failed: " + e.getMessage());
+        } finally {
+            if (out != null) activeRecvs.remove(out);
+            if (out != null && !doneNotified) {
+                boolean cancelled = tx != null && tx.cancelled;
+                boolean finalOk = ok && !cancelled;
+                listener.fileDoneResumable(m.name, name, size, got, finalOk, cancelled, out);
+            }
+        }
+    }
+
     public interface Progress { void onProgress(long done, long total); }
+
+    /** Sends one file using the resumable FILE_RESUME protocol (falls back to offset 0 when no .part exists). */
+    public boolean sendFileResumable(String ip, String name, long size, String fingerprint, InputStream src, Progress progress) {
+        int targetPort = port;
+        for (Peer p : peerList()) if (p.ip.equals(ip)) targetPort = p.port;
+        ActiveTransfer tx = null;
+        try (Socket socket = new Socket()) {
+            String clean = cleanRelPath(name);
+            tx = new ActiveTransfer(clean, socket);
+            activeSends.add(tx);
+            socket.setSendBufferSize(1 << 20);
+            socket.connect(new InetSocketAddress(ip, targetPort), 4000);
+            socket.setSoTimeout(60000);
+            byte[] idBytes = new byte[8];
+            RANDOM.nextBytes(idBytes);
+            String msgId = toHex(idBytes);
+            String fp = fingerprint == null ? "" : fingerprint;
+            byte[] header = seal(keyBytes, FILE_RESUME, msgId, deviceId, deviceName, port, size + "\t" + clean + "\t" + fp, new byte[0]);
+            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), 1 << 16));
+            out.writeInt(header.length);
+            out.write(header);
+            out.flush();
+            DataInputStream in = new DataInputStream(socket.getInputStream());
+            long offset = in.readLong();
+            if (offset < 0 || offset > size) return false;
+            long skipped = 0;
+            while (skipped < offset) {
+                if (tx.cancelled) throw new IOException("cancelled");
+                long s = src.skip(offset - skipped);
+                if (s > 0) skipped += s;
+                else {
+                    int b = src.read();
+                    if (b < 0) throw new java.io.EOFException("source shorter than resume offset");
+                    skipped++;
+                }
+            }
+            if (progress != null && offset > 0 && !tx.cancelled) progress.onProgress(offset, size);
+            SecretKeySpec fk = new SecretKeySpec(fileKey(msgId), "AES");
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            byte[] block = new byte[CHUNK];
+            long counter = 0, sent = offset;
+            while (true) {
+                if (tx.cancelled) throw new IOException("cancelled");
+                int filled = 0;
+                while (filled < CHUNK) {
+                    int n = src.read(block, filled, CHUNK - filled);
+                    if (n < 0) break;
+                    filled += n;
+                }
+                if (filled == 0) break;
+                if (tx.cancelled) throw new IOException("cancelled");
+                cipher.init(Cipher.ENCRYPT_MODE, fk, new GCMParameterSpec(128, chunkNonce(counter++)));
+                byte[] sealed = cipher.doFinal(block, 0, filled);
+                out.writeInt(sealed.length);
+                out.write(sealed);
+                sent += filled;
+                if (progress != null && !tx.cancelled) progress.onProgress(sent, size);
+                if (filled < CHUNK) break;
+            }
+            if (tx.cancelled) throw new IOException("cancelled");
+            out.writeInt(0);
+            out.flush();
+            return !tx.cancelled && in.read() == 1 && !tx.cancelled;
+        } catch (Exception e) {
+            if (tx == null || !tx.cancelled) listener.onStatus("File send failed: " + e.getMessage());
+            return false;
+        } finally {
+            if (tx != null) activeSends.remove(tx);
+        }
+    }
 
     /** Sends one file to a device and waits for its confirmation. Call off the main thread. */
     public boolean sendFile(String ip, String name, long size, InputStream src, Progress progress) {

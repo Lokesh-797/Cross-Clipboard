@@ -43,9 +43,40 @@ class CrossFilesActivity : CrossScreen() {
     private var cancelButton: View? = null
     private var sendButton: View? = null
     private var shownSending = true
+    private var approvalDialogShown: CrossSync.ApprovalRequest? = null
+
+    private fun checkPendingApproval() {
+        val req = CrossSync.pendingApproval
+        if (req == null || req === approvalDialogShown || isFinishing || isDestroyed) return
+        approvalDialogShown = req
+        val cb = android.widget.CheckBox(this).apply {
+            text = "Always auto-save files from ${req.fromName}"
+            setTextColor(TEXT)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), 0)
+            addView(label("${req.fromName} wants to send:\n${req.summary}", 14f, TEXT))
+            addView(cb, LinearLayout.LayoutParams(MATCH_PARENT_, WRAP_CONTENT_).apply { topMargin = dp(10) })
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Incoming file transfer")
+            .setView(box)
+            .setCancelable(false)
+            .setPositiveButton("Accept") { _, _ ->
+                CrossSync.answerApproval(true, cb.isChecked, this)
+                approvalDialogShown = null
+            }
+            .setNegativeButton("Decline") { _, _ ->
+                CrossSync.answerApproval(false, false, this)
+                approvalDialogShown = null
+            }
+            .show()
+    }
 
     private val ticker = object : Runnable {
         override fun run() {
+            checkPendingApproval()
             if (CrossSync.busy && CrossSync.queueSending != shownSending) rebuild() else refresh()
             handler.postDelayed(this, 400)
         }

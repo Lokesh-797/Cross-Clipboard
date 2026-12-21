@@ -9,8 +9,24 @@ MAX_PACKET = 32 * 1024 * 1024
 MAX_DATA = 28 * 1024 * 1024
 MAX_AGE_MS = 15 * 60 * 1000
 PEER_TTL = 60
-HELLO, CLIP, PAIR_REQ, PAIR_OK, IMAGE, FILE, QUEUE, CANCEL = 1, 2, 3, 4, 5, 6, 7, 8
+HELLO, CLIP, PAIR_REQ, PAIR_OK, IMAGE, FILE, QUEUE, CANCEL, FILE_RESUME = 1, 2, 3, 4, 5, 6, 7, 8, 9
 CHUNK = 1024 * 1024
+SMALL_FILE_THRESHOLD = 25 * 1024 * 1024
+MAX_PARALLEL_SMALL = 3
+
+
+def file_fingerprint(path, size):
+    """Fast 16-hex-char SHA-256 fingerprint of file size + first 64 KB for safe resume."""
+    try:
+        h = hashlib.sha256()
+        h.update(str(int(size)).encode("ascii"))
+        with open(path, "rb") as f:
+            chunk = f.read(65536)
+            if chunk:
+                h.update(chunk)
+        return h.hexdigest()[:16]
+    except OSError:
+        return ""
 
 
 def new_pin():
@@ -73,16 +89,128 @@ def fresh(stamp):
     return abs(time.time() * 1000 - stamp) <= MAX_AGE_MS
 
 
+def _is_lan_ipv4(ip):
+    if not ip or ip.startswith(("127.", "169.254.", "0.")):
+        return False
+    parts = ip.split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        a, b = int(parts[0]), int(parts[1])
+    except ValueError:
+        return False
+    return a == 10 or (a == 192 and b == 168) or (a == 172 and 16 <= b <= 31)
+
+
 def broadcast_targets(hosts):
     targets = {"255.255.255.255", *hosts}
-    try:  # one broadcast per network adapter (assumes the usual /24 home or hotspot network)
+    try:  # one broadcast per real private LAN adapter (skip loopback/link-local)
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             ip = info[4][0]
-            if not ip.startswith("127."):
+            if _is_lan_ipv4(ip):
                 targets.add(ip.rsplit(".", 1)[0] + ".255")
     except OSError:
         pass
     return targets
+
+
+class MdnsFallback:
+    """Zero-dependency mDNS discovery fallback on 224.0.0.251:5353 for _crossclip._tcp.local."""
+    MCAST_GROUP = "224.0.0.251"
+    MCAST_PORT = 5353
+    SERVICE_NAME = "_crossclip._tcp.local."
+
+    def __init__(self, instance_name, sync_port, on_found):
+        self.instance_name = "".join(c for c in str(instance_name) if c.isalnum() or c == "-")[:20] or "PC"
+        self.sync_port = sync_port
+        self.on_found = on_found
+        self.running = False
+        self.sock = None
+
+    @staticmethod
+    def _encode_name(name):
+        out = b""
+        for label in name.strip(".").split("."):
+            b = label.encode("ascii", "ignore")[:63]
+            out += bytes([len(b)]) + b
+        return out + b"\x00"
+
+    def _build_query(self):
+        return struct.pack(">HHHHHH", 0, 0, 1, 0, 0, 0) + self._encode_name(self.SERVICE_NAME) + struct.pack(">HH", 12, 1)
+
+    def _build_announce(self, ip):
+        srv_fqdn = f"CrossClip-{self.instance_name}.{self.SERVICE_NAME}"
+        q_ptr = self._encode_name(self.SERVICE_NAME)
+        q_srv = self._encode_name(srv_fqdn)
+        ptr_rr = q_ptr + struct.pack(">HHIH", 12, 1, 120, len(q_srv)) + q_srv
+        srv_rdata = struct.pack(">HHH", 0, 0, self.sync_port) + q_srv
+        srv_rr = q_srv + struct.pack(">HHIH", 33, 1, 120, len(srv_rdata)) + srv_rdata
+        try:
+            ip_bytes = socket.inet_aton(ip)
+        except OSError:
+            return None
+        a_rr = q_srv + struct.pack(">HHIH", 1, 1, 120, 4) + ip_bytes
+        return struct.pack(">HHHHHH", 0, 0x8400, 0, 3, 0, 0) + ptr_rr + srv_rr + a_rr
+
+    def start(self):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("", self.MCAST_PORT))
+            mreq = struct.pack("4s4s", socket.inet_aton(self.MCAST_GROUP), socket.inet_aton("0.0.0.0"))
+            s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+            s.settimeout(1.0)
+            self.sock = s
+        except OSError:
+            self.sock = None
+            return
+        self.running = True
+        threading.Thread(target=self._recv_loop, daemon=True).start()
+        threading.Thread(target=self._announce_loop, daemon=True).start()
+
+    def stop(self):
+        self.running = False
+        s = self.sock
+        self.sock = None
+        if s is not None:
+            try:
+                s.close()
+            except OSError:
+                pass
+
+    def _recv_loop(self):
+        marker = b"\x0a_crossclip\x04_tcp\x05local\x00"
+        local_ips = {my_ip()}
+        while self.running and self.sock is not None:
+            try:
+                data, addr = self.sock.recvfrom(2048)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            ip = addr[0]
+            if marker in data and ip not in local_ips and _is_lan_ipv4(ip):
+                try:
+                    self.on_found(ip)
+                except Exception:
+                    pass
+
+    def _announce_loop(self):
+        q = self._build_query()
+        while self.running and self.sock is not None:
+            try:
+                self.sock.sendto(q, (self.MCAST_GROUP, self.MCAST_PORT))
+                ip = my_ip()
+                if _is_lan_ipv4(ip):
+                    ann = self._build_announce(ip)
+                    if ann:
+                        self.sock.sendto(ann, (self.MCAST_GROUP, self.MCAST_PORT))
+            except OSError:
+                pass
+            for _ in range(20):
+                if not self.running:
+                    return
+                time.sleep(1.0)
 
 
 class PairHost:
@@ -208,7 +336,7 @@ class SyncCore:
         self.on_file_open, self.on_file_done = on_file_open, on_file_done
         self.on_file_progress = on_file_progress
         self._lock = threading.Lock()
-        self._active_send = None
+        self._active_sends = set()
         self._active_recvs = {}
         self.key, self.id, self.name, self.port, self.hosts = key, device_id, name, port, list(hosts)
         self.on_clip, self.on_image, self.on_peer, self.on_status = on_clip, on_image, on_peer, on_status
@@ -241,9 +369,7 @@ class SyncCore:
 
     def cancel_all(self):
         with self._lock:
-            targets = list(self._active_recvs.values())
-            if self._active_send is not None:
-                targets.append(self._active_send)
+            targets = list(self._active_recvs.values()) + list(self._active_sends)
         for tx in targets:
             self._abort_tx(tx)
 
@@ -251,10 +377,13 @@ class SyncCore:
         clean = self.clean_rel_path(name)
         with self._lock:
             targets = [tx for tx in self._active_recvs.values() if tx["name"] == clean]
-            if self._active_send is not None and self._active_send["name"] == clean:
-                targets.append(self._active_send)
+            targets += [tx for tx in self._active_sends if tx["name"] == clean]
         for tx in targets:
             self._abort_tx(tx)
+
+    def add_dynamic_host(self, ip):
+        if self.running and ip:
+            self._hello(ip)
 
     def send_cancel(self, ip, name=None):
         """Tells the other device to cancel one file (name) or the whole transfer (None). Non-blocking."""
@@ -426,7 +555,7 @@ class SyncCore:
             with socket.socket() as s:
                 tx = {"name": clean, "conn": s, "cancelled": False}
                 with self._lock:
-                    self._active_send = tx
+                    self._active_sends.add(tx)
                 s.settimeout(4)
                 s.connect((ip, port))
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
@@ -461,9 +590,72 @@ class SyncCore:
                 self.on_status(f"File send failed: {e}")
             return False
         finally:
-            with self._lock:
-                if self._active_send is tx:
-                    self._active_send = None
+            if tx is not None:
+                with self._lock:
+                    self._active_sends.discard(tx)
+
+    def send_file_resumable(self, ip, name, size, fingerprint, src, progress=None):
+        """Sends one file using FILE_RESUME with byte-offset resume handshake."""
+        port = next((p[2] for p in list(self.peers.values()) if p[1] == ip), self.port)
+        tx = None
+        clean = self.clean_rel_path(name)
+        fp = fingerprint or ""
+        try:
+            with socket.socket() as s:
+                tx = {"name": clean, "conn": s, "cancelled": False}
+                with self._lock:
+                    self._active_sends.add(tx)
+                s.settimeout(4)
+                s.connect((ip, port))
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+                s.settimeout(60)
+                if tx["cancelled"]:
+                    raise OSError("cancelled")
+                msg_id = secrets.token_hex(8)
+                header = seal(self.key, FILE_RESUME, self.id, self.name, self.port, f"{size}\t{clean}\t{fp}", b"", msg_id)
+                s.sendall(struct.pack(">I", len(header)) + header)
+                raw_off = b""
+                while len(raw_off) < 8:
+                    chunk = s.recv(8 - len(raw_off))
+                    if not chunk:
+                        raise OSError("closed during resume handshake")
+                    raw_off += chunk
+                (offset,) = struct.unpack(">q", raw_off)
+                if offset < 0 or offset > size:
+                    return False
+                if offset > 0:
+                    src.seek(offset)
+                    if progress and not tx["cancelled"]:
+                        progress(offset, size)
+                aes = AESGCM(self._file_key(msg_id))
+                counter = 0
+                sent = offset
+                while True:
+                    if tx["cancelled"]:
+                        raise OSError("cancelled")
+                    block = src.read(CHUNK)
+                    if not block:
+                        break
+                    if tx["cancelled"]:
+                        raise OSError("cancelled")
+                    sealed = aes.encrypt(b"\0\0\0\0" + struct.pack(">Q", counter), block, None)
+                    counter += 1
+                    s.sendall(struct.pack(">I", len(sealed)) + sealed)
+                    sent += len(block)
+                    if progress and not tx["cancelled"]:
+                        progress(sent, size)
+                if tx["cancelled"]:
+                    raise OSError("cancelled")
+                s.sendall(struct.pack(">I", 0))
+                return (not tx["cancelled"]) and s.recv(1) == b"\x01" and (not tx["cancelled"])
+        except OSError as e:
+            if not (tx and tx["cancelled"]):
+                self.on_status(f"File send failed: {e}")
+            return False
+        finally:
+            if tx is not None:
+                with self._lock:
+                    self._active_sends.discard(tx)
 
     def _receive_file(self, conn, read, msg, ip):
         size, _, raw = msg[6].partition("\t")
@@ -596,6 +788,94 @@ class SyncCore:
             if slots is not None:
                 slots.release()
 
+    def _receive_file_resumable(self, conn, read, msg, ip):
+        parts = msg[6].split("\t", 2)
+        if len(parts) < 2:
+            return
+        size_s, raw = parts[0], parts[1]
+        fp = parts[2] if len(parts) >= 3 else ""
+        name, sink, tx, ok, got = self.clean_rel_path(raw), None, None, False, 0
+        try:
+            size = int(size_s)
+            if size < 0:
+                return
+            if getattr(self, "on_file_open_resumable", None):
+                res = self.on_file_open_resumable(msg[3], msg[4], ip, name, size, fp)
+                sink, got = (None, 0) if res is None else res
+            else:
+                sink = self.on_file_open_ex(msg[3], msg[4], ip, name, size) if getattr(self, "on_file_open_ex", None) else (self.on_file_open(msg[4], name, size) if self.on_file_open else None)
+                got = 0
+            if sink is None:
+                try:
+                    conn.sendall(struct.pack(">q", -1))
+                except OSError:
+                    pass
+                return
+            got = max(0, min(int(got), size))
+            tx = {"name": name, "conn": conn, "cancelled": False}
+            with self._lock:
+                self._active_recvs[sink] = tx
+            conn.settimeout(30)
+            conn.sendall(struct.pack(">q", got))
+            if got > 0 and getattr(self, "on_file_progress_ex", None):
+                self.on_file_progress_ex(msg[4], name, got, size, 0.0, sink)
+            aes = AESGCM(self._file_key(msg[2]))
+            counter = 0
+            begin, shown = time.time(), 0.0
+            while True:
+                if tx["cancelled"]:
+                    raise OSError("cancelled")
+                (n,) = struct.unpack(">I", read(4))
+                if n == 0:
+                    break
+                if not 16 <= n <= CHUNK + 16:
+                    raise OSError("bad chunk")
+                plain = aes.decrypt(b"\0\0\0\0" + struct.pack(">Q", counter), read(n), None)
+                counter += 1
+                if tx["cancelled"]:
+                    raise OSError("cancelled")
+                sink.write(plain)
+                got += len(plain)
+                if got > size:
+                    raise OSError("too much data")
+                if not tx["cancelled"] and time.time() - shown > 0.25:
+                    shown = time.time()
+                    spd = max(0.0, (got - 0) / max(shown - begin, 0.1))
+                    if getattr(self, "on_file_progress_ex", None):
+                        self.on_file_progress_ex(msg[4], name, got, size, spd, sink)
+                    elif self.on_file_progress:
+                        self.on_file_progress(msg[4], name, got, size, spd)
+            if not tx["cancelled"] and got == size:
+                if hasattr(sink, "flush"):
+                    sink.flush()
+                ok = not tx["cancelled"]
+        except Exception as e:
+            if not (tx and tx["cancelled"]):
+                self.on_status(f"File receive failed: {e}")
+        finally:
+            if sink is not None:
+                with self._lock:
+                    self._active_recvs.pop(sink, None)
+                try:
+                    sink.close()
+                except OSError:
+                    ok = False
+                cancelled = bool(tx and tx["cancelled"])
+                final_ok = ok and not cancelled
+                if final_ok and hasattr(sink, "commit"):
+                    try:
+                        sink.commit()
+                    except OSError:
+                        final_ok = False
+                try:
+                    conn.sendall(b"\x01" if final_ok else b"\x00")
+                except OSError:
+                    pass
+                if getattr(self, "on_file_done_resumable", None):
+                    self.on_file_done_resumable(msg[4], name, size if isinstance(size, int) else 0, got, final_ok, cancelled, sink)
+                elif self.on_file_done:
+                    self.on_file_done(msg[4], name, size if isinstance(size, int) else 0, final_ok, sink)
+
     def _receive(self, conn, ip):
         deadline = [time.monotonic() + 15.0]
 
@@ -622,6 +902,10 @@ class SyncCore:
                 if msg and msg[0] == FILE:
                     self._remember(msg, ip)
                     self._receive_file(conn, read, msg, ip)
+                    return
+                if msg and msg[0] == FILE_RESUME:
+                    self._remember(msg, ip)
+                    self._receive_file_resumable(conn, read, msg, ip)
                     return
         except OSError:
             return
@@ -737,6 +1021,58 @@ class FileSink:
             self._release_reserve()
             raise
 
+    @staticmethod
+    def open_or_resume(name, size=0, fp=""):
+        """Opens an existing matching .part/.part.meta for byte-offset resume, or creates a new one."""
+        base_folder = os.path.abspath(save_folder())
+        rel = SyncCore.clean_rel_path(name)
+        parts = rel.split("/")
+        dir_parts, fname = parts[:-1], parts[-1]
+        folder = os.path.abspath(os.path.join(base_folder, *dir_parts)) if dir_parts else base_folder
+        if os.path.commonpath([base_folder, folder]) != base_folder:
+            raise OSError("invalid subfolder path")
+        os.makedirs(folder, exist_ok=True)
+        if fp:
+            base, ext = os.path.splitext(fname)
+            for n in range(10):
+                target = os.path.join(folder, fname if n == 0 else f"{base} ({n}){ext}")
+                part = target + ".part"
+                meta = part + ".meta"
+                if os.path.exists(part) and os.path.exists(meta):
+                    try:
+                        with open(meta, encoding="utf-8") as mf:
+                            info = json.load(mf)
+                        cur_sz = os.path.getsize(part)
+                        if info.get("fp") == fp and int(info.get("size", -1)) == int(size) and 0 < cur_sz < int(size):
+                            s = FileSink.__new__(FileSink)
+                            s._reserve = 0
+                            s._folder = folder
+                            s._orig_name = fname
+                            s.final_path = target
+                            s.path = part
+                            s.meta_path = meta
+                            s.file = open(part, "ab", buffering=1 << 20)
+                            return s, cur_sz
+                    except Exception:
+                        continue
+        s = FileSink(name, size)
+        s.meta_path = s.path + ".meta"
+        if fp:
+            try:
+                with open(s.meta_path, "w", encoding="utf-8") as mf:
+                    json.dump({"size": int(size), "fp": fp}, mf)
+            except OSError:
+                pass
+        return s, 0
+
+    def remove_meta(self):
+        mp = getattr(self, "meta_path", "")
+        if mp:
+            try:
+                os.remove(mp)
+            except OSError:
+                pass
+
     def _release_reserve(self):
         if getattr(self, "_reserve", 0) > 0:
             with FileSink._reserve_lock:
@@ -772,12 +1108,14 @@ class FileSink:
                     os.rename(self.path, cand)  # fails with FileExistsError on Windows if cand exists
                 except FileExistsError:
                     continue
+                self.remove_meta()
                 self.path = cand
                 return
             try:
                 os.remove(self.path)
             except OSError:
                 pass
+            self.remove_meta()
             self.path = cand
             return
 
@@ -2273,9 +2611,19 @@ def my_ip():
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("10.255.255.255", 1))
-            return s.getsockname()[0]
+            cand = s.getsockname()[0]
+            if _is_lan_ipv4(cand):
+                return cand
     except OSError:
-        return "unknown"
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if _is_lan_ipv4(ip):
+                return ip
+    except OSError:
+        pass
+    return "unknown"
 
 
 def main():
@@ -2498,7 +2846,35 @@ def main():
         if state["core"]:
             state["core"].hosts = hosts()
 
+    batch_approved_ip = {"ip": ""}
+
+    def _is_auto_save(dev_id, ip):
+        for d in config["devices"]:
+            if (dev_id and d.get("id") == dev_id) or (ip and d.get("ip") == ip):
+                return bool(d.get("auto_save", True))
+        return True
+
+    def _set_auto_save(device, value):
+        device["auto_save"] = bool(value)
+        save()
+        saved_sig["v"] = None
+
+    def _await_approval(dev_id, sender, ip, fname, size):
+        if _is_auto_save(dev_id, ip):
+            return True
+        if ip and batch_approved_ip["ip"] == ip:
+            return True
+        ev = threading.Event()
+        decision = {"ok": False}
+        events.put(("ask_approve", dev_id, sender, ip, fname, size, ev, decision))
+        ev.wait(timeout=60.0)
+        return bool(decision["ok"])
+
     def open_incoming(dev_id, sender, ip, file_name, size):
+        res = open_incoming_resumable(dev_id, sender, ip, file_name, size, "")
+        return None if res is None else res[0]
+
+    def open_incoming_resumable(dev_id, sender, ip, file_name, size, fp):
         clean = SyncCore.clean_rel_path(file_name)
         if xf["mode"] == "send" and xf["state"] == "active":
             return None
@@ -2507,14 +2883,17 @@ def main():
                 refused.discard(clean)
                 events.put(("rskip", clean))
                 return None
+        if not _await_approval(dev_id, sender, ip, clean, size):
+            events.put(("rskip", clean))
+            return None
         try:
-            sink = FileSink(clean, size)
+            sink, offset = FileSink.open_or_resume(clean, size, fp)
             sink._peer_ip = ip
         except OSError as e:
             events.put(("status", f"Could not save {clean}: {e}"))
             return None
         events.put(("rstart", dev_id, sender, ip, clean, size, sink))
-        return sink
+        return sink, offset
 
     def on_queue_incoming(dev_id, sender, ip, items):
         with refuse_lock:
@@ -2545,9 +2924,11 @@ def main():
                         on_file_progress=lambda f, n, got, size, speed: events.put(("rprog", f, n, got, size, speed, None)),
                         on_file_done=lambda f, n, size, ok, sink: events.put(("filedone", f, n, size, ok, sink.path, sink)))
         core.on_file_open_ex = open_incoming
+        core.on_file_open_resumable = open_incoming_resumable
         core.on_file_progress_ex = lambda f, n, got, size, speed, sink: events.put(("rprog", f, n, got, size, speed, sink))
         core.on_queue_ex = on_queue_incoming
         core.on_cancel_ex = lambda did, f, ip, n: events.put(("rcancel", did, f, ip, n))
+        core.on_file_done_resumable = lambda f, n, size, got, ok, cancelled, sink: events.put(("filedone", f, n, size, ok, sink.path, sink, got, cancelled))
         try:
             core.start()
         except OSError as e:
@@ -2555,9 +2936,23 @@ def main():
             status.set(f"Could not start: {e}")
             return
         state["core"] = core
+        try:
+            if state.get("mdns"):
+                state["mdns"].stop()
+            mdns = MdnsFallback(host_name, PORT, lambda ip: core.add_dynamic_host(ip))
+            mdns.start()
+            state["mdns"] = mdns
+        except Exception:
+            pass
         status.set("Searching for devices...")
 
     def stop_core():
+        if state.get("mdns"):
+            try:
+                state["mdns"].stop()
+            except Exception:
+                pass
+            state["mdns"] = None
         if state["core"]:
             try:
                 state["core"].cancel_all()
@@ -2715,47 +3110,94 @@ def main():
             send_state["alive"] = True
 
         def work():
-            sent = 0
-            attempted = 0
+            sent = [0]
+            attempted = [0]
+            cnt_lock = threading.Lock()
+            active_small = [0]
+            active_large = [False]
+            cond = threading.Condition(send_lock)
+            workers = []
+
             if announce_items:
                 core.send_queue(target, announce_items)  # the other device shows the list straight away
+
+            def run_one(f, is_small):
+                try:
+                    idx = f["idx"]
+                    p = f.get("path", "")
+                    if idx in state["skip"] or f["state"] == "cancelled" or not p:
+                        return
+                    with cnt_lock:
+                        attempted[0] += 1
+                    events.put(("sbegin", idx, gen))
+                    begin = time.time()
+                    last_prog = [0.0]
+
+                    def progress(done, total, idx=idx, begin=begin, lp=last_prog):
+                        now = time.time()
+                        if done < total and now - lp[0] < 0.2:
+                            return
+                        lp[0] = now
+                        events.put(("sprog", idx, done, total, done / max(now - begin, 0.1), gen))
+                    ok = False
+                    try:
+                        sz = os.path.getsize(p)
+                        fp = file_fingerprint(p, sz)
+                        with open(p, "rb", buffering=1 << 20) as src:
+                            ok = core.send_file_resumable(target, f["name"], sz, fp, src, progress)
+                    except Exception as e:  # any failure must end this file, never kill the sender thread
+                        events.put(("status", f"Could not send {f['name']}: {e}"))
+                    if state["cancel"] or idx in state["skip"] or f.get("abort"):
+                        ok = False
+                    if ok:
+                        with cnt_lock:
+                            sent[0] += 1
+                    events.put(("send_end", idx, ok, gen, target if ok else ""))
+                finally:
+                    with cond:
+                        if is_small:
+                            active_small[0] -= 1
+                        else:
+                            active_large[0] = False
+                        cond.notify_all()
+
             while True:
                 pending_q = []
-                with send_lock:
-                    if state["cancel"] or not send_queue:
+                f_next = None
+                is_small_next = True
+                with cond:
+                    if state["cancel"]:
                         send_state["alive"] = False
                         break
-                    f = send_queue.pop(0)
-                    if f.pop("_need_announce", False):
-                        pending_q.append((f["name"], f["size"]))
+                    if not send_queue:
+                        if active_small[0] == 0 and not active_large[0]:
+                            send_state["alive"] = False
+                            break
+                        cond.wait(timeout=0.25)
+                        continue
+                    peek = send_queue[0]
+                    is_small_cand = peek.get("size", 0) < SMALL_FILE_THRESHOLD
+                    if is_small_cand and not active_large[0] and active_small[0] < MAX_PARALLEL_SMALL:
+                        f_next = send_queue.pop(0)
+                        is_small_next = True
+                        active_small[0] += 1
+                    elif not is_small_cand and active_small[0] == 0 and not active_large[0]:
+                        f_next = send_queue.pop(0)
+                        is_small_next = False
+                        active_large[0] = True
+                    else:
+                        cond.wait(timeout=0.25)
+                        continue
+                    if f_next.pop("_need_announce", False):
+                        pending_q.append((f_next["name"], f_next["size"]))
                 if pending_q:
                     core.send_queue(target, pending_q)  # guaranteed BEFORE FILE header!
-                idx = f["idx"]
-                p = f.get("path", "")
-                if idx in state["skip"] or f["state"] == "cancelled" or not p:
-                    continue
-                attempted += 1
-                events.put(("sbegin", idx, gen))
-                begin = time.time()
-                last_prog = [0.0]
-
-                def progress(done, total, idx=idx, begin=begin, lp=last_prog):
-                    now = time.time()
-                    if done < total and now - lp[0] < 0.2:
-                        return
-                    lp[0] = now
-                    events.put(("sprog", idx, done, total, done / max(now - begin, 0.1), gen))
-                ok = False
-                try:
-                    with open(p, "rb", buffering=1 << 20) as src:
-                        ok = core.send_file(target, f["name"], os.path.getsize(p), src, progress)
-                except Exception as e:  # any failure must end this file, never kill the sender thread
-                    events.put(("status", f"Could not send {f['name']}: {e}"))
-                if state["cancel"] or idx in state["skip"] or f.get("abort"):
-                    ok = False
-                sent += 1 if ok else 0
-                events.put(("send_end", idx, ok, gen, target if ok else ""))
-            events.put(("sent", sent, attempted, state["cancel"], gen))
+                t = threading.Thread(target=run_one, args=(f_next, is_small_next), daemon=True)
+                workers.append(t)
+                t.start()
+            for t in workers:
+                t.join(timeout=300)
+            events.put(("sent", sent[0], attempted[0], state["cancel"], gen))
         threading.Thread(target=work, daemon=True).start()
 
     def enqueue_paths(entries):
@@ -2968,6 +3410,7 @@ def main():
             xf["state"] = "cancelled" if was_cancelled else "done"
             xf["end"] = time.time()
             xf["speed"] = 0.0
+            batch_approved_ip["ip"] = ""
             if was_cancelled and hint.get() == "Cancelling...":
                 hint.set("Transfer cancelled")
 
@@ -3600,7 +4043,7 @@ def main():
 
     def render_saved(online):
         devs = sorted(config["devices"], key=lambda d: d["name"].lower())
-        sig = tuple((d["id"], d["ip"], d["name"], d["ip"] in online) for d in devs)
+        sig = tuple((d["id"], d["ip"], d["name"], d["ip"] in online, bool(d.get("auto_save", True))) for d in devs)
         if sig == saved_sig["v"]:
             return
         saved_sig["v"] = sig
@@ -3627,6 +4070,11 @@ def main():
             st_chip.set("Online" if is_on else "Offline", "ok" if is_on else "warn")
             st_chip.fit_width()
             st_chip.pack(side="left", padx=S(8))
+            auto_on = bool(d.get("auto_save", True))
+            auto_btn = W.Btn(line, "Auto-save" if auto_on else "Ask first",
+                             lambda d=d, v=(not auto_on): _set_auto_save(d, v),
+                             kind="pill_on" if auto_on else "pill", height=28, width=82, size=8, radius=14)
+            auto_btn.pack(side="right", padx=(S(6), 0))
             W.Btn(line, "Forget", lambda d=d: forget_device(d), kind="pill", height=32, width=74, size=9, radius=16).pack(side="right", padx=(S(6), 0))
             connect = W.Btn(line, "Connected" if is_on else "Connect", lambda d=d: connect_device(d),
                             kind="pill", height=32, width=90, size=9, radius=16)
@@ -3721,6 +4169,12 @@ def main():
 
     def quit_app():
         stop_pairing()
+        if state.get("mdns"):
+            try:
+                state["mdns"].stop()
+            except Exception:
+                pass
+            state["mdns"] = None
         if ipc_srv["sock"]:
             try:
                 ipc_srv["sock"].close()
@@ -3869,6 +4323,8 @@ def main():
                 xf["touch"] = time.time()
         elif kind == "filedone":
             sink = event[6] if len(event) > 6 else None
+            got_bytes = event[7] if len(event) > 7 else 0
+            cancelled_flag = bool(event[8]) if len(event) > 8 else False
             f = (find_file(event[2], ("active",), size=event[3], sink=sink)
                  or find_file(event[2], ("cancelled",), size=event[3], sink=sink))
             # If event[4] is True, SyncCore already committed the file and sent 0x01 ACK: NEVER delete it!
@@ -3881,16 +4337,70 @@ def main():
                     save()
                 file_toast(f"Received {event[2]} ({format_size(event[3])}) from {event[1]}", file_path=event[5])
             else:
-                was_cancelled = bool(state["cancel"] or (f and (f.get("abort") or f["state"] == "cancelled")))
+                was_cancelled = bool(cancelled_flag or state["cancel"] or (f and (f.get("abort") or f["state"] == "cancelled")))
+                keep_part = (not was_cancelled) and bool(getattr(sink, "meta_path", "")) and 0 < got_bytes < event[3]
                 if f:
                     f["state"] = "cancelled" if was_cancelled else "failed"
-                file_toast(f"Receiving {event[2]} {'cancelled' if was_cancelled else 'failed'}")
-                try:
-                    os.remove(event[5])
-                except OSError:
-                    pass
+                    if keep_part:
+                        f["done"] = got_bytes
+                if keep_part:
+                    file_toast(f"Receiving {event[2]} paused ({format_size(got_bytes)} saved for resume)")
+                else:
+                    file_toast(f"Receiving {event[2]} {'cancelled' if was_cancelled else 'failed'}")
+                    if sink and hasattr(sink, "remove_meta"):
+                        sink.remove_meta()
+                    try:
+                        os.remove(event[5])
+                    except OSError:
+                        pass
             xf["touch"] = time.time()
             finalize_receive()
+        elif kind == "ask_approve":
+            _, dev_id, sender, ip, fname, fsize, ev, decision = event
+            show()
+            dlg = tk.Toplevel(root)
+            dlg.title("Incoming file transfer")
+            dlg.configure(bg=BG)
+            dlg.transient(root)
+            dlg.grab_set()
+            dlg.resizable(False, False)
+            body = tk.Frame(dlg, bg=CARD, padx=S(18), pady=S(16), highlightthickness=1, highlightbackground=BORDER)
+            body.pack(fill="both", expand=True, padx=S(12), pady=S(12))
+            lab(body, f"{sender} wants to send a file", 13, FG, True, bg=CARD).pack(anchor="w")
+            lab(body, f"{fname}  ({format_size(fsize)})", 10, ACCENT, bg=CARD, wraplength=S(360)).pack(anchor="w", pady=(S(8), S(10)))
+            always_var = tk.BooleanVar(value=False)
+            tk.Checkbutton(body, text=f"Always auto-save files from {sender}", variable=always_var,
+                           bg=CARD, fg=FG, selectcolor=BG, activebackground=CARD, activeforeground=FG,
+                           font=font(9)).pack(anchor="w", pady=(0, S(12)))
+
+            def finish_approval(ok):
+                decision["ok"] = ok
+                if ok:
+                    batch_approved_ip["ip"] = ip
+                    if always_var.get():
+                        for d in config["devices"]:
+                            if (dev_id and d.get("id") == dev_id) or (ip and d.get("ip") == ip):
+                                d["auto_save"] = True
+                        save()
+                        saved_sig["v"] = None
+                try:
+                    dlg.destroy()
+                except Exception:
+                    pass
+                ev.set()
+
+            dlg.protocol("WM_DELETE_WINDOW", lambda: finish_approval(False))
+            brow = tk.Frame(body, bg=CARD)
+            brow.pack(fill="x")
+            brow.columnconfigure(0, weight=1, uniform="ap")
+            brow.columnconfigure(1, weight=1, uniform="ap")
+            W.Btn(brow, "Decline", lambda: finish_approval(False), kind="danger", height=34, size=9, radius=17).grid(row=0, column=0, sticky="ew", padx=(0, S(4)))
+            W.Btn(brow, "Accept", lambda: finish_approval(True), kind="grad", height=34, size=9, radius=17).grid(row=0, column=1, sticky="ew", padx=(S(4), 0))
+            dlg.update_idletasks()
+            dw, dh = max(S(380), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
+            rx = root.winfo_x() + (root.winfo_width() - dw) // 2
+            ry = root.winfo_y() + (root.winfo_height() - dh) // 2
+            dlg.geometry(f"{dw}x{dh}+{max(0, rx)}+{max(0, ry)}")
         elif kind == "sbegin":
             if len(event) > 2 and event[2] != state["send_gen"]:
                 return False
