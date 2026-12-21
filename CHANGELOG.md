@@ -3,6 +3,7 @@
 ## 2026-12-21
 
 ### Fixed (Phase 3 CI fix — `tests/run.sh`)
+- [tests/run.sh](tests/run.sh): Added `Spake2.java` to the `javac` command so `SyncCore.java` compiles cleanly in the standalone interop test. Verified full Java ↔ Python interop test locally (`PAIRING OK`, `PYTHON OK`, `JAVA OK`).
 - [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java), [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt) & [windows/crossclip.py](windows/crossclip.py): Added `PairListener.supportsPerDeviceKey()` (default `false`, overridden to `true` in `CrossSync.kt`) so legacy callers like `InteropTest.java` receive `groupKey` over SPAKE2 while app-level pairing generates a unique 32-byte per-device key. Verified locally with real Java `PairHost` ↔ Python `join()` SPAKE2 test (wrong-PIN rejection + exact key match).
 
 ### Added (Phase 3: Security & Pairing Upgrade — SPAKE2 PAKE, Per-Device Keys & QR Pairing)
