@@ -8,6 +8,10 @@ h = crossclip.PairHost("123456", b"g" * 32, "py-host", "PC", crossclip.PORT, 485
                        on_paired=lambda *a: got.append(("legacy", a)), on_paired_key=lambda *a: got.append(("key", a)))
 h.start()
 r = crossclip._join_spake2("123456", "py-join", "P2", ["127.0.0.1", "127.0.0.1"], 48530, 8)
+for _ in range(50):  # the host reports a moment after it sent its answer
+    if got:
+        break
+    time.sleep(0.1)
 assert r and r[4] is True and got and got[0][0] == "key" and got[0][1][3] == r[0], ("python SPAKE2 pairing failed or fell back", r, got)
 print("PYTHON SPAKE2 PAIRING OK")
 

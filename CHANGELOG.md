@@ -10,6 +10,7 @@
 - **Personal dictionary shortcuts typed as numbers/symbols** ("11", "123"...) now work: when nothing is being composed, the characters right before the cursor are looked up and the expansion **replaces** them when picked ([Suggest.kt](app/src/main/java/helium314/keyboard/latin/suggestions/Suggest.kt), [InputLogic.java](app/src/main/java/helium314/keyboard/latin/inputlogic/InputLogic.java), `SuggestedWordInfo.wordToReplace`).
 
 ### Tests
+- `pairhost_test.py` waits for the host callback (CI race).
 - `tests/DiscoveryTest.java` + `discovery_test.py`: paired devices with per-device keys and no remembered address find each other.
 - `tests/JoinTest.java` + `pairhost_test.py`: SPAKE2 pairing with duplicated requests, Python host <-> Python joiner and Python host <-> Java joiner must succeed *without* falling back to the legacy protocol and both sides must get the same key. `interop_test.py` now also asserts SPAKE2 (not legacy) was used.
 
