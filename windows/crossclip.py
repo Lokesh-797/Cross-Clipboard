@@ -1052,22 +1052,26 @@ def tray_image():
     from PIL import Image, ImageDraw
     s = 256
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    # Gradient rounded badge matching app theme
+    # Diagonal indigo -> blue -> cyan rounded squircle matching crossclip.ico & Android icon
     grad = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     gd = ImageDraw.Draw(grad)
-    for x in range(s):
-        col = _mix_rgb("#635bff", "#24d3f5", x / max(s - 1, 1))
-        gd.line([(x, 0), (x, s)], fill=(*col, 255))
+    for i in range(2 * s):
+        t = i / max(2 * s - 1, 1)
+        col = _mix_rgb("#6240f2", "#247ef4", t * 2) if t < 0.5 else _mix_rgb("#247ef4", "#12d4f4", (t - 0.5) * 2)
+        gd.line([(0, i), (i, 0)], fill=(*col, 255), width=2)
     mask = Image.new("L", (s, s), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((12, 12, s - 12, s - 12), 58, fill=255)
+    ImageDraw.Draw(mask).rounded_rectangle((10, 10, s - 10, s - 10), 58, fill=255)
     img.paste(grad, (0, 0), mask)
-    # Clipboard glyph
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle((70, 62, 186, 206), 20, outline=(255, 255, 255, 255), width=16)
-    d.rounded_rectangle((96, 42, 160, 78), 14, fill=(255, 255, 255, 255))
-    d.line([(104, 122), (152, 122)], fill=(255, 255, 255, 235), width=12)
-    d.line([(104, 158), (140, 158)], fill=(255, 255, 255, 210), width=12)
+    # White clipboard card + clip pill
+    d.rounded_rectangle((64, 70, 192, 208), 22, fill=(252, 255, 255, 255))
+    d.rounded_rectangle((96, 51, 160, 82), 15, fill=(255, 255, 255, 255), outline=(52, 118, 244, 255), width=6)
+    d.ellipse((122, 60, 134, 72), fill=(58, 118, 246, 255))
+    # Sync arrows (top -> indigo, bottom <- cyan)
+    d.line([(91, 121), (165, 121)], fill=(82, 72, 238, 255), width=14)
+    d.line([(148, 104), (165, 121), (148, 138)], fill=(82, 72, 238, 255), width=14, joint="curve")
+    d.line([(165, 161), (91, 161)], fill=(14, 182, 230, 255), width=14)
+    d.line([(108, 144), (91, 161), (108, 178)], fill=(14, 182, 230, 255), width=14, joint="curve")
     return img.resize((64, 64), _resample())
 
 

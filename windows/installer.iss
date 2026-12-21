@@ -11,6 +11,7 @@ OutputBaseFilename=CrossClipboard-Setup
 Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=admin
+SetupIconFile=crossclip.ico
 UninstallDisplayIcon={app}\CrossClipboard.exe
 AppMutex=CrossClipboardSingleInstance
 CloseApplications=force

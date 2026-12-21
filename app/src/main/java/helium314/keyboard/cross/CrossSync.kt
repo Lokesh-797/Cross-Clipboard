@@ -542,7 +542,7 @@ object CrossSync {
                     override fun fileProgress(fromName: String, name: String, got: Long, size: Long, stream: OutputStream) {
                         val active = streamItems[stream] ?: return
                         synchronized(queueLock) {
-                            if (active.cancelled || active.state != 1) return
+                            if (active.cancelled || active.state != 1) return@synchronized
                             active.done = got
                             val now = System.currentTimeMillis()
                             val totalDone = queueDone()
@@ -572,20 +572,22 @@ object CrossSync {
         }.start()
     }
 
-    private fun attach(context: Context, started: SyncCore, gen: Int) = synchronized(syncLock) {
-        if (gen != syncGen.get() || !context.prefs().getBoolean(PREF_ENABLED, false)) {
-            started.stop()
-            return
+    private fun attach(context: Context, started: SyncCore, gen: Int) {
+        synchronized(syncLock) {
+            if (gen != syncGen.get() || !context.prefs().getBoolean(PREF_ENABLED, false)) {
+                started.stop()
+                return@synchronized
+            }
+            stop(context, bumpGen = false)
+            core = started
+            status = "Searching for devices"
+            val wifi = context.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            multicastLock = wifi.createMulticastLock(TAG).apply { setReferenceCounted(false); acquire() }
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            listener = ClipboardManager.OnPrimaryClipChangedListener { send(context, clipboard) }
+                .also { clipboard.addPrimaryClipChangedListener(it) }
+            onChange?.invoke()
         }
-        stop(context, bumpGen = false)
-        core = started
-        status = "Searching for devices"
-        val wifi = context.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        multicastLock = wifi.createMulticastLock(TAG).apply { setReferenceCounted(false); acquire() }
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        listener = ClipboardManager.OnPrimaryClipChangedListener { send(context, clipboard) }
-            .also { clipboard.addPrimaryClipChangedListener(it) }
-        onChange?.invoke()
     }
 
     @JvmStatic

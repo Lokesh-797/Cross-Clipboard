@@ -2,6 +2,13 @@
 
 ## 2026-12-21
 
+### Fixed (Android Kotlin compile error)
+- [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt): Fixed `:app:compileDebugKotlin` failure introduced in `ceac119` (`return` inside expression-body `attach(...) = synchronized(syncLock) { ... }` changed to a block body with `return@synchronized`, and updated `fileProgress()` to `return@synchronized`).
+
+### Improved (Brand-new matching HD icons — Windows & Android)
+- **Windows**: Generated multi-size [windows/crossclip.ico](windows/crossclip.ico) (`16`–`256 px`, indigo→blue→cyan rounded squircle with white clipboard and `⇄` sync arrows), wired into PyInstaller (`--icon windows/crossclip.ico` in [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml)) and Inno Setup (`SetupIconFile=crossclip.ico` in [windows/installer.iss](windows/installer.iss)), and updated `tray_image()` in [windows/crossclip.py](windows/crossclip.py) to match.
+- **Android**: Replaced the old HeliBoard keyboard launcher icon with the matching Cross Clipboard adaptive icon ([ic_launcher_background.xml](app/src/main/res/drawable-v24/ic_launcher_background.xml), [ic_launcher_foreground.xml](app/src/main/res/drawable/ic_launcher_foreground.xml), [ic_launcher_monochrome.xml](app/src/main/res/drawable/ic_launcher_monochrome.xml), [ic_launcher.xml](app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml), [ic_launcher_round.xml](app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml)) and regenerated all legacy `mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}` PNGs (`ic_launcher.png` & `ic_launcher_round.png`).
+
 ### Fixed (deep review round 3)
 - **Windows screenshot skipped once**: [windows/crossclip.py](windows/crossclip.py) set `skip_next_img` after writing a received picture, but the clipboard sequence was already synced, so the flag was never consumed and the user's next real screenshot copy was silently dropped. Flag removed (sequence sync already prevents echo-back).
 - **Windows threads that could hang the UI**: `do_join()` and `connect_device()` workers now catch every exception and always post their result event; the file-sender loop catches any exception per file (not only `OSError`) so a failure ends that file instead of killing the sender thread and leaving the transfer "active" forever.
