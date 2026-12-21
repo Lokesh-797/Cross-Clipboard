@@ -2,6 +2,21 @@
 
 ## 2026-12-21
 
+### Added (Phase 1: Folder transfer, Quick actions, Keep-awake service, Windows toasts & Context menu)
+- **Folder transfer (both sides)**:
+  - [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java) & [windows/crossclip.py](windows/crossclip.py): Added `cleanRelPath()` / `clean_rel_path()` to preserve safe relative subfolder paths (blocks `..`, drive prefixes, reserved DOS names, caps depth at 16 and UTF-8 length at 480 bytes; plain filenames remain identical to `cleanName`/`clean_name`). Used consistently in `QUEUE`, `CANCEL`, `cancelFile`/`cancel_file_transfer`, `sendFile`/`send_file`, and `receiveFile`/`_receive_file`.
+  - **Android** ([CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt), [CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt)): Creates subfolders on receive for SAF trees (reusing existing folders via cache), MediaStore (`RELATIVE_PATH`), and legacy API < 29 storage (canonical path guard). Added **Folder** button (`ACTION_OPEN_DOCUMENT_TREE`) with recursive traversal and live-append support via `sendFilesWithPaths()` / `appendFilesWithPaths()`.
+  - **Windows** ([windows/crossclip.py](windows/crossclip.py)): `FileSink` creates verified subfolders under `save_folder()` (checked via `os.path.commonpath`). Added **Folder** button (`askdirectory`) with recursive `collect_paths_for_send()` (skips symlinks, cap 500) unified with `enqueue_paths()`.
+- **Quick Open / Show in folder / Share actions**:
+  - **Android** ([CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt), [CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt), [clipboard_provider_path.xml](app/src/main/res/xml/clipboard_provider_path.xml)): Stores `savedUri` / `savedPath` on completed received `QueueItem`s; tapping a completed row opens it, and the 3-dot menu offers **Open** (`ACTION_VIEW`) and **Share** (`ACTION_SEND`).
+  - **Windows** ([windows/crossclip.py](windows/crossclip.py)): Stores `saved_path` on completed received rows; adds compact **Open** pill button plus **Open file** and **Show in folder** (`explorer /select,`) in the row 3-dot menu.
+- **Keep-Awake / Partial WakeLock + WifiLock + Foreground Service on Android**:
+  - Added [CrossTransferService.kt](app/src/main/java/helium314/keyboard/cross/CrossTransferService.kt) and registered `WAKE_LOCK`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC`, `POST_NOTIFICATIONS` in [AndroidManifest.xml](app/src/main/AndroidManifest.xml). Holds `PARTIAL_WAKE_LOCK` + `WifiLock` with a live progress notification and **Cancel** action only while a transfer is active, stopping immediately when idle.
+- **Windows Toast Notifications with Actions (file transfers ONLY — NOT clipboard)**:
+  - [windows/crossclip.py](windows/crossclip.py): Added `_show_win_file_toast()` using hidden PowerShell WinRT toast XML with **Open file** and **Open folder** buttons when a received file finishes while the app window is hidden/unfocused (safe env-var passing + XML escaping, falls back to tray notify). Clipboard sync remains completely silent.
+- **Windows Context Menu ("Send to Phone") + Single-instance IPC**:
+  - [windows/crossclip.py](windows/crossclip.py) & [windows/installer.iss](windows/installer.iss): Added `--send <path>` handling with token-authenticated localhost IPC (`ipc.json`), HKCU Explorer context menu registration for files & folders (Settings toggle + optional installer task).
+
 ### Fixed (Android Kotlin compile error)
 - [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt): Fixed `:app:compileDebugKotlin` failure introduced in `ceac119` (`return` inside expression-body `attach(...) = synchronized(syncLock) { ... }` changed to a block body with `return@synchronized`, and updated `fileProgress()` to `return@synchronized`).
 

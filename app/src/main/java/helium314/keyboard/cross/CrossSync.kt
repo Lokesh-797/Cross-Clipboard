@@ -71,12 +71,15 @@ object CrossSync {
     /** -1 = nothing running, -2 = running but the size is not shown (receiving), 0..100 = sending. */
     @Volatile var transferPercent = -1; private set
     @Volatile var transferDetail = ""; private set
-    class QueueItem(val name: String, val size: Long, val sending: Boolean) {
+    class QueueItem(val name: String, val size: Long, val sending: Boolean, val relPath: String = name) {
         /** 0 queued, 1 running, 2 done, 3 failed or cancelled */
         @Volatile var state = 0
         @Volatile var done = 0L
         /** The user cancelled this file (it may still be waiting in state 0 on the receiving side). */
         @Volatile var cancelled = false
+        /** Location of a completed received file for quick Open / Share actions. */
+        @Volatile var savedUri: Uri? = null
+        @Volatile var savedPath: String? = null
         /** Still going to be transferred or being transferred now. */
         val active get() = (state == 0 && !cancelled) || state == 1
     }
@@ -92,6 +95,8 @@ object CrossSync {
     private val refusedFiles = HashSet<String>()
     private val streamItems = ConcurrentHashMap<OutputStream, QueueItem>()
     private val sendQueue = ArrayDeque<Pair<Uri, QueueItem>>()
+    private val safFolderCache = HashMap<String, Uri>()
+    @Volatile private var appCtx: Context? = null
     @Volatile private var senderAlive = false
     /** Bytes of the files that are not cancelled. */
     fun queueTotal() = queue.filter { !it.cancelled }.sumOf { it.size }
@@ -111,7 +116,23 @@ object CrossSync {
         if (!active) {
             speed = 0
             transfer = ""; transferPercent = -1; transferDetail = ""
+            appCtx?.let { CrossTransferService.update(it, false) }
         }
+    }
+
+    private fun updateServiceProgress() {
+        val ctx = appCtx ?: return
+        if (!busy) {
+            CrossTransferService.update(ctx, false)
+            return
+        }
+        val total = queueTotal()
+        val done = queueDone()
+        val pct = if (total > 0) ((done * 100L) / total).toInt().coerceIn(0, 100) else -1
+        val title = if (queueSending) "Sending files to $queueDevice" else "Receiving files from $queueDevice"
+        val text = if (total > 0) "${formatSize(done)} of ${formatSize(total)}" +
+                (if (speed > 0) " · ${formatSize(speed)}/s" else "") else transfer
+        CrossTransferService.update(ctx, true, title, text, pct)
     }
 
     private fun touch() {
@@ -147,17 +168,21 @@ object CrossSync {
                 queuePeerIp = fromIp
             }
             refuseUntil = 0
-            names.forEachIndexed { i, name -> queue.add(QueueItem(SyncCore.cleanName(name), sizes[i], false)) }
+            names.forEachIndexed { i, name ->
+                val clean = SyncCore.cleanRelPath(name)
+                queue.add(QueueItem(clean, sizes[i], false, clean))
+            }
             busy = true
             touch()
         }
+        updateServiceProgress()
         main.post { onChange?.invoke() }
     }
 
     /** Cancels one file: a waiting one is skipped, the running one is aborted, the rest goes on. */
     fun cancelItem(item: QueueItem, notify: Boolean = true) {
         val targetIp: String?
-        val cleanName = SyncCore.cleanName(item.name)
+        val cleanName = SyncCore.cleanRelPath(item.relPath)
         synchronized(queueLock) {
             if (item.state == 1) {
                 item.cancelled = true
@@ -187,7 +212,7 @@ object CrossSync {
                 if (it.state == 1 || it.state == 0) {
                     it.cancelled = true
                     it.state = 3
-                    if (!queueSending) refusedFiles.add(SyncCore.cleanName(it.name))
+                    if (!queueSending) refusedFiles.add(SyncCore.cleanRelPath(it.relPath))
                 }
             }
             if (!queueSending) refuseUntil = System.currentTimeMillis() + 8000
@@ -217,9 +242,9 @@ object CrossSync {
             cancelAll(notify = false)
             return
         }
-        val clean = SyncCore.cleanName(name)
+        val clean = SyncCore.cleanRelPath(name)
         val match = synchronized(queueLock) {
-            queue.firstOrNull { !it.cancelled && (it.state == 0 || it.state == 1) && SyncCore.cleanName(it.name) == clean }
+            queue.firstOrNull { !it.cancelled && (it.state == 0 || it.state == 1) && SyncCore.cleanRelPath(it.relPath) == clean }
         }
         if (match != null) {
             cancelItem(match, notify = false)
@@ -512,6 +537,7 @@ object CrossSync {
     @JvmStatic
     fun restart(context: Context) {
         val app = context.applicationContext
+        appCtx = app
         stop(app)
         val gen = syncGen.incrementAndGet()
         val prefs = app.prefs()
@@ -556,6 +582,7 @@ object CrossSync {
                             transfer = "Receiving $name"; transferPercent = pct
                             transferDetail = "$pct%  ·  ${formatSize(got)} of ${formatSize(size)}"
                         }
+                        updateServiceProgress()
                     }
                     override fun fileDone(from: String, name: String, size: Long, ok: Boolean, stream: OutputStream) {
                         finishIncoming(app, from, name, size, ok, stream)
@@ -612,17 +639,61 @@ object CrossSync {
             speed = 0
             transfer = ""; transferPercent = -1; transferDetail = ""
         }
+        CrossTransferService.update(context, false)
         status = "Off"
     }
 
     // ---- files ----
 
+    private fun ensureSafDir(context: Context, tree: Uri, dirParts: List<String>): Uri {
+        var current = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        if (dirParts.isEmpty()) return current
+        val prefix = StringBuilder(tree.toString())
+        for (part in dirParts) {
+            val safe = SyncCore.cleanName(part)
+            prefix.append('/').append(safe)
+            val cacheKey = prefix.toString()
+            val cached = synchronized(safFolderCache) { safFolderCache[cacheKey] }
+            if (cached != null) {
+                current = cached
+                continue
+            }
+            var found: Uri? = null
+            try {
+                val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(current))
+                context.contentResolver.query(
+                    children,
+                    arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
+                    null, null, null
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val mime = c.getString(2)
+                        val dname = c.getString(1)
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR && dname == safe) {
+                            found = DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0))
+                            break
+                        }
+                    }
+                }
+            } catch (_: Exception) { }
+            val next = found ?: DocumentsContract.createDocument(context.contentResolver, current, DocumentsContract.Document.MIME_TYPE_DIR, safe)
+                ?: throw java.io.IOException("cannot create folder $safe")
+            synchronized(safFolderCache) { safFolderCache[cacheKey] = next }
+            current = next
+        }
+        return current
+    }
+
     private fun openIncoming(context: Context, from: String, name: String, size: Long, fromId: String = "", fromIp: String = ""): OutputStream? {
-        val clean = SyncCore.cleanName(name)
+        appCtx = context.applicationContext
+        val clean = SyncCore.cleanRelPath(name)
+        val parts = clean.split('/')
+        val dirParts = if (parts.size > 1) parts.dropLast(1) else emptyList()
+        val fileName = parts.last()
         val current: QueueItem
         synchronized(queueLock) {
-            val waiting = queue.firstOrNull { !it.sending && it.state == 0 && it.name == clean && it.size == size }
-                ?: queue.firstOrNull { !it.sending && it.state == 0 && it.name == clean }
+            val waiting = queue.firstOrNull { !it.sending && it.state == 0 && it.relPath == clean && it.size == size }
+                ?: queue.firstOrNull { !it.sending && it.state == 0 && it.relPath == clean }
             if (waiting != null && waiting.cancelled) { // the user skipped this one
                 waiting.state = 3
                 refreshBusy()
@@ -630,6 +701,7 @@ object CrossSync {
             }
             if (!busy && System.currentTimeMillis() >= refuseUntil) {
                 refusedFiles.clear()
+                synchronized(safFolderCache) { safFolderCache.clear() }
             }
             if (waiting == null && (clean in refusedFiles || System.currentTimeMillis() < refuseUntil)) {
                 refusedFiles.remove(clean)
@@ -644,17 +716,19 @@ object CrossSync {
                 queuePeerIp = fromIp.ifEmpty { core?.peerIpById(fromId) ?: core?.peerIpByName(from) ?: "" }
                 speed = 0
                 recvTime = System.currentTimeMillis(); recvBytes = 0
+                synchronized(safFolderCache) { safFolderCache.clear() }
             } else if (fromIp.isNotEmpty()) {
                 queuePeerId = fromId
                 queuePeerIp = fromIp
             } else if (queuePeerIp.isEmpty()) {
                 queuePeerIp = core?.peerIpById(queuePeerId) ?: core?.peerIpByName(from) ?: ""
             }
-            current = waiting ?: QueueItem(clean, size, false).also { queue.add(it) }
+            current = waiting ?: QueueItem(clean, size, false, clean).also { queue.add(it) }
             current.state = 1
             touch()
             transfer = "Receiving $clean"; transferPercent = -2; transferDetail = "Receiving, please keep the app and WiFi on"
         }
+        updateServiceProgress()
         return try {
             val tree = context.prefs().getString(PREF_SAVE_TREE, null)?.let { Uri.parse(it) }
             if (tree == null && size > 0) {
@@ -665,17 +739,19 @@ object CrossSync {
                 if (size > Long.MAX_VALUE - reserve || size + reserve > free) throw java.io.IOException("not enough free storage")
             }
             val item = if (tree != null) {
-                val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-                val uri = DocumentsContract.createDocument(context.contentResolver, parent, "application/octet-stream", clean)!!
+                val parent = ensureSafDir(context, tree, dirParts)
+                val uri = DocumentsContract.createDocument(context.contentResolver, parent, "application/octet-stream", fileName)!!
                 val os = context.contentResolver.openOutputStream(uri) ?: run {
                     try { DocumentsContract.deleteDocument(context.contentResolver, uri) } catch (_: Exception) { }
                     throw java.io.IOException("cannot open output stream")
                 }
                 Incoming(uri, null, java.io.BufferedOutputStream(os, 1 shl 20), current, true)
             } else if (Build.VERSION.SDK_INT >= 29) {
+                val relDir = if (dirParts.isEmpty()) "Download/CrossClipboard"
+                else "Download/CrossClipboard/${dirParts.joinToString("/")}"
                 val values = ContentValues().apply {
-                    put(MediaStore.MediaColumns.DISPLAY_NAME, clean)
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/CrossClipboard")
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
@@ -685,10 +761,12 @@ object CrossSync {
                 }
                 Incoming(uri, null, java.io.BufferedOutputStream(os, 1 shl 20), current)
             } else {
-                val folder = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "CrossClipboard").apply { mkdirs() }
-                val base = clean.substringBeforeLast('.', clean)
-                val ext = if (clean.contains('.')) ".${clean.substringAfterLast('.')}" else ""
-                var file = File(folder, "$clean.part")
+                val baseFolder = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "CrossClipboard").apply { mkdirs() }
+                val folder = if (dirParts.isEmpty()) baseFolder else File(baseFolder, dirParts.joinToString("/")).apply { mkdirs() }
+                if (!folder.canonicalPath.startsWith(baseFolder.canonicalPath)) throw java.io.IOException("invalid subfolder")
+                val base = fileName.substringBeforeLast('.', fileName)
+                val ext = if (fileName.contains('.')) ".${fileName.substringAfterLast('.')}" else ""
+                var file = File(folder, "$fileName.part")
                 var n = 1
                 while (!file.createNewFile()) {
                     file = File(folder, "$base ($n)$ext.part")
@@ -733,13 +811,16 @@ object CrossSync {
         }
         try {
             if (item.tree) {
-                if (!actuallyOk) DocumentsContract.deleteDocument(context.contentResolver, item.uri!!)
+                if (actuallyOk) finished.savedUri = item.uri
+                else DocumentsContract.deleteDocument(context.contentResolver, item.uri!!)
             } else if (item.uri != null) {
                 if (actuallyOk) {
                     val rows = context.contentResolver.update(item.uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
                     if (rows <= 0) {
                         actuallyOk = false
                         context.contentResolver.delete(item.uri, null, null)
+                    } else {
+                        finished.savedUri = item.uri
                     }
                 } else context.contentResolver.delete(item.uri, null, null)
             } else if (item.file != null) {
@@ -754,6 +835,8 @@ object CrossSync {
                     if (!item.file.renameTo(target)) {
                         actuallyOk = false
                         item.file.delete()
+                    } else {
+                        finished.savedPath = target.absolutePath
                     }
                 } else if (!actuallyOk) {
                     item.file.delete()
@@ -795,7 +878,60 @@ object CrossSync {
         return Uri.parse(tree).lastPathSegment?.substringAfter(':')?.ifEmpty { null } ?: "chosen folder"
     }
 
-    private fun readItemInfo(app: Context, uri: Uri): QueueItem {
+    private fun mimeForName(name: String): String {
+        val ext = name.substringAfterLast('.', "").lowercase()
+        if (ext.isEmpty()) return "*/*"
+        return android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+    }
+
+    private fun shareableUri(context: Context, item: QueueItem): Uri? {
+        item.savedUri?.let { return it }
+        val p = item.savedPath ?: return null
+        val f = File(p)
+        if (!f.exists()) return null
+        return try {
+            FileProvider.getUriForFile(context, context.getString(helium314.keyboard.latin.R.string.clipboard_provider_authority), f)
+        } catch (_: Exception) { null }
+    }
+
+    /** Opens a completed received file in a matching app. */
+    fun openFile(context: Context, item: QueueItem) {
+        val uri = shareableUri(context, item) ?: run {
+            Toast.makeText(context, "File location is no longer available", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val mime = try { context.contentResolver.getType(uri) } catch (_: Exception) { null } ?: mimeForName(item.name)
+        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            Toast.makeText(context, "No app found to open ${item.name.substringAfterLast('/')}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Shares a completed received file via the Android share sheet. */
+    fun shareFile(context: Context, item: QueueItem) {
+        val uri = shareableUri(context, item) ?: run {
+            Toast.makeText(context, "File location is no longer available", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val mime = try { context.contentResolver.getType(uri) } catch (_: Exception) { null } ?: mimeForName(item.name)
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = mime
+            putExtra(android.content.Intent.EXTRA_STREAM, uri)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        try {
+            context.startActivity(android.content.Intent.createChooser(intent, "Share ${item.name.substringAfterLast('/')}"))
+        } catch (_: Exception) {
+            Toast.makeText(context, "Could not share file", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun readItemInfo(app: Context, uri: Uri, relOverride: String? = null): QueueItem {
         var name = uri.lastPathSegment ?: "file"
         var size = -1L
         try {
@@ -807,17 +943,22 @@ object CrossSync {
             }
             if (size < 0) size = app.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
         } catch (e: Exception) { Log.w(TAG, "cannot read file info", e) }
-        return QueueItem(SyncCore.cleanName(name), size.coerceAtLeast(0), true)
+        val clean = if (!relOverride.isNullOrBlank()) SyncCore.cleanRelPath(relOverride) else SyncCore.cleanName(name)
+        return QueueItem(clean, size.coerceAtLeast(0), true, clean)
     }
 
-    /** Appends files to the currently running send transfer so they show up live and send automatically. */
-    fun appendFiles(context: Context, uris: List<Uri>, done: (String) -> Unit) {
+    /** Appends files (optionally with relative folder paths) to the currently running send transfer. */
+    fun appendFiles(context: Context, uris: List<Uri>, done: (String) -> Unit) =
+        appendFilesWithPaths(context, uris.map { it to null }, done)
+
+    fun appendFilesWithPaths(context: Context, entries: List<Pair<Uri, String?>>, done: (String) -> Unit) {
         val running = core
         val app = context.applicationContext
+        appCtx = app
         if (running == null) { done("Switch sync on first"); return }
-        if (uris.isEmpty()) return
+        if (entries.isEmpty()) return
         Thread {
-            val read = uris.map { it to readItemInfo(app, it) }
+            val read = entries.map { (u, rp) -> u to readItemInfo(app, u, rp) }
             val added = mutableListOf<Pair<Uri, QueueItem>>()
             var fallbackDevice: Saved? = null
             var targetIp = ""
@@ -839,11 +980,11 @@ object CrossSync {
             }
             if (added.isNotEmpty()) {
                 if (targetIp.isNotEmpty()) {
-                    running.sendQueue(targetIp, added.map { it.second.name }.toTypedArray(), added.map { it.second.size }.toLongArray())
+                    running.sendQueue(targetIp, added.map { it.second.relPath }.toTypedArray(), added.map { it.second.size }.toLongArray())
                 }
                 main.post { onChange?.invoke(); done("Added ${added.size} file(s) to queue") }
             } else if (fallbackDevice != null) {
-                main.post { sendFiles(app, fallbackDevice!!, uris, done) }
+                main.post { sendFilesWithPaths(app, fallbackDevice!!, entries, done) }
             } else if (read.isNotEmpty() && senderAlive) {
                 main.post { done("Selected file(s) are already in the queue") }
             } else {
@@ -853,9 +994,14 @@ object CrossSync {
     }
 
     /** Sends the files one after the other to a device. [done] gets a summary on the main thread. */
-    fun sendFiles(context: Context, device: Saved, uris: List<Uri>, done: (String) -> Unit) {
+    fun sendFiles(context: Context, device: Saved, uris: List<Uri>, done: (String) -> Unit) =
+        sendFilesWithPaths(context, device, uris.map { it to null }, done)
+
+    /** Sends files (optionally with relative folder paths) to a device. */
+    fun sendFilesWithPaths(context: Context, device: Saved, entries: List<Pair<Uri, String?>>, done: (String) -> Unit) {
         val running = core
         val app = context.applicationContext
+        appCtx = app
         if (running == null) { done("Switch sync on first"); return }
         var shouldAppend = false
         var rejected = false
@@ -879,14 +1025,15 @@ object CrossSync {
         }
         if (rejected) { done("A transfer is already running"); return }
         if (shouldAppend) {
-            appendFiles(app, uris, done)
+            appendFilesWithPaths(app, entries, done)
             return
         }
+        updateServiceProgress()
         Thread {
             var sent = 0
             var attempted = 0
             try {
-                val items = uris.map { it to readItemInfo(app, it) }
+                val items = entries.map { (u, rp) -> u to readItemInfo(app, u, rp) }
                 synchronized(queueLock) {
                     items.forEach {
                         queue.add(it.second)
@@ -894,7 +1041,7 @@ object CrossSync {
                     }
                 }
                 main.post { onChange?.invoke() }
-                running.sendQueue(device.ip, items.map { it.second.name }.toTypedArray(), items.map { it.second.size }.toLongArray())
+                running.sendQueue(device.ip, items.map { it.second.relPath }.toTypedArray(), items.map { it.second.size }.toLongArray())
                 while (true) {
                     val next = synchronized(queueLock) {
                         if (stopAll || sendQueue.isEmpty()) {
@@ -923,7 +1070,7 @@ object CrossSync {
                         }
                         val begin = System.currentTimeMillis()
                         stream.use {
-                            val ok = running.sendFile(device.ip, item.name, item.size, it) { doneBytes, total ->
+                            val ok = running.sendFile(device.ip, item.relPath, item.size, it) { doneBytes, total ->
                                 if (item.cancelled || stopAll) return@sendFile
                                 val seconds = ((System.currentTimeMillis() - begin) / 1000.0).coerceAtLeast(0.1)
                                 item.done = doneBytes
@@ -931,6 +1078,7 @@ object CrossSync {
                                 val pct = if (total > 0) (doneBytes * 100 / total).toInt() else 0
                                 transfer = "Sending ${item.name}"; transferPercent = pct
                                 transferDetail = "$pct%  ·  ${formatSize(doneBytes)} of ${formatSize(total)}  ·  ${formatSize(speed)}/s"
+                                updateServiceProgress()
                             }
                             val actuallyOk = ok && !item.cancelled && !stopAll
                             item.state = if (actuallyOk) 2 else 3
@@ -951,6 +1099,7 @@ object CrossSync {
                     speed = 0
                     busy = false
                 }
+                CrossTransferService.update(app, false)
                 main.post { done("Sent $sent of $attempted to ${device.name}") }
             }
         }.start()

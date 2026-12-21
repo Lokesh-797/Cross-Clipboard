@@ -6,4 +6,7 @@
     <files-path
         name="sync_data"
         path="sync/"/>
+    <external-files-path
+        name="received_files"
+        path="Download/CrossClipboard/"/>
 </paths>

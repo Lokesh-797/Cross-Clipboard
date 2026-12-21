@@ -21,6 +21,7 @@ DisableProgramGroupPage=yes
 [Tasks]
 Name: "autostart"; Description: "Start with Windows (runs quietly in the tray)"
 Name: "desktopicon"; Description: "Create a desktop shortcut"
+Name: "contextmenu"; Description: "Add ""Send to Phone"" to Windows right-click menu"
 
 [Files]
 Source: "..\dist\CrossClipboard\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
@@ -31,6 +32,12 @@ Name: "{autodesktop}\Cross Clipboard"; Filename: "{app}\CrossClipboard.exe"; Tas
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "CrossClipboard"; ValueData: """{app}\CrossClipboard.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Classes\*\shell\CrossClipboardSend"; ValueType: string; ValueName: ""; ValueData: "Send to Phone (Cross Clipboard)"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\*\shell\CrossClipboardSend"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\CrossClipboard.exe"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\*\shell\CrossClipboardSend\command"; ValueType: string; ValueName: ""; ValueData: """{app}\CrossClipboard.exe"" --send ""%1"""; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\CrossClipboardSend"; ValueType: string; ValueName: ""; ValueData: "Send to Phone (Cross Clipboard)"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\CrossClipboardSend"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\CrossClipboard.exe"; Flags: uninsdeletekey; Tasks: contextmenu
+Root: HKCU; Subkey: "Software\Classes\Directory\shell\CrossClipboardSend\command"; ValueType: string; ValueName: ""; ValueData: """{app}\CrossClipboard.exe"" --send ""%1"""; Flags: uninsdeletekey; Tasks: contextmenu
 
 [Run]
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Cross Clipboard"""; Flags: runhidden

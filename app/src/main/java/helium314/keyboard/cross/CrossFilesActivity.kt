@@ -28,7 +28,7 @@ class CrossFilesActivity : CrossScreen() {
     private val handler = Handler(Looper.getMainLooper())
     private var selected: String? = null
 
-    private class Pending(val uri: Uri, val name: String, val size: Long)
+    private class Pending(val uri: Uri, val name: String, val size: Long, val relPath: String = name)
     private class Row(val name: String, val size: Long, val state: Int, val done: Long, val cancelled: Boolean = false,
                       val item: CrossSync.QueueItem? = null, val waiting: Pending? = null)
 
@@ -53,6 +53,12 @@ class CrossFilesActivity : CrossScreen() {
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            !prefs().getBoolean("cross_notif_asked", false)) {
+            prefs().edit().putBoolean("cross_notif_asked", true).apply()
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 11)
+        }
         takeShared(intent)
     }
 
@@ -72,10 +78,12 @@ class CrossFilesActivity : CrossScreen() {
         return Pending(uri, name, size)
     }
 
-    private fun handleChosenUris(uris: List<Uri>) {
-        if (uris.isEmpty()) return
+    private fun handleChosenUris(uris: List<Uri>) = handleChosenEntries(uris.map { it to null })
+
+    private fun handleChosenEntries(entries: List<Pair<Uri, String?>>) {
+        if (entries.isEmpty()) return
         if (CrossSync.busy && CrossSync.queueSending) {
-            CrossSync.appendFiles(this, uris) { msg ->
+            CrossSync.appendFilesWithPaths(this, entries) { msg ->
                 Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 if (!isFinishing) refresh()
             }
@@ -83,15 +91,60 @@ class CrossFilesActivity : CrossScreen() {
         }
         val existing = pending.map { it.uri }.toMutableSet()
         var added = 0
-        for (uri in uris) {
+        for ((uri, rel) in entries) {
             if (existing.add(uri)) {
-                pending.add(describe(uri))
+                val p = describe(uri)
+                val finalRel = if (!rel.isNullOrBlank()) SyncCore.cleanRelPath(rel) else p.name
+                pending.add(Pending(p.uri, finalRel, p.size, finalRel))
                 added++
             }
         }
         if (CrossSync.busy) Toast.makeText(this, "Wait for receiving to finish before sending", Toast.LENGTH_SHORT).show()
         else if (added == 0) Toast.makeText(this, "Selected file(s) are already in the queue", Toast.LENGTH_SHORT).show()
         rebuild()
+    }
+
+    private fun collectFolderFiles(treeUri: Uri, maxFiles: Int = 500, maxDepth: Int = 16): List<Pair<Uri, String>> {
+        val result = mutableListOf<Pair<Uri, String>>()
+        val rootId = android.provider.DocumentsContract.getTreeDocumentId(treeUri)
+        var rootName = treeUri.lastPathSegment?.substringAfter(':')?.substringAfterLast('/')?.ifBlank { null } ?: "folder"
+        try {
+            val rootDoc = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId)
+            contentResolver.query(rootDoc, arrayOf(android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() }?.let { rootName = it }
+            }
+        } catch (_: Exception) { }
+        fun walk(docId: String, prefix: String, depth: Int) {
+            if (depth > maxDepth || result.size >= maxFiles) return
+            val children = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, docId)
+            try {
+                contentResolver.query(
+                    children,
+                    arrayOf(
+                        android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                        android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                        android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                        android.provider.DocumentsContract.Document.COLUMN_SIZE
+                    ),
+                    null, null, null
+                )?.use { c ->
+                    while (c.moveToNext() && result.size < maxFiles) {
+                        val cid = c.getString(0) ?: continue
+                        val cname = c.getString(1) ?: "file"
+                        val mime = c.getString(2) ?: ""
+                        val rel = "$prefix/$cname"
+                        if (mime == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) {
+                            walk(cid, rel, depth + 1)
+                        } else {
+                            val fileUri = android.provider.DocumentsContract.buildDocumentUriUsingTree(treeUri, cid)
+                            result.add(fileUri to SyncCore.cleanRelPath(rel))
+                        }
+                    }
+                }
+            } catch (_: Exception) { }
+        }
+        walk(rootId, SyncCore.cleanName(rootName), 0)
+        return result
     }
 
     private fun takeShared(intent: Intent) {
@@ -131,6 +184,22 @@ class CrossFilesActivity : CrossScreen() {
             }
             prefs().edit().putString(CrossSync.PREF_SAVE_TREE, tree.toString()).apply()
             rebuild()
+            return
+        }
+        if (requestCode == 7 && resultCode == Activity.RESULT_OK && data?.data != null) {
+            val tree = data.data!!
+            try {
+                contentResolver.takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) { }
+            Toast.makeText(this, "Reading folder...", Toast.LENGTH_SHORT).show()
+            Thread {
+                val found = collectFolderFiles(tree)
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    if (found.isEmpty()) Toast.makeText(this, "No files found in folder", Toast.LENGTH_SHORT).show()
+                    else handleChosenEntries(found)
+                }
+            }.start()
             return
         }
         if (requestCode != 5 || resultCode != Activity.RESULT_OK || data == null) return
@@ -252,16 +321,21 @@ class CrossFilesActivity : CrossScreen() {
             addView(if (sending) remote else local)
         }, 10)
 
-        // Choose Files + Send + Cancel all placed just above the Transferring list
+        // Files + Folder + Send + Cancel all placed just above the Transferring list
         val buttons = LinearLayout(this)
-        buttons.addView(fancyButton("Choose Files", R.drawable.ic_cross_add) {
+        buttons.addView(fancyButton("Files", R.drawable.ic_cross_add) {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"; putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }, 5)
-        }, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { rightMargin = dp(6) })
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { rightMargin = dp(4) })
+        buttons.addView(fancyButton("Folder", R.drawable.ic_cross_folder) {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            ), 7)
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
         val sendView = fancyButton("Send", R.drawable.ic_cross_send) { send(devices) }
         sendButton = sendView
-        buttons.addView(sendView, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { leftMargin = dp(6) })
+        buttons.addView(sendView, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { leftMargin = dp(4) })
         list.addSpaced(buttons, 10)
         cancelButton = fancyButton("Cancel all", R.drawable.ic_cross_cancel, danger = true) { CrossSync.cancelAll(); refresh() }
         list.addSpaced(cancelButton!!, 8)
@@ -291,9 +365,9 @@ class CrossFilesActivity : CrossScreen() {
             pending.isEmpty() -> Toast.makeText(this, "Choose files first", Toast.LENGTH_SHORT).show()
             CrossSync.busy && !CrossSync.queueSending -> Toast.makeText(this, "A transfer is already running", Toast.LENGTH_SHORT).show()
             else -> {
-                val files = pending.map { it.uri }
+                val entries = pending.map { it.uri to it.relPath }
                 pending.clear()
-                CrossSync.sendFiles(this, device, files) {
+                CrossSync.sendFilesWithPaths(this, device, entries) {
                     Toast.makeText(this, it, Toast.LENGTH_LONG).show()
                     if (!isFinishing) refresh()
                 }
@@ -396,6 +470,7 @@ class CrossFilesActivity : CrossScreen() {
                 1 -> top.addView(label("$pct%", 14f, 0xFF6CB8FF.toInt()))
             }
         }
+        val canOpen = row.state == 2 && row.item != null && (row.item.savedUri != null || row.item.savedPath != null)
         if (!row.cancelled && row.state <= 1 && (row.item != null || row.waiting != null)) {
             val dots = icon(R.drawable.ic_cross_more, SECONDARY, 20)
             dots.setPadding(dp(8), dp(4), dp(2), dp(4))
@@ -412,6 +487,24 @@ class CrossFilesActivity : CrossScreen() {
                 menu.show()
             }
             top.addView(dots)
+        } else if (canOpen) {
+            val dots = icon(R.drawable.ic_cross_more, SECONDARY, 20)
+            dots.setPadding(dp(8), dp(4), dp(2), dp(4))
+            dots.setOnClickListener { anchor ->
+                val menu = PopupMenu(this, anchor)
+                menu.menu.add(0, 1, 0, "Open")
+                menu.menu.add(0, 2, 1, "Share")
+                menu.setOnMenuItemClickListener { mi ->
+                    val item = row.item!!
+                    if (mi.itemId == 1) CrossSync.openFile(this, item)
+                    else CrossSync.shareFile(this, item)
+                    true
+                }
+                menu.show()
+            }
+            top.addView(dots)
+            line.isClickable = true
+            line.setOnClickListener { CrossSync.openFile(this, row.item!!) }
         }
         middle.addView(top)
         middle.addView(label("${CrossSync.formatSize(row.size)}  •  $stateText", 12f, if (row.state == 3 && !row.cancelled) 0xFFFF6B6B.toInt() else SECONDARY))

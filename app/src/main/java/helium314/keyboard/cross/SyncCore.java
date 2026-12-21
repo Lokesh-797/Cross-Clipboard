@@ -122,7 +122,7 @@ public final class SyncCore {
 
     /** Aborts active send/receive transfer(s) matching [name]. */
     public void cancelFile(String name) {
-        String clean = cleanName(name);
+        String clean = cleanRelPath(name);
         for (ActiveTransfer s : activeSends) if (s.name.equals(clean)) s.abort();
         for (ActiveTransfer r : activeRecvs.values()) {
             if (r.name.equals(clean)) r.abort();
@@ -699,6 +699,38 @@ public final class SyncCore {
         return n;
     }
 
+    /**
+     * Sanitizes a relative file path (e.g. "Photos/2026/a.jpg") while preserving safe subfolders.
+     * Plain filenames produce the exact same result as {@link #cleanName(String)}.
+     */
+    static String cleanRelPath(String raw) {
+        if (raw == null || raw.isEmpty()) return "file";
+        String normalized = raw.replace('\\', '/');
+        // Strip Windows drive prefix like "C:" if present
+        if (normalized.length() >= 2 && Character.isLetter(normalized.charAt(0)) && normalized.charAt(1) == ':') {
+            normalized = normalized.substring(2);
+        }
+        String[] parts = normalized.split("/");
+        java.util.List<String> clean = new java.util.ArrayList<>();
+        for (String p : parts) {
+            String t = p.trim();
+            if (t.isEmpty() || t.equals(".") || t.equals("..")) continue;
+            clean.add(cleanName(t));
+        }
+        if (clean.isEmpty()) return "file";
+        // Cap folder depth to prevent pathological nesting
+        if (clean.size() > 16) {
+            java.util.List<String> trimmed = new java.util.ArrayList<>();
+            for (int i = clean.size() - 16; i < clean.size(); i++) trimmed.add(clean.get(i));
+            clean = trimmed;
+        }
+        // Keep total UTF-8 length reasonable while always preserving the filename
+        while (clean.size() > 1 && String.join("/", clean).getBytes(StandardCharsets.UTF_8).length > 480) {
+            clean.remove(0);
+        }
+        return String.join("/", clean);
+    }
+
     private void receiveQueue(Message m, String senderIp) {
         String[] lines = m.text.split("\n");
         String[] names = new String[Math.min(lines.length, 500)];
@@ -713,7 +745,7 @@ public final class SyncCore {
             try { sz = Long.parseLong(line.substring(0, tab)); } catch (NumberFormatException e) { continue; }
             if (sz < 0) continue;
             sizes[count] = sz;
-            names[count++] = cleanName(rawName);
+            names[count++] = cleanRelPath(rawName);
         }
         if (count == 0) return;
         listener.onQueue(m.device, m.name, senderIp, java.util.Arrays.copyOf(names, count), java.util.Arrays.copyOf(sizes, count));
@@ -747,7 +779,7 @@ public final class SyncCore {
         if ("ALL".equals(m.text)) {
             listener.onCancel(m.device, m.name, senderIp, null);
         } else if (m.text.startsWith("FILE\t")) {
-            String name = cleanName(m.text.substring(5));
+            String name = cleanRelPath(m.text.substring(5));
             listener.onCancel(m.device, m.name, senderIp, name);
         }
     }
@@ -755,7 +787,7 @@ public final class SyncCore {
     /** Tells the other device to cancel one file (non-null name) or the whole transfer (null). Runs off the main thread. */
     public void sendCancel(String ip, String name) {
         if (!running || ip == null || ip.isEmpty()) return;
-        String payload = name == null ? "ALL" : "FILE\t" + cleanName(name);
+        String payload = name == null ? "ALL" : "FILE\t" + cleanRelPath(name);
         int targetPort = port;
         for (Peer p : peerList()) if (p.ip.equals(ip)) targetPort = p.port;
         int finalPort = targetPort;
@@ -787,7 +819,7 @@ public final class SyncCore {
         try {
             int tab = m.text.indexOf('\t');
             size = Long.parseLong(m.text.substring(0, tab));
-            name = cleanName(m.text.substring(tab + 1));
+            name = cleanRelPath(m.text.substring(tab + 1));
             if (size < 0) return;
             out = listener.openFile(m.device, m.name, senderIp, name, size);
             if (out == null) return;
@@ -842,7 +874,8 @@ public final class SyncCore {
         for (Peer p : peerList()) if (p.ip.equals(ip)) targetPort = p.port;
         ActiveTransfer tx = null;
         try (Socket socket = new Socket()) {
-            tx = new ActiveTransfer(cleanName(name), socket);
+            String clean = cleanRelPath(name);
+            tx = new ActiveTransfer(clean, socket);
             activeSends.add(tx);
             socket.setSendBufferSize(1 << 20);
             socket.connect(new InetSocketAddress(ip, targetPort), 4000);
@@ -850,7 +883,7 @@ public final class SyncCore {
             byte[] idBytes = new byte[8];
             RANDOM.nextBytes(idBytes);
             String msgId = toHex(idBytes);
-            byte[] header = seal(keyBytes, FILE, msgId, deviceId, deviceName, port, size + "\t" + name, new byte[0]);
+            byte[] header = seal(keyBytes, FILE, msgId, deviceId, deviceName, port, size + "\t" + clean, new byte[0]);
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), 1 << 16));
             out.writeInt(header.length);
             out.write(header);

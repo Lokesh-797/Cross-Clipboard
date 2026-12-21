@@ -248,7 +248,7 @@ class SyncCore:
             self._abort_tx(tx)
 
     def cancel_file_transfer(self, name):
-        clean = self.clean_name(name)
+        clean = self.clean_rel_path(name)
         with self._lock:
             targets = [tx for tx in self._active_recvs.values() if tx["name"] == clean]
             if self._active_send is not None and self._active_send["name"] == clean:
@@ -260,7 +260,7 @@ class SyncCore:
         """Tells the other device to cancel one file (name) or the whole transfer (None). Non-blocking."""
         if not self.running or not ip:
             return
-        payload = "ALL" if name is None else f"FILE\t{self.clean_name(name)}"
+        payload = "ALL" if name is None else f"FILE\t{self.clean_rel_path(name)}"
         port = next((p[2] for p in list(self.peers.values()) if p[1] == ip), self.port)
 
         def work():
@@ -394,13 +394,37 @@ class SyncCore:
             name = "_" + name
         return name
 
+    @staticmethod
+    def clean_rel_path(raw):
+        """Sanitizes a relative path (e.g. 'Photos/2026/a.jpg') while preserving safe subfolders.
+        Plain filenames return the exact same result as clean_name()."""
+        if not raw:
+            return "file"
+        norm = str(raw).replace("\\", "/")
+        if len(norm) >= 2 and norm[0].isalpha() and norm[1] == ":":
+            norm = norm[2:]
+        clean = []
+        for p in norm.split("/"):
+            t = p.strip()
+            if t in ("", ".", ".."):
+                continue
+            clean.append(SyncCore.clean_name(t))
+        if not clean:
+            return "file"
+        if len(clean) > 16:
+            clean = clean[-16:]
+        while len(clean) > 1 and len("/".join(clean).encode("utf-8")) > 480:
+            clean.pop(0)
+        return "/".join(clean)
+
     def send_file(self, ip, name, size, src, progress=None):
         """Sends one file (any object with read) and waits for the confirmation. Blocking."""
         port = next((p[2] for p in list(self.peers.values()) if p[1] == ip), self.port)
         tx = None
+        clean = self.clean_rel_path(name)
         try:
             with socket.socket() as s:
-                tx = {"name": self.clean_name(name), "conn": s, "cancelled": False}
+                tx = {"name": clean, "conn": s, "cancelled": False}
                 with self._lock:
                     self._active_send = tx
                 s.settimeout(4)
@@ -410,7 +434,7 @@ class SyncCore:
                 if tx["cancelled"]:
                     raise OSError("cancelled")
                 msg_id = secrets.token_hex(8)
-                header = seal(self.key, FILE, self.id, self.name, self.port, f"{size}\t{name}", b"", msg_id)
+                header = seal(self.key, FILE, self.id, self.name, self.port, f"{size}\t{clean}", b"", msg_id)
                 s.sendall(struct.pack(">I", len(header)) + header)
                 aes = AESGCM(self._file_key(msg_id))
                 counter = sent = 0
@@ -443,7 +467,7 @@ class SyncCore:
 
     def _receive_file(self, conn, read, msg, ip):
         size, _, raw = msg[6].partition("\t")
-        name, sink, tx, ok = self.clean_name(raw), None, None, False
+        name, sink, tx, ok = self.clean_rel_path(raw), None, None, False
         try:
             size = int(size)
             if size < 0:
@@ -613,7 +637,7 @@ class SyncCore:
             for line in msg[6].split("\n")[:500]:
                 size, _, raw = line.partition("\t")
                 if size.isascii() and size.isdigit() and raw:
-                    items.append((self.clean_name(raw), int(size)))
+                    items.append((self.clean_rel_path(raw), int(size)))
             if not items:
                 return
             if getattr(self, "on_queue_ex", None):
@@ -628,7 +652,7 @@ class SyncCore:
                     self.cancel_all()
                     self.on_cancel(msg[4], None)
             elif msg[6].startswith("FILE\t"):
-                name = self.clean_name(msg[6][5:])
+                name = self.clean_rel_path(msg[6][5:])
                 if getattr(self, "on_cancel_ex", None):
                     self.on_cancel_ex(msg[3], msg[4], ip, name)
                 else:
@@ -678,7 +702,13 @@ class FileSink:
     _reserved = 0
 
     def __init__(self, name, size=0):
-        folder = save_folder()
+        base_folder = os.path.abspath(save_folder())
+        rel = SyncCore.clean_rel_path(name)
+        parts = rel.split("/")
+        dir_parts, fname = parts[:-1], parts[-1]
+        folder = os.path.abspath(os.path.join(base_folder, *dir_parts)) if dir_parts else base_folder
+        if os.path.commonpath([base_folder, folder]) != base_folder:
+            raise OSError("invalid subfolder path")
         os.makedirs(folder, exist_ok=True)
         self._reserve = max(0, int(size))
         with FileSink._reserve_lock:
@@ -687,11 +717,11 @@ class FileSink:
             FileSink._reserved += self._reserve
         try:
             self._folder = folder
-            self._orig_name = name
-            base, ext = os.path.splitext(name)
+            self._orig_name = fname
+            base, ext = os.path.splitext(fname)
             n = 0
             while True:
-                target = os.path.join(folder, name if n == 0 else f"{base} ({n}){ext}")
+                target = os.path.join(folder, fname if n == 0 else f"{base} ({n}){ext}")
                 n += 1
                 if os.path.exists(target):
                     continue
@@ -969,10 +999,265 @@ class WindowsClipboard:
 
 APP = "CrossClipboard"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+CTX_FILE_KEY = r"Software\Classes\*\shell\CrossClipboardSend"
+CTX_DIR_KEY = r"Software\Classes\Directory\shell\CrossClipboardSend"
 
 
 def install_dir():
     return os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), APP)
+
+
+def ipc_path():
+    return os.path.join(install_dir(), "ipc.json")
+
+
+def _app_launch_cmd():
+    exe = sys.executable
+    if getattr(sys, "frozen", False):
+        return f'"{exe}"', exe
+    script = os.path.abspath(__file__)
+    return f'"{exe}" "{script}"', exe
+
+
+def set_context_menu(on):
+    if os.name != "nt":
+        return
+    import winreg
+    base_cmd, icon_path = _app_launch_cmd()
+    for sub in (CTX_FILE_KEY, CTX_DIR_KEY):
+        if on:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, sub) as k:
+                winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "Send to Phone (Cross Clipboard)")
+                winreg.SetValueEx(k, "Icon", 0, winreg.REG_SZ, icon_path)
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, sub + r"\command") as ck:
+                winreg.SetValueEx(ck, "", 0, winreg.REG_SZ, f'{base_cmd} --send "%1"')
+        else:
+            for key_path in (sub + r"\command", sub):
+                try:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key_path)
+                except OSError:
+                    pass
+
+
+def context_menu_enabled():
+    if os.name != "nt":
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, CTX_FILE_KEY):
+            return True
+    except OSError:
+        return False
+
+
+def _parse_send_args(argv):
+    paths = []
+    i = 1
+    while i < len(argv):
+        if argv[i] == "--send" and i + 1 < len(argv):
+            paths.append(argv[i + 1])
+            i += 2
+        else:
+            i += 1
+    return paths
+
+
+def _send_ipc(paths):
+    try:
+        with open(ipc_path(), encoding="utf-8") as f:
+            info = json.load(f)
+        port = int(info["port"])
+        token = str(info["token"])
+        payload = (json.dumps({"token": token, "cmd": "send", "paths": list(paths)}) + "\n").encode("utf-8")
+        with socket.create_connection(("127.0.0.1", port), timeout=2.0) as s:
+            s.sendall(payload)
+        return True
+    except Exception:
+        return False
+
+
+def _start_ipc_server(events):
+    token = secrets.token_hex(16)
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(4)
+    port = srv.getsockname()[1]
+    os.makedirs(install_dir(), exist_ok=True)
+    tmp = ipc_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"port": port, "token": token}, f)
+    os.replace(tmp, ipc_path())
+
+    def loop():
+        while True:
+            try:
+                conn, _ = srv.accept()
+            except OSError:
+                return
+            try:
+                with conn:
+                    conn.settimeout(2.0)
+                    raw = b""
+                    while len(raw) < 65536:
+                        chunk = conn.recv(4096)
+                        if not chunk:
+                            break
+                        raw += chunk
+                        if b"\n" in raw:
+                            break
+                    msg = json.loads(raw.decode("utf-8", "ignore"))
+                    if not isinstance(msg, dict):
+                        continue
+                    got_tok = str(msg.get("token", ""))
+                    if not hmac.compare_digest(got_tok, token):
+                        continue
+                    if msg.get("cmd") == "send":
+                        paths = [str(p) for p in msg.get("paths", []) if isinstance(p, str) and p]
+                        if paths:
+                            events.put(("ipc_send", paths[:500]))
+            except Exception:
+                continue
+
+    threading.Thread(target=loop, daemon=True).start()
+    return srv
+
+
+def collect_paths_for_send(raw_paths, max_files=500):
+    """Expands files and folders into (full_path, clean_rel_path) entries."""
+    out = []
+    seen = set()
+    for raw in raw_paths:
+        if len(out) >= max_files:
+            break
+        if not raw or not os.path.exists(raw):
+            continue
+        if os.path.isfile(raw):
+            norm = os.path.normcase(os.path.abspath(raw))
+            if norm not in seen:
+                seen.add(norm)
+                out.append((raw, SyncCore.clean_name(os.path.basename(raw))))
+        elif os.path.isdir(raw):
+            root_abs = os.path.abspath(raw)
+            root_name = SyncCore.clean_name(os.path.basename(root_abs.rstrip("\\/")) or "folder")
+            for cur, dirs, files in os.walk(root_abs, followlinks=False):
+                dirs[:] = [d for d in sorted(dirs) if not os.path.islink(os.path.join(cur, d))]
+                for fn in sorted(files):
+                    if len(out) >= max_files:
+                        break
+                    full = os.path.join(cur, fn)
+                    if os.path.islink(full):
+                        continue
+                    norm = os.path.normcase(os.path.abspath(full))
+                    if norm in seen:
+                        continue
+                    seen.add(norm)
+                    rel = os.path.relpath(full, root_abs).replace("\\", "/")
+                    out.append((full, SyncCore.clean_rel_path(f"{root_name}/{rel}")))
+    return out
+
+
+def _open_file_path(path):
+    if not path or not os.path.exists(path):
+        return False
+    try:
+        os.startfile(path)
+        return True
+    except OSError:
+        return False
+
+
+def _reveal_in_folder(path):
+    if not path:
+        return False
+    import subprocess
+    norm = os.path.normpath(path)
+    try:
+        if os.path.exists(norm):
+            subprocess.Popen(["explorer", f"/select,{norm}"])
+            return True
+        folder = os.path.dirname(norm)
+        if folder and os.path.isdir(folder):
+            os.startfile(folder)
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def _show_win_file_toast(title, body, file_path, fallback=None):
+    """Shows a Windows 10/11 toast with Open file / Open folder buttons.
+    FILE TRANSFER ONLY — never used for clipboard sync."""
+    if os.name != "nt" or not file_path:
+        if fallback:
+            fallback()
+        return
+
+    def work():
+        import subprocess
+        ps_script = r"""
+$ErrorActionPreference = 'Stop'
+$title = [System.Security.SecurityElement]::Escape($env:CROSSCLIP_TOAST_TITLE)
+$body  = [System.Security.SecurityElement]::Escape($env:CROSSCLIP_TOAST_BODY)
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+$xmlText = @"
+<toast>
+  <visual>
+    <binding template="ToastGeneric">
+      <text>$title</text>
+      <text>$body</text>
+    </binding>
+  </visual>
+  <actions>
+    <action content="Open file" arguments="open" activationType="foreground"/>
+    <action content="Open folder" arguments="folder" activationType="foreground"/>
+  </actions>
+</toast>
+"@
+$xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+$xml.LoadXml($xmlText)
+$toast = New-Object Windows.UI.Notifications.ToastNotification $xml
+$appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+$global:ccAction = ''
+Register-ObjectEvent -InputObject $toast -EventName Activated -Action {
+    try {
+        $arg = ([Windows.UI.Notifications.ToastActivatedEventArgs]$EventArgs).Arguments
+        $global:ccAction = $arg
+    } catch { }
+} | Out-Null
+$notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId)
+$notifier.Show($toast)
+$deadline = [DateTime]::UtcNow.AddSeconds(45)
+while ([DateTime]::UtcNow -lt $deadline -and $global:ccAction -eq '') {
+    Start-Sleep -Milliseconds 250
+}
+if ($global:ccAction -ne '') {
+    Write-Output ("ACT:" + $global:ccAction)
+}
+"""
+        env = dict(os.environ)
+        env["CROSSCLIP_TOAST_TITLE"] = str(title)[:120]
+        env["CROSSCLIP_TOAST_BODY"] = str(body)[:240]
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        try:
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", ps_script],
+                env=env, capture_output=True, text=True, timeout=55, creationflags=creationflags
+            )
+            if proc.returncode != 0:
+                if fallback:
+                    fallback()
+                return
+            out = (proc.stdout or "").strip()
+            if "ACT:open" in out:
+                _open_file_path(file_path)
+            elif "ACT:folder" in out:
+                _reveal_in_folder(file_path)
+        except Exception:
+            if fallback:
+                fallback()
+
+    threading.Thread(target=work, daemon=True).start()
 
 
 def set_autostart(on):
@@ -1996,8 +2281,11 @@ def my_ip():
 def main():
     import tkinter as tk
     from tkinter import ttk
+    send_args = _parse_send_args(sys.argv)
     first, _mutex = single_instance()
     if not first:
+        if send_args:
+            _send_ipc(send_args)
         return
 
     folder = install_dir()
@@ -2162,13 +2450,25 @@ def main():
             except Exception:
                 pass
 
-    def file_toast(text):
+    def file_toast(text, file_path=None):
         hint.set(text)
-        if tray["icon"] and not state["visible"]:
+        window_away = not state["visible"]
+        if not window_away:
             try:
-                tray["icon"].notify(text, "Cross Clipboard")
+                window_away = root.focus_displayof() is None
             except Exception:
-                pass
+                window_away = False
+        if window_away:
+            def _fallback():
+                if tray["icon"]:
+                    try:
+                        tray["icon"].notify(text, "Cross Clipboard")
+                    except Exception:
+                        pass
+            if file_path and os.path.exists(file_path):
+                _show_win_file_toast("Cross Clipboard — File received", text, file_path, fallback=_fallback)
+            else:
+                _fallback()
 
     def known_ips():
         return [d["ip"] for d in config["devices"] if d.get("ip")]
@@ -2199,7 +2499,7 @@ def main():
             state["core"].hosts = hosts()
 
     def open_incoming(dev_id, sender, ip, file_name, size):
-        clean = SyncCore.clean_name(file_name)
+        clean = SyncCore.clean_rel_path(file_name)
         if xf["mode"] == "send" and xf["state"] == "active":
             return None
         with refuse_lock:
@@ -2458,13 +2758,11 @@ def main():
             events.put(("sent", sent, attempted, state["cancel"], gen))
         threading.Thread(target=work, daemon=True).start()
 
-    def choose_files():
-        from tkinter import filedialog
+    def enqueue_paths(entries):
+        if not entries:
+            return
         if xf["state"] == "active" and xf["mode"] == "recv":
             hint.set("Wait for receiving to finish before sending")
-            return
-        chosen = filedialog.askopenfilenames(title="Choose files to send")
-        if not chosen:
             return
         if xf["state"] in ("idle", "done", "cancelled"):
             xf.update(mode="send", state="ready", peer="", peer_ip="", speed=0.0, paths=[], files=[])
@@ -2472,7 +2770,7 @@ def main():
             state["cancel"] = False
         existing_active = {f.get("path") for f in xf["files"] if f["state"] in ("queued", "active")}
         added = []
-        for p in chosen:
+        for p, rel_name in entries:
             if p in existing_active:
                 continue
             existing_active.add(p)
@@ -2480,7 +2778,7 @@ def main():
                 size = os.path.getsize(p)
             except OSError:
                 size = 0
-            f = {"name": os.path.basename(p), "size": size, "done": 0, "state": "queued",
+            f = {"name": SyncCore.clean_rel_path(rel_name), "size": size, "done": 0, "state": "queued",
                  "idx": len(xf["files"]), "path": p, "abort": False}
             xf["paths"].append(p)
             xf["files"].append(f)
@@ -2514,6 +2812,30 @@ def main():
         else:
             xf["state"] = "ready"
             hint.set(f"{len(xf['files'])} file(s) ready, press Send")
+
+    def choose_files():
+        from tkinter import filedialog
+        if xf["state"] == "active" and xf["mode"] == "recv":
+            hint.set("Wait for receiving to finish before sending")
+            return
+        chosen = filedialog.askopenfilenames(title="Choose files to send")
+        if not chosen:
+            return
+        enqueue_paths([(p, os.path.basename(p)) for p in chosen])
+
+    def choose_folder_to_send():
+        from tkinter import filedialog
+        if xf["state"] == "active" and xf["mode"] == "recv":
+            hint.set("Wait for receiving to finish before sending")
+            return
+        chosen = filedialog.askdirectory(title="Choose folder to send")
+        if not chosen:
+            return
+        entries = collect_paths_for_send([chosen])
+        if not entries:
+            hint.set("No files found in selected folder")
+            return
+        enqueue_paths(entries)
 
     def send_files():
         core = state["core"]
@@ -2595,7 +2917,7 @@ def main():
             if f["state"] == "queued":
                 f["state"] = "cancelled"
                 if xf["mode"] == "recv":
-                    refused.add(SyncCore.clean_name(f["name"]))
+                    refused.add(SyncCore.clean_rel_path(f["name"]))
             elif f["state"] == "active":
                 f["abort"] = True
                 f["state"] = "cancelled"
@@ -2611,7 +2933,7 @@ def main():
         finalize_receive()
 
     def cancel_one(f, notify=True):
-        clean = SyncCore.clean_name(f["name"])
+        clean = SyncCore.clean_rel_path(f["name"])
         ip = current_peer_ip() if notify else None
         core = state["core"]
         if f["state"] == "queued":
@@ -2664,16 +2986,19 @@ def main():
         close_menu()
         can_cancel = f["state"] in ("queued", "active")
         can_retry = f["state"] == "failed" and bool(f.get("path"))
-        if can_retry:
-            action, label, icon_name = "retry", "Retry", "refresh"
-            fg_norm, fg_hov, bg_hov = ACCENT, "#ffffff", "#183768"
+        target_path = f.get("saved_path") or f.get("path") or ""
+        can_open = f["state"] == "done" and bool(target_path) and os.path.exists(target_path)
+        menu_items = []
+        if can_open:
+            menu_items.append(("open", "Open file", "file", FG, "#ffffff", "#183768", True))
+            menu_items.append(("reveal", "Show in folder", "folder", ACCENT, "#ffffff", "#183768", True))
+        elif can_retry:
+            menu_items.append(("retry", "Retry", "refresh", ACCENT, "#ffffff", "#183768", True))
         elif can_cancel:
-            action, label, icon_name = "cancel", "Cancel", "cancel"
-            fg_norm, fg_hov, bg_hov = "#ff8b94", "#ffb0b8", "#381829"
+            menu_items.append(("cancel", "Cancel", "cancel", "#ff8b94", "#ffb0b8", "#381829", True))
         else:
-            action, label, icon_name = None, ("Cancelled" if f["state"] == "cancelled" else "Cancel"), "cancel"
-            fg_norm, fg_hov, bg_hov = "#5c7094", "#5c7094", "#122347"
-        enabled = action is not None
+            menu_items.append((None, ("Cancelled" if f["state"] == "cancelled" else "Cancel"), "cancel",
+                               "#5c7094", "#5c7094", "#122347", False))
         win = tk.Toplevel(root)
         active_menu["win"] = win
         win.overrideredirect(True)
@@ -2681,37 +3006,42 @@ def main():
         win.configure(bg="#2d5190")
         body = tk.Frame(win, bg="#122347", padx=S(3), pady=S(2))
         body.pack(fill="both", expand=True, padx=1, pady=1)
-        item_w, item_h = S(96), S(26)
-        item = tk.Canvas(body, width=item_w, height=item_h, bg="#122347",
-                         highlightthickness=0, bd=0, cursor="hand2" if enabled else "arrow")
-        item.pack(fill="x")
-        item._icon = W.make_icon(icon_name, 13, fg_norm, bg=None)
-        item._hover = False
+        item_w, item_h = S(136 if can_open else 104), S(28)
+        for action, label, icon_name, fg_norm, fg_hov, bg_hov, enabled in menu_items:
+            item = tk.Canvas(body, width=item_w, height=item_h, bg="#122347",
+                             highlightthickness=0, bd=0, cursor="hand2" if enabled else "arrow")
+            item.pack(fill="x")
+            item._icon = W.make_icon(icon_name, 13, fg_norm, bg=None)
+            item._hover = False
 
-        def draw_item():
-            item.delete("all")
-            if enabled and item._hover:
-                item.create_rectangle(0, 0, item_w, item_h, fill=bg_hov, outline="")
-                fg = fg_hov
-            else:
-                fg = fg_norm
-            item.create_image(S(14), item_h // 2, image=item._icon)
-            item.create_text(S(28), item_h // 2, text=label, fill=fg, font=font(9, enabled), anchor="w")
+            def draw_item(cv=item, lb=label, fn=fg_norm, fh=fg_hov, bh=bg_hov, en=enabled):
+                cv.delete("all")
+                if en and cv._hover:
+                    cv.create_rectangle(0, 0, item_w, item_h, fill=bh, outline="")
+                    fg = fh
+                else:
+                    fg = fn
+                cv.create_image(S(14), item_h // 2, image=cv._icon)
+                cv.create_text(S(28), item_h // 2, text=lb, fill=fg, font=font(9, en), anchor="w")
 
-        def on_click(_e):
-            if not enabled:
-                return
-            close_menu()
-            if action == "retry":
-                retry_one(f)
-            else:
-                cancel_one(f)
+            def on_click(_e, act=action, en=enabled):
+                if not en:
+                    return
+                close_menu()
+                if act == "retry":
+                    retry_one(f)
+                elif act == "open":
+                    _open_file_path(target_path)
+                elif act == "reveal":
+                    _reveal_in_folder(target_path)
+                else:
+                    cancel_one(f)
 
-        if enabled:
-            item.bind("<Enter>", lambda e: (setattr(item, "_hover", True), draw_item()))
-            item.bind("<Leave>", lambda e: (setattr(item, "_hover", False), draw_item()))
-            item.bind("<ButtonRelease-1>", on_click)
-        draw_item()
+            if enabled:
+                item.bind("<Enter>", lambda e, cv=item, dr=draw_item: (setattr(cv, "_hover", True), dr()))
+                item.bind("<Leave>", lambda e, cv=item, dr=draw_item: (setattr(cv, "_hover", False), dr()))
+                item.bind("<ButtonRelease-1>", on_click)
+            draw_item()
         win.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         mw, mh = win.winfo_reqwidth(), win.winfo_reqheight()
@@ -2829,6 +3159,10 @@ def main():
                 if f["state"] == "failed" and f.get("path"):
                     W.Btn(line, "Retry", lambda f=f: retry_one(f), kind="pill_on",
                           height=26, width=68, size=8, radius=13, icon="refresh").pack(side="right", padx=(S(6), 0))
+                elif f["state"] == "done" and (f.get("saved_path") or f.get("path")):
+                    tp = f.get("saved_path") or f.get("path")
+                    W.Btn(line, "Open", lambda p=tp: _open_file_path(p), kind="pill",
+                          height=26, width=62, size=8, radius=13).pack(side="right", padx=(S(6), 0))
                 mid = tk.Frame(line, bg=CARD)
                 mid.pack(side="left", fill="x", expand=True)
                 top = tk.Frame(mid, bg=CARD)
@@ -3013,14 +3347,16 @@ def main():
     wave = W.Wave(left_in)
     wave.pack(fill="x", pady=(S(8), S(8)))
 
-    # Choose Files + Send + Cancel all directly beneath the progress ring/wave
+    # Files + Folder + Send + Cancel all directly beneath the progress ring/wave
     buttons = tk.Frame(left_in, bg=BG)
     buttons.pack(fill="x", pady=(S(6), S(6)))
     buttons.columnconfigure(0, weight=1, uniform="b")
     buttons.columnconfigure(1, weight=1, uniform="b")
-    W.Btn(buttons, "Choose Files", choose_files, kind="grad", height=40, size=10, radius=20, icon="plus").grid(row=0, column=0, sticky="ew", padx=(0, S(5)))
-    send_btn = W.Btn(buttons, "Send", send_files, kind="grad", height=40, size=10, radius=20, icon="send")
-    send_btn.grid(row=0, column=1, sticky="ew", padx=(S(5), 0))
+    buttons.columnconfigure(2, weight=1, uniform="b")
+    W.Btn(buttons, "Files", choose_files, kind="grad", height=38, size=10, radius=19, icon="plus").grid(row=0, column=0, sticky="ew", padx=(0, S(4)))
+    W.Btn(buttons, "Folder", choose_folder_to_send, kind="ghost", height=38, size=10, radius=19, icon="folder").grid(row=0, column=1, sticky="ew", padx=S(4))
+    send_btn = W.Btn(buttons, "Send", send_files, kind="grad", height=38, size=10, radius=19, icon="send")
+    send_btn.grid(row=0, column=2, sticky="ew", padx=(S(4), 0))
     send_btn.set_enabled(False)
     cancel_wrap = tk.Frame(left_in, bg=BG)
     cancel_wrap.pack(fill="x")
@@ -3331,9 +3667,11 @@ def main():
 
     startup_card = W.Card(b, pad=14)
     startup_card.pack(fill="x", pady=S(5))
-    lab(startup_card.body, "Startup", 11, ACCENT, True, bg=CARD).pack(fill="x")
+    lab(startup_card.body, "Startup & Integration", 11, ACCENT, True, bg=CARD).pack(fill="x")
     setting(startup_card.body, "Start with Windows", "Opens in the tray and connects to your saved devices.",
             autostart_enabled(), lambda v: set_autostart(v))
+    setting(startup_card.body, '"Send to Phone" right-click menu', "Adds a Windows Explorer context menu item for files and folders.",
+            context_menu_enabled(), lambda v: set_context_menu(v))
 
     def watch_changed(value):
         config["watch_shots"] = value
@@ -3379,8 +3717,20 @@ def main():
         state["visible"] = False
         stop_pairing()
 
+    ipc_srv = {"sock": None}
+
     def quit_app():
         stop_pairing()
+        if ipc_srv["sock"]:
+            try:
+                ipc_srv["sock"].close()
+            except OSError:
+                pass
+            ipc_srv["sock"] = None
+        try:
+            os.remove(ipc_path())
+        except OSError:
+            pass
         if tray["icon"]:
             tray["icon"].stop()
         if state["core"]:
@@ -3470,7 +3820,7 @@ def main():
             if not begin_receiving(sender, dev_id, ip):
                 return False
             for n, size in items:
-                n = SyncCore.clean_name(n)
+                n = SyncCore.clean_rel_path(n)
                 xf["files"].append({"name": n, "size": size, "done": 0, "state": "queued"})
         elif kind == "rstart":
             _, dev_id, sender, ip, fname, size, sink = event
@@ -3494,7 +3844,7 @@ def main():
                 cancel_all(notify=False)
                 file_toast(f"Transfer cancelled by {sender}")
             else:
-                clean = SyncCore.clean_name(name)
+                clean = SyncCore.clean_rel_path(name)
                 if core:
                     core.cancel_file_transfer(clean)
                 f = find_file(clean, ("queued", "active"))
@@ -3524,12 +3874,12 @@ def main():
             # If event[4] is True, SyncCore already committed the file and sent 0x01 ACK: NEVER delete it!
             if event[4]:
                 if f:
-                    f["state"], f["done"] = "done", f["size"]
+                    f["state"], f["done"], f["saved_path"] = "done", f["size"], event[5]
                 actual_ip = getattr(sink, "_peer_ip", "") or (xf.get("peer_ip") if xf["mode"] == "recv" else "")
                 if actual_ip:
                     config["last_ip"] = actual_ip
                     save()
-                file_toast(f"Received {event[2]} ({format_size(event[3])}) from {event[1]}")
+                file_toast(f"Received {event[2]} ({format_size(event[3])}) from {event[1]}", file_path=event[5])
             else:
                 was_cancelled = bool(state["cancel"] or (f and (f.get("abort") or f["state"] == "cancelled")))
                 if f:
@@ -3627,6 +3977,14 @@ def main():
                 toast("No device found with this code")
         elif kind == "probe":
             toast(f"{event[1]} connected" if event[2] else f"{event[1]} is offline")
+        elif kind == "ipc_send":
+            show()
+            go("files")
+            entries = collect_paths_for_send(event[1])
+            if entries:
+                enqueue_paths(entries)
+            else:
+                hint.set("No valid files found to send")
         elif kind == "show":
             show()
         elif kind == "quit":
@@ -3690,11 +4048,17 @@ def main():
             root.after(150, anim_tick)
 
     folder_var.set(save_folder())
-    start_minimized = "--minimized" in sys.argv and tray["icon"]
+    try:
+        ipc_srv["sock"] = _start_ipc_server(events)
+    except OSError:
+        pass
+    start_minimized = "--minimized" in sys.argv and tray["icon"] and not send_args
     if start_minimized:
         state["visible"] = False
-    go("sync")
+    go("files" if send_args else "sync")
     start_core()
+    if send_args:
+        events.put(("ipc_send", send_args))
     if start_minimized:
         hide()
     tick()
