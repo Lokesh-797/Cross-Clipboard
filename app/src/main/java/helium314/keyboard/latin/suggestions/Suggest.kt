@@ -176,22 +176,33 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         }
         val isTypedWordValid = firstOccurrenceOfTypedWordInSuggestions > -1 || (!resultsArePredictions && !allowsToBeAutoCorrected)
         addLearnedWords(suggestionsList, ngramContext, typedWordString, capitalizedTypedWord, hasAutoCorrection)
-        addPersonalShortcuts(suggestionsList, typedWordString, mDictionaryFacilitator.mainLocale)
+        addPersonalShortcuts(suggestionsList, typedWordString, textAtCursor, mDictionaryFacilitator.mainLocale)
         return SuggestedWords(suggestionsList, suggestionResults.rawSuggestions, typedWordInfo,
             isTypedWordValid, hasAutoCorrection || correctToCapitalizedWord, false, inputStyle, sequenceNumber)
     }
 
     /** A personal dictionary shortcut ("omw") shows its expansion first, right after the typed word. */
-    private fun addPersonalShortcuts(list: MutableList<SuggestedWordInfo>, typed: String, locale: java.util.Locale?) {
-        if (typed.isEmpty()) return
+    private fun addPersonalShortcuts(list: MutableList<SuggestedWordInfo>, typed: String, textAtCursor: TextAtCursor?, locale: java.util.Locale?) {
         var position = 1
-        for (word in CrossShortcuts.expansionsFor(typed, locale)) {
+        var key = typed
+        var replace: String? = null
+        if (typed.isEmpty()) {
+            // digits and symbols are not composed as a word, so look at the characters right before the cursor
+            if (textAtCursor == null) return
+            val before = textAtCursor.text.subSequence(0, textAtCursor.cursorPosition.coerceIn(0, textAtCursor.text.length))
+            val token = before.takeLastWhile { !it.isWhitespace() }.toString()
+            if (token.isEmpty() || token.length > 30) return
+            key = token
+            replace = token
+            position = 0
+        }
+        for (word in CrossShortcuts.expansionsFor(key, locale)) {
             val existing = list.indexOfFirst { it.word == word }
             if (existing in 0 until position) continue
             if (existing >= 0) list.removeAt(existing)
             list.add(position.coerceAtMost(list.size), SuggestedWordInfo(word, "", SuggestedWordInfo.MAX_SCORE - 2,
                 SuggestedWordInfo.KIND_SHORTCUT, Dictionary.DICTIONARY_USER_SHORTCUT,
-                SuggestedWordInfo.NOT_AN_INDEX, SuggestedWordInfo.NOT_A_CONFIDENCE))
+                SuggestedWordInfo.NOT_AN_INDEX, SuggestedWordInfo.NOT_A_CONFIDENCE).also { it.wordToReplace = replace })
             position++
         }
     }

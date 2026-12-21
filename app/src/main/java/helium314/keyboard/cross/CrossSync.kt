@@ -695,6 +695,17 @@ object CrossSync {
         core?.setPeerKey(peerId, rawKey)
     }
 
+    /** A device forgotten earlier but paired again on purpose must not stay on the blocked list. */
+    private fun allowDevice(context: Context, id: String) {
+        if (id.isEmpty()) return
+        synchronized(keyLock) {
+            val prefs = context.prefs()
+            val rev = (prefs.getStringSet(PREF_REVOKED, emptySet()) ?: emptySet()).toMutableSet()
+            if (rev.remove(id)) prefs.edit().putStringSet(PREF_REVOKED, rev).apply()
+        }
+        core?.allowDevice(id)
+    }
+
     private fun loadRevokedIds(context: Context): Set<String> =
         context.prefs().getStringSet(PREF_REVOKED, emptySet()) ?: emptySet()
 
@@ -762,6 +773,7 @@ object CrossSync {
                             main.post { status = "$name joined"; done() }
                         }
                         override fun supportsPerDeviceKey() = true
+                        override fun onLegacyPeerId(deviceId: String) = allowDevice(app, deviceId)
                         override fun onPairedWithKey(deviceId: String, name: String, ip: String, peerKey: ByteArray) {
                             val id = deviceId.ifEmpty { "pair:$ip" }
                             savePeerKey(app, id, peerKey)
@@ -827,6 +839,7 @@ object CrossSync {
                         app.prefs().edit().putBoolean(PREF_ENABLED, true).apply()
                         saveDevice(app, joined.deviceId, joined.name, joined.ip, updateLastIp = true)
                     } else {
+                        allowDevice(app, joined.deviceId)
                         cachedKey = joined.key
                         storeKey(app.prefs(), joined.key)
                         app.prefs().edit().putBoolean(PREF_ENABLED, true).apply()

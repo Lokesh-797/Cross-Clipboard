@@ -196,6 +196,11 @@ public final class SyncCore {
         peerKeys.put(peerId, peerKey.clone());
     }
 
+    /** Lets a device that was forgotten earlier talk to us again (it was paired again on purpose). */
+    public void allowDevice(String peerId) {
+        if (peerId != null) revokedIds.remove(peerId);
+    }
+
     public void removePeerKey(String peerId) {
         if (peerId != null) peerKeys.remove(peerId);
     }
@@ -422,6 +427,8 @@ public final class SyncCore {
         void onPaired(String name, String ip);
         void onLocked();
         default boolean supportsPerDeviceKey() { return false; }
+        /** Legacy pairing only: the id of the device that was just (re)paired, so an earlier "Forget" does not keep blocking it. */
+        default void onLegacyPeerId(String deviceId) { }
         default void onPairedWithKey(String deviceId, String name, String ip, byte[] peerKey) {
             onPaired(name, ip);
         }
@@ -498,13 +505,21 @@ public final class SyncCore {
                             byte[] pA = new byte[65]; dis.readFully(pA);
                             String cId = new String(dBytes, StandardCharsets.UTF_8);
                             String cName = new String(nBytes, StandardCharsets.UTF_8);
+                            // The joiner broadcasts the same request (same session id) to several addresses; answer all of them
+                            // with the SAME reply, otherwise a second random answer overwrites the keys of the first one.
+                            SpakeSession known = spakeSessions.get(sidHex);
+                            if (known != null && known.reply != null && now - known.created <= 30_000) {
+                                socket.send(new DatagramPacket(known.reply, known.reply.length, p.getAddress(), p.getPort()));
+                                continue;
+                            }
                             Spake2.Host host = new Spake2.Host(rawPin);
                             Spake2.Host.Reply rep = host.respond(pA);
                             if (rep == null) { recordFail(ip, now, lastFailByIp, failsByIp, failTimes); continue; }
                             if (spakeSessions.size() > 64) {
                                 spakeSessions.entrySet().removeIf(e -> now - e.getValue().created > 30_000);
                             }
-                            spakeSessions.put(sidHex, new SpakeSession(cId, cName, ip, sid, rep.keys, now));
+                            SpakeSession created = new SpakeSession(cId, cName, ip, sid, rep.keys, now);
+                            spakeSessions.put(sidHex, created);
                             ByteArrayOutputStream bos = new ByteArrayOutputStream();
                             DataOutputStream dos = new DataOutputStream(bos);
                             dos.writeByte(SPAKE_B);
@@ -517,19 +532,23 @@ public final class SyncCore {
                             dos.write(rep.pB);
                             dos.write(rep.keys.mac("host", sid));
                             byte[] out = bos.toByteArray();
+                            created.reply = out;
                             socket.send(new DatagramPacket(out, out.length, p.getAddress(), p.getPort()));
                             continue;
                         } catch (Exception ignored) { continue; }
                     } else if (firstByte == SPAKE_FIN && p.getLength() == 1 + 16 + 32) {
                         byte[] sid = java.util.Arrays.copyOfRange(p.getData(), 1, 17);
                         byte[] macA = java.util.Arrays.copyOfRange(p.getData(), 17, 49);
-                        SpakeSession sess = spakeSessions.remove(toHex(sid));
-                        if (sess == null || !sess.ip.equals(ip) || now - sess.created > 30_000) continue;
+                        // Authenticated by the secret session id + MAC; the source address is not compared because with several
+                        // interfaces (Wi-Fi + mobile data, hotspot, VPN) broadcast and answer can leave from different addresses.
+                        SpakeSession sess = spakeSessions.get(toHex(sid));
+                        if (sess == null || now - sess.created > 30_000) { spakeSessions.remove(toHex(sid)); continue; }
                         byte[] expected = sess.keys.mac("client", sid);
                         if (!Spake2.constantTimeEquals(macA, expected)) {
                             recordFail(ip, now, lastFailByIp, failsByIp, failTimes);
                             continue;
                         }
+                        spakeSessions.remove(toHex(sid));
                         lastFailByIp.remove(ip);
                         boolean perDevice = listener.supportsPerDeviceKey();
                         byte[] keyToSend = perDevice ? newKey() : groupKey;
@@ -556,6 +575,7 @@ public final class SyncCore {
                     byte[] reply = seal(pin, PAIR_OK, device, name, syncPort, "", groupKey);
                     socket.send(new DatagramPacket(reply, reply.length, p.getAddress(), p.getPort()));
                     stop(); // close immediately so this PIN cannot be reused
+                    listener.onLegacyPeerId(m.device);
                     listener.onPaired(m.name, ip);
                     return;
                 } catch (IOException | GeneralSecurityException e) {
@@ -569,6 +589,7 @@ public final class SyncCore {
             final byte[] sid;
             final Spake2.Keys keys;
             final long created;
+            volatile byte[] reply;
             SpakeSession(String deviceId, String name, String ip, byte[] sid, Spake2.Keys keys, long created) {
                 this.deviceId = deviceId; this.name = name; this.ip = ip; this.sid = sid; this.keys = keys; this.created = created;
             }

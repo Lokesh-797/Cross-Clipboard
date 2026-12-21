@@ -314,6 +314,12 @@ public final class InputLogic {
         // for the sequence of language switching.
         inputTransaction.setDidAffectContents();
         mConnection.beginBatchEdit();
+        // a personal dictionary shortcut typed as digits/symbols (not a composing word): the expansion replaces it
+        final String replaced = suggestionInfo.getWordToReplace();
+        if (replaced != null && !replaced.isEmpty() && !mWordComposer.isComposingWord()) {
+            final CharSequence before = mConnection.getTextBeforeCursor(replaced.length(), 0);
+            if (before != null && replaced.contentEquals(before)) mConnection.deleteTextBeforeCursor(replaced.length());
+        }
         if (SpaceState.PHANTOM == mSpaceState && suggestion.length() > 0
                 // In the batch input mode, a manually picked suggested word should just replace
                 // the current batch input text and there is no need for a phantom space.

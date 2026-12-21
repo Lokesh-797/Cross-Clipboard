@@ -9,6 +9,7 @@ time.sleep(0.5)
 assert crossclip.join("000000" if pin != "000000" else "111111", "py-device", "PC", ["127.0.0.1"], port + 10, 1.5) is None, "wrong PIN must not pair"
 joined = crossclip.join(pin, "py-device", "PC", ["127.0.0.1"], port + 10, 10)
 assert joined and len(joined[0]) == 32 and joined[1] == "Java phone", joined
+assert len(joined) == 5 and joined[4] is True, ("pairing fell back to the legacy PIN protocol", joined)
 print("PAIRING OK")
 got = queue.Queue()
 got_events = queue.Queue()

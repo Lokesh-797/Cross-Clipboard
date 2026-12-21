@@ -505,11 +505,12 @@ class MdnsFallback:
 
 class PairHost:
     """Answers pairing requests for one 6-digit PIN (SPAKE2 PAKE preferred, legacy UDP fallback)."""
-    def __init__(self, pin, group_key, device, name, sync_port=PORT, pair_port=PAIR_PORT, on_paired=print, on_locked=print, on_paired_key=None):
+    def __init__(self, pin, group_key, device, name, sync_port=PORT, pair_port=PAIR_PORT, on_paired=print, on_locked=print, on_paired_key=None, on_paired_id=None):
         self.raw_pin = pin
         self.pin, self.group_key, self.device, self.name = pin_key(pin), group_key, device, name
         self.sync_port, self.pair_port, self.on_paired, self.on_locked = sync_port, pair_port, on_paired, on_locked
         self.on_paired_key = on_paired_key
+        self.on_paired_id = on_paired_id  # legacy pairing: tells the app which device id was just (re)paired
         self.running = False
 
     def start(self):
@@ -600,6 +601,12 @@ class PairHost:
                     cname = packet[pos:pos + nlen].decode("utf-8", "replace")
                     pos += nlen
                     pa = packet[pos:pos + 65]
+                    # The joiner sends the same request (same session id) to several addresses; answer every copy with the
+                    # SAME reply, otherwise a second random answer overwrites the keys of the first one and the MAC fails.
+                    known = spake_sessions.get(sid)
+                    if known and now - known[4] <= 30.0:
+                        self.sock.sendto(known[5], addr)
+                        continue
                     rep = Spake2Host(self.raw_pin).respond(pa)
                     if rep is None:
                         record_fail(ip, now)
@@ -607,25 +614,30 @@ class PairHost:
                     pb, keys = rep
                     if len(spake_sessions) > 64:
                         spake_sessions = {k: v for k, v in spake_sessions.items() if now - v[4] <= 30.0}
-                    spake_sessions[sid] = (cid, cname, ip, keys, now)
                     my_id = self.device.encode("utf-8")
                     my_name = self.name.encode("utf-8", "replace")
                     reply = (bytes([SPAKE_B]) + sid + struct.pack(">H", len(my_id)) + my_id
                              + struct.pack(">H", len(my_name)) + my_name
                              + struct.pack(">H", self.sync_port) + pb + keys.mac("host", sid))
+                    spake_sessions[sid] = (cid, cname, ip, keys, now, reply)
                     self.sock.sendto(reply, addr)
                 except OSError:
                     continue
                 continue
             if fb == SPAKE_FIN and len(packet) == 1 + 16 + 32:
                 sid, mac_a = packet[1:17], packet[17:49]
-                sess = spake_sessions.pop(sid, None)
-                if not sess or sess[2] != ip or now - sess[4] > 30.0:
+                # The secret session id + MAC authenticate the joiner. The source address is NOT compared: with several
+                # network interfaces (Wi-Fi + mobile data, hotspot, VPN) the phone's broadcast and its answer can leave
+                # from different addresses, and a strict check made SPAKE2 pairing fail and fall back to legacy.
+                sess = spake_sessions.get(sid)
+                if not sess or now - sess[4] > 30.0:
+                    spake_sessions.pop(sid, None)
                     continue
-                cid, cname, _, keys, _ = sess
+                cid, cname, _, keys = sess[0], sess[1], sess[2], sess[3]
                 if not hmac.compare_digest(mac_a, keys.mac("client", sid)):
                     record_fail(ip, now)
                     continue
+                spake_sessions.pop(sid, None)
                 last_fail_by_ip.pop(ip, None)
                 fresh_key = secrets.token_bytes(32) if self.on_paired_key else self.group_key
                 reply = bytes([SPAKE_OK]) + sid + keys.seal_key(fresh_key)
@@ -653,6 +665,8 @@ class PairHost:
             except OSError:
                 continue
             self.stop()  # close immediately so this PIN cannot be reused
+            if self.on_paired_id:
+                self.on_paired_id(msg[3])
             self.on_paired(msg[4], ip)
             return
 
@@ -754,7 +768,7 @@ def join(pin, device, name, hosts=(), pair_port=PAIR_PORT, timeout=12):
                 continue
             msg = unseal(pk, packet)
             if msg and msg[0] == PAIR_OK and fresh(msg[1]) and len(msg[7]) == 32:
-                return msg[7], msg[4], addr[0]
+                return msg[7], msg[4], addr[0], msg[3]
     finally:
         s.close()
     return None
@@ -3231,6 +3245,17 @@ def main():
         if state["core"]:
             state["core"].set_peer_key(peer_id, raw_bytes)
 
+    def _allow_device(dev_id):
+        """A device that was forgotten earlier and is paired again on purpose must not stay blocked."""
+        if not dev_id:
+            return
+        rev = config.setdefault("revoked_ids", [])
+        if dev_id in rev:
+            rev.remove(dev_id)
+            save()
+        if state["core"]:
+            state["core"].revoked_ids.discard(dev_id)
+
     def _apply_peer_keys(core_obj):
         for rid in list(config.get("revoked_ids", [])):
             core_obj.revoke_device(rid)
@@ -3541,6 +3566,7 @@ def main():
             try:
                 host = PairHost(pin, raw_key, dev_id, host_name,
                                 on_paired=lambda n, ip, g=gen: events.put(("paired", n, ip, g)),
+                                on_paired_id=lambda i: events.put(("unrevoke", i)),
                                 on_locked=lambda g=gen: events.put(("locked", g)),
                                 on_paired_key=lambda cid, n, ip, pk, g=gen: events.put(("paired_key", cid, n, ip, pk, g)))
                 if gen != state["pair_gen"] or not state["visible"] or state["page"] != "sync":
@@ -5261,6 +5287,8 @@ def main():
         elif kind == "pair_clear":
             if len(event) > 1 and event[1] == state["pair_gen"]:
                 pin_var.set("··· ···")
+        elif kind == "unrevoke":
+            _allow_device(event[1])
         elif kind == "paired":
             if len(event) > 3 and event[3] != state["pair_gen"]:
                 return False
@@ -5297,6 +5325,8 @@ def main():
                     join_var.set("")
                     toast(f"Connected with {hname} (SPAKE2)")
                 else:
+                    if len(res) > 3:
+                        _allow_device(res[3])
                     group_key["raw"] = res[0]
                     key_saved = _store_group_key(res[0])
                     config["sync_on"] = True

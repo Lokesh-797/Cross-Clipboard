@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-21 (night)
+
+### Fixed
+- **Devices stay "Offline" after Forget + re-pair, files/folders fail (root cause)**: SPAKE2 pairing silently failed and fell back to the legacy PIN protocol, so pairing never really used per-device keys:
+  - The joiner sends the same SPAKE2 request (same session id) to several addresses (127.0.0.1 / 255.255.255.255 / subnet broadcast / saved IPs). The host answered *every* copy with a fresh random reply and overwrote the session keys, so the joiner's confirmation MAC no longer matched and the pairing stalled. The host now answers all copies with the **same stored reply** ([SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java), [windows/crossclip.py](windows/crossclip.py)).
+  - The host compared the source IP of the final message with the first request; with several network interfaces (Wi-Fi + mobile data, hotspot, VPN) these differ. The session id + MAC already authenticate the joiner, so the IP check is gone and a wrong packet no longer destroys the session.
+  - After the legacy fallback a device that had been **Forgotten stayed on the revoked list** and all its HELLOs were dropped (looked exactly like "Offline"). Legacy pairing now un-revokes the paired device on both Android (`allowDevice`) and Windows (`_allow_device`).
+- **Personal dictionary shortcuts typed as numbers/symbols** ("11", "123"...) now work: when nothing is being composed, the characters right before the cursor are looked up and the expansion **replaces** them when picked ([Suggest.kt](app/src/main/java/helium314/keyboard/latin/suggestions/Suggest.kt), [InputLogic.java](app/src/main/java/helium314/keyboard/latin/inputlogic/InputLogic.java), `SuggestedWordInfo.wordToReplace`).
+
+### Tests
+- `tests/DiscoveryTest.java` + `discovery_test.py`: paired devices with per-device keys and no remembered address find each other.
+- `tests/JoinTest.java` + `pairhost_test.py`: SPAKE2 pairing with duplicated requests, Python host <-> Python joiner and Python host <-> Java joiner must succeed *without* falling back to the legacy protocol and both sides must get the same key. `interop_test.py` now also asserts SPAKE2 (not legacy) was used.
+
 ## 2026-12-21 (evening)
 
 ### Fixed
