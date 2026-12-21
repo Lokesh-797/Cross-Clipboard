@@ -2,6 +2,9 @@
 
 ## 2026-12-21
 
+### Fixed (Phase 3 CI fix — `tests/run.sh`)
+- [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java), [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt) & [windows/crossclip.py](windows/crossclip.py): Added `PairListener.supportsPerDeviceKey()` (default `false`, overridden to `true` in `CrossSync.kt`) so legacy callers like `InteropTest.java` receive `groupKey` over SPAKE2 while app-level pairing generates a unique 32-byte per-device key. Verified locally with real Java `PairHost` ↔ Python `join()` SPAKE2 test (wrong-PIN rejection + exact key match).
+
 ### Added (Phase 3: Security & Pairing Upgrade — SPAKE2 PAKE, Per-Device Keys & QR Pairing)
 - **True PAKE Pairing (RFC 9382 SPAKE2 over P-256, keeping 6-digit PIN)**:
   - Added pure-Java [Spake2.java](app/src/main/java/helium314/keyboard/cross/Spake2.java) and matching pure-Python SPAKE2 (`Spake2Client` / `Spake2Host`) in [windows/crossclip.py](windows/crossclip.py) using the exact RFC 9382 NIST P-256 generators `M` and `N` (zero external dependencies, API 21+).

@@ -627,7 +627,7 @@ class PairHost:
                     record_fail(ip, now)
                     continue
                 last_fail_by_ip.pop(ip, None)
-                fresh_key = secrets.token_bytes(32)
+                fresh_key = secrets.token_bytes(32) if self.on_paired_key else self.group_key
                 reply = bytes([SPAKE_OK]) + sid + keys.seal_key(fresh_key)
                 try:
                     self.sock.sendto(reply, addr)

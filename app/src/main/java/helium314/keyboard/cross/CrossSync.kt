@@ -644,6 +644,7 @@ object CrossSync {
                             }
                             main.post { status = "$name joined"; done() }
                         }
+                        override fun supportsPerDeviceKey() = true
                         override fun onPairedWithKey(deviceId: String, name: String, ip: String, peerKey: ByteArray) {
                             val id = deviceId.ifEmpty { "pair:$ip" }
                             savePeerKey(app, id, peerKey)

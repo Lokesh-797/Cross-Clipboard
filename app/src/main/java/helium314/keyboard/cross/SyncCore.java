@@ -408,6 +408,7 @@ public final class SyncCore {
     public interface PairListener {
         void onPaired(String name, String ip);
         void onLocked();
+        default boolean supportsPerDeviceKey() { return false; }
         default void onPairedWithKey(String deviceId, String name, String ip, byte[] peerKey) {
             onPaired(name, ip);
         }
@@ -517,8 +518,9 @@ public final class SyncCore {
                             continue;
                         }
                         lastFailByIp.remove(ip);
-                        byte[] freshPeerKey = newKey();
-                        byte[] sealed = sess.keys.sealKey(freshPeerKey);
+                        boolean perDevice = listener.supportsPerDeviceKey();
+                        byte[] keyToSend = perDevice ? newKey() : groupKey;
+                        byte[] sealed = sess.keys.sealKey(keyToSend);
                         ByteArrayOutputStream bos = new ByteArrayOutputStream();
                         bos.write(SPAKE_OK);
                         bos.write(sid);
@@ -526,7 +528,8 @@ public final class SyncCore {
                         byte[] out = bos.toByteArray();
                         socket.send(new DatagramPacket(out, out.length, p.getAddress(), p.getPort()));
                         stop(); // close immediately so this PIN cannot be reused
-                        listener.onPairedWithKey(sess.deviceId, sess.name, ip, freshPeerKey);
+                        if (perDevice) listener.onPairedWithKey(sess.deviceId, sess.name, ip, keyToSend);
+                        else listener.onPaired(sess.name, ip);
                         return;
                     }
                     // ---- Legacy UDP pairing fallback (for older peers & existing interop tests) ----
