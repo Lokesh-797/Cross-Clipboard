@@ -40,6 +40,8 @@ object CrossSync {
     const val PREF_SYNC_TEXT = "cross_sync_text"
     fun syncText(context: Context) = context.prefs().getBoolean(PREF_SYNC_TEXT, true)
     private const val PREF_SAVED = "cross_sync_saved"
+    private const val PREF_PEER_KEYS = "cross_peer_keys"
+    private const val PREF_REVOKED = "cross_revoked_ids"
     private const val PREF_LAST_IP = "cross_sync_last_ip"
     private const val PREF_DEVICE = "cross_sync_device"
     private const val KEYSTORE_ALIAS = "cross_clip_master_key"
@@ -525,6 +527,61 @@ object CrossSync {
         core?.setHosts(hosts(context))
     }
 
+    private fun wrapKeyString(rawKey: ByteArray): String {
+        val hex = SyncCore.toHex(rawKey)
+        val sk = ksSecretKey() ?: return hex
+        return try {
+            val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, sk)
+            "ks:${SyncCore.toHex(cipher.iv)}:${SyncCore.toHex(cipher.doFinal(rawKey))}"
+        } catch (_: Exception) { hex }
+    }
+
+    private fun unwrapKeyString(stored: String): ByteArray? {
+        return try {
+            if (stored.startsWith("ks:")) {
+                val parts = stored.split(':')
+                val sk = ksSecretKey() ?: return null
+                if (parts.size != 3) return null
+                val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(javax.crypto.Cipher.DECRYPT_MODE, sk, javax.crypto.spec.GCMParameterSpec(128, SyncCore.fromHex(parts[1])))
+                cipher.doFinal(SyncCore.fromHex(parts[2])).takeIf { it.size == 32 }
+            } else {
+                SyncCore.fromHex(stored).takeIf { it.size == 32 }
+            }
+        } catch (_: Exception) { null }
+    }
+
+    private fun loadPeerKeys(context: Context): Map<String, ByteArray> {
+        val raw = context.prefs().getString(PREF_PEER_KEYS, "") ?: ""
+        val out = HashMap<String, ByteArray>()
+        raw.lines().forEach { line ->
+            val p = line.split('\t', limit = 2)
+            if (p.size == 2 && p[0].isNotEmpty()) {
+                unwrapKeyString(p[1])?.let { out[p[0]] = it }
+            }
+        }
+        return out
+    }
+
+    private fun savePeerKey(context: Context, peerId: String, rawKey: ByteArray) {
+        if (peerId.isEmpty() || rawKey.size != 32) return
+        synchronized(keyLock) {
+            val prefs = context.prefs()
+            val lines = (prefs.getString(PREF_PEER_KEYS, "") ?: "").lines()
+                .filter { it.isNotBlank() && !it.startsWith("$peerId\t") }.toMutableList()
+            lines.add("$peerId\t${wrapKeyString(rawKey)}")
+            prefs.edit().putString(PREF_PEER_KEYS, lines.joinToString("\n")).apply()
+            // Remove from revoked list if re-paired
+            val rev = (prefs.getStringSet(PREF_REVOKED, emptySet()) ?: emptySet()).toMutableSet()
+            if (rev.remove(peerId)) prefs.edit().putStringSet(PREF_REVOKED, rev).apply()
+        }
+        core?.setPeerKey(peerId, rawKey)
+    }
+
+    private fun loadRevokedIds(context: Context): Set<String> =
+        context.prefs().getStringSet(PREF_REVOKED, emptySet()) ?: emptySet()
+
     fun forget(context: Context, device: Saved) {
         synchronized(savedLock) {
             val current = (context.prefs().getString(PREF_SAVED, "") ?: "").lines().mapNotNull {
@@ -534,6 +591,18 @@ object CrossSync {
             writeSaved(context, current.filter { it.id != device.id })
             if (lastConnectedIp(context) == device.ip) context.prefs().edit().remove(PREF_LAST_IP).apply()
         }
+        synchronized(keyLock) {
+            val prefs = context.prefs()
+            val lines = (prefs.getString(PREF_PEER_KEYS, "") ?: "").lines()
+                .filter { it.isNotBlank() && !it.startsWith("${device.id}\t") }
+            val rev = (prefs.getStringSet(PREF_REVOKED, emptySet()) ?: emptySet()).toMutableSet()
+            rev.add(device.id)
+            prefs.edit()
+                .putString(PREF_PEER_KEYS, lines.joinToString("\n"))
+                .putStringSet(PREF_REVOKED, rev)
+                .apply()
+        }
+        core?.revokeDevice(device.id)
         core?.setHosts(hosts(context))
     }
 
@@ -574,6 +643,18 @@ object CrossSync {
                                 }
                             }
                             main.post { status = "$name joined"; done() }
+                        }
+                        override fun onPairedWithKey(deviceId: String, name: String, ip: String, peerKey: ByteArray) {
+                            val id = deviceId.ifEmpty { "pair:$ip" }
+                            savePeerKey(app, id, peerKey)
+                            saveDevice(app, id, name, ip, updateLastIp = true)
+                            synchronized(pairLock) {
+                                if (gen == pairingGen) {
+                                    pairHost = null
+                                    pin = ""
+                                }
+                            }
+                            main.post { status = "$name joined (SPAKE2)"; done() }
                         }
                         override fun onLocked() {
                             main.post {
@@ -623,10 +704,16 @@ object CrossSync {
             try {
                 val joined = SyncCore.join(code, deviceId(app), Build.MODEL, hosts(app), SyncCore.PAIR_PORT, 12000)
                 if (joined != null) {
-                    cachedKey = joined.key
-                    storeKey(app.prefs(), joined.key)
-                    app.prefs().edit().putBoolean(PREF_ENABLED, true).apply()
-                    saveDevice(app, "pair:${joined.ip}", joined.name, joined.ip, updateLastIp = true)
+                    if (joined.perDevice && joined.deviceId.isNotEmpty()) {
+                        savePeerKey(app, joined.deviceId, joined.key)
+                        app.prefs().edit().putBoolean(PREF_ENABLED, true).apply()
+                        saveDevice(app, joined.deviceId, joined.name, joined.ip, updateLastIp = true)
+                    } else {
+                        cachedKey = joined.key
+                        storeKey(app.prefs(), joined.key)
+                        app.prefs().edit().putBoolean(PREF_ENABLED, true).apply()
+                        saveDevice(app, joined.deviceId.ifEmpty { "pair:${joined.ip}" }, joined.name, joined.ip, updateLastIp = true)
+                    }
                 }
                 main.post {
                     if (joined == null) result(null)
@@ -713,6 +800,8 @@ object CrossSync {
                     override fun fileDoneResumable(from: String, name: String, size: Long, got: Long, ok: Boolean, cancelled: Boolean, stream: OutputStream): Boolean =
                         finishIncoming(app, from, name, size, ok, stream, got = got, cancelledFlag = cancelled)
                 })
+                loadPeerKeys(app).forEach { (pid, pk) -> started.setPeerKey(pid, pk) }
+                loadRevokedIds(app).forEach { rid -> started.revokeDevice(rid) }
                 started.start()
                 main.post { attach(app, started, gen) }
             } catch (e: Exception) {

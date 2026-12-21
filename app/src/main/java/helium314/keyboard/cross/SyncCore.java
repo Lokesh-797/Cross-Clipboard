@@ -53,6 +53,7 @@ public final class SyncCore {
     private static final long MAX_AGE_MS = 15 * 60 * 1000;
     private static final long PEER_TTL_MS = 60 * 1000;
     private static final byte HELLO = 1, CLIP = 2, PAIR_REQ = 3, PAIR_OK = 4, IMAGE = 5, FILE = 6, QUEUE = 7, CANCEL = 8, FILE_RESUME = 9;
+    private static final byte SPAKE_A = 10, SPAKE_B = 11, SPAKE_FIN = 12, SPAKE_OK = 13;
     private static final int CHUNK = 1024 * 1024;
     static final int PIN_ITERATIONS = 300_000;
     private static final int MAX_CONNECTIONS = 24, MAX_CONNECTIONS_PER_IP = 6;
@@ -159,6 +160,8 @@ public final class SyncCore {
 
     private final byte[] keyBytes;
     private final SecretKeySpec key;
+    private final Map<String, byte[]> peerKeys = new ConcurrentHashMap<>();
+    private final java.util.Set<String> revokedIds = java.util.Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
     private final String deviceId;
     private final String deviceName;
     private final int port;
@@ -186,6 +189,49 @@ public final class SyncCore {
     }
 
     // ---- keys ----
+
+    public void setPeerKey(String peerId, byte[] peerKey) {
+        if (peerId == null || peerId.isEmpty() || peerKey == null || peerKey.length != 32) return;
+        revokedIds.remove(peerId);
+        peerKeys.put(peerId, peerKey.clone());
+    }
+
+    public void removePeerKey(String peerId) {
+        if (peerId != null) peerKeys.remove(peerId);
+    }
+
+    public void revokeDevice(String peerId) {
+        if (peerId == null || peerId.isEmpty()) return;
+        peerKeys.remove(peerId);
+        revokedIds.add(peerId);
+        peers.remove(peerId);
+    }
+
+    private byte[] keyForIp(String ip) {
+        if (ip != null && !ip.isEmpty()) {
+            for (Peer p : peerList()) {
+                if (ip.equals(p.ip)) {
+                    byte[] pk = peerKeys.get(p.id);
+                    if (pk != null) return pk;
+                }
+            }
+        }
+        return keyBytes;
+    }
+
+    private Message openAny(byte[] packet, int length) {
+        // Try dedicated per-device keys first, then legacy groupKey fallback (never accept revoked devices)
+        for (Map.Entry<String, byte[]> e : peerKeys.entrySet()) {
+            Message m = open(e.getValue(), packet, length);
+            if (m != null) {
+                if (revokedIds.contains(m.device)) return null;
+                if (m.device.equals(e.getKey())) return m;
+            }
+        }
+        Message m = open(keyBytes, packet, length);
+        if (m != null && !revokedIds.contains(m.device) && !peerKeys.containsKey(m.device)) return m;
+        return null;
+    }
 
     public static byte[] newKey() { byte[] k = new byte[32]; RANDOM.nextBytes(k); return k; }
 
@@ -362,11 +408,15 @@ public final class SyncCore {
     public interface PairListener {
         void onPaired(String name, String ip);
         void onLocked();
+        default void onPairedWithKey(String deviceId, String name, String ip, byte[] peerKey) {
+            onPaired(name, ip);
+        }
     }
 
     /** Answers pairing requests for one 6-digit PIN with per-IP cooldown and sliding-window lock. */
     public static final class PairHost {
         private final byte[] pin, groupKey;
+        private final String rawPin;
         private final String device, name;
         private final int syncPort, pairPort;
         private final PairListener listener;
@@ -375,6 +425,7 @@ public final class SyncCore {
 
         public PairHost(String pin, byte[] groupKey, String device, String name, int syncPort, int pairPort,
                         PairListener listener) throws GeneralSecurityException {
+            this.rawPin = pin;
             this.pin = pinKey(pin);
             this.groupKey = groupKey; this.device = device; this.name = name;
             this.syncPort = syncPort; this.pairPort = pairPort; this.listener = listener;
@@ -403,11 +454,12 @@ public final class SyncCore {
             Map<String, Long> lastFailByIp = new ConcurrentHashMap<>();
             Map<String, List<Long>> failsByIp = new java.util.HashMap<>();
             List<Long> failTimes = new ArrayList<>();
+            Map<String, SpakeSession> spakeSessions = new java.util.HashMap<>();
             while (running) {
                 try {
                     DatagramPacket p = new DatagramPacket(buffer, buffer.length);
                     socket.receive(p);
-                    if (p.getLength() <= 28) continue; // ignore stray tiny UDP noise
+                    if (p.getLength() <= 20) continue; // ignore stray tiny UDP noise
                     String ip = p.getAddress().getHostAddress();
                     long now = System.currentTimeMillis();
                     List<Long> blocked = failsByIp.get(ip);
@@ -415,35 +467,73 @@ public final class SyncCore {
                         while (!blocked.isEmpty() && now - blocked.get(0) > 60_000) blocked.remove(0);
                         if (blocked.size() >= 12) continue; // this IP is locked out for now
                     }
+                    // ---- SPAKE2 PAKE (RFC 9382 P-256) keeping 6-digit PIN ----
+                    byte firstByte = p.getData()[0];
+                    if (firstByte == SPAKE_A && p.getLength() >= 1 + 16 + 2 + 2 + 65) {
+                        try {
+                            DataInputStream dis = new DataInputStream(new ByteArrayInputStream(p.getData(), 1, p.getLength() - 1));
+                            byte[] sid = new byte[16];
+                            dis.readFully(sid);
+                            String sidHex = toHex(sid);
+                            int dLen = dis.readUnsignedShort();
+                            if (dLen > 128) continue;
+                            byte[] dBytes = new byte[dLen]; dis.readFully(dBytes);
+                            int nLen = dis.readUnsignedShort();
+                            if (nLen > 128) continue;
+                            byte[] nBytes = new byte[nLen]; dis.readFully(nBytes);
+                            byte[] pA = new byte[65]; dis.readFully(pA);
+                            String cId = new String(dBytes, StandardCharsets.UTF_8);
+                            String cName = new String(nBytes, StandardCharsets.UTF_8);
+                            Spake2.Host host = new Spake2.Host(rawPin);
+                            Spake2.Host.Reply rep = host.respond(pA);
+                            if (rep == null) { recordFail(ip, now, lastFailByIp, failsByIp, failTimes); continue; }
+                            if (spakeSessions.size() > 64) {
+                                spakeSessions.entrySet().removeIf(e -> now - e.getValue().created > 30_000);
+                            }
+                            spakeSessions.put(sidHex, new SpakeSession(cId, cName, ip, sid, rep.keys, now));
+                            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                            DataOutputStream dos = new DataOutputStream(bos);
+                            dos.writeByte(SPAKE_B);
+                            dos.write(sid);
+                            byte[] myId = device.getBytes(StandardCharsets.UTF_8);
+                            byte[] myName = name.getBytes(StandardCharsets.UTF_8);
+                            dos.writeShort(myId.length); dos.write(myId);
+                            dos.writeShort(myName.length); dos.write(myName);
+                            dos.writeShort(syncPort);
+                            dos.write(rep.pB);
+                            dos.write(rep.keys.mac("host", sid));
+                            byte[] out = bos.toByteArray();
+                            socket.send(new DatagramPacket(out, out.length, p.getAddress(), p.getPort()));
+                            continue;
+                        } catch (Exception ignored) { continue; }
+                    } else if (firstByte == SPAKE_FIN && p.getLength() == 1 + 16 + 32) {
+                        byte[] sid = java.util.Arrays.copyOfRange(p.getData(), 1, 17);
+                        byte[] macA = java.util.Arrays.copyOfRange(p.getData(), 17, 49);
+                        SpakeSession sess = spakeSessions.remove(toHex(sid));
+                        if (sess == null || !sess.ip.equals(ip) || now - sess.created > 30_000) continue;
+                        byte[] expected = sess.keys.mac("client", sid);
+                        if (!Spake2.constantTimeEquals(macA, expected)) {
+                            recordFail(ip, now, lastFailByIp, failsByIp, failTimes);
+                            continue;
+                        }
+                        lastFailByIp.remove(ip);
+                        byte[] freshPeerKey = newKey();
+                        byte[] sealed = sess.keys.sealKey(freshPeerKey);
+                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                        bos.write(SPAKE_OK);
+                        bos.write(sid);
+                        bos.write(sealed);
+                        byte[] out = bos.toByteArray();
+                        socket.send(new DatagramPacket(out, out.length, p.getAddress(), p.getPort()));
+                        stop(); // close immediately so this PIN cannot be reused
+                        listener.onPairedWithKey(sess.deviceId, sess.name, ip, freshPeerKey);
+                        return;
+                    }
+                    // ---- Legacy UDP pairing fallback (for older peers & existing interop tests) ----
+                    if (p.getLength() <= 28) continue;
                     Message m = open(pin, p.getData(), p.getLength());
                     if (m == null || m.type != PAIR_REQ || !fresh(m)) {
-                        if (lastFailByIp.size() > 256) {
-                            java.util.Iterator<Map.Entry<String, Long>> it = lastFailByIp.entrySet().iterator();
-                            while (it.hasNext()) {
-                                if (now - it.next().getValue() > 60_000) it.remove();
-                            }
-                        }
-                        Long prev = lastFailByIp.get(ip);
-                        // Ignore rapid duplicate retries from the same IP within 350 ms (do NOT reset prev)
-                        if (prev != null && now - prev < 350) continue;
-                        lastFailByIp.put(ip, now);
-                        // Prune only expired entries (NEVER wipe active lockouts on spoofed flood!)
-                        if (failsByIp.size() > 256) {
-                            java.util.Iterator<Map.Entry<String, List<Long>>> fit = failsByIp.entrySet().iterator();
-                            while (fit.hasNext()) {
-                                List<Long> fl = fit.next().getValue();
-                                while (!fl.isEmpty() && now - fl.get(0) > 60_000) fl.remove(0);
-                                if (fl.isEmpty()) fit.remove();
-                            }
-                        }
-                        List<Long> mine = failsByIp.get(ip);
-                        if (mine == null) { mine = new ArrayList<>(); failsByIp.put(ip, mine); }
-                        while (!mine.isEmpty() && now - mine.get(0) > 60_000) mine.remove(0);
-                        mine.add(now);
-                        // The whole PIN is locked only by a wide global flood: 120 failures / 60 s
-                        while (!failTimes.isEmpty() && now - failTimes.get(0) > 60_000) failTimes.remove(0);
-                        failTimes.add(now);
-                        if (failTimes.size() >= 120) { stop(); listener.onLocked(); }
+                        if (!recordFail(ip, now, lastFailByIp, failsByIp, failTimes)) continue;
                         continue;
                     }
                     lastFailByIp.remove(ip);
@@ -457,21 +547,65 @@ public final class SyncCore {
                 }
             }
         }
+
+        private static final class SpakeSession {
+            final String deviceId, name, ip;
+            final byte[] sid;
+            final Spake2.Keys keys;
+            final long created;
+            SpakeSession(String deviceId, String name, String ip, byte[] sid, Spake2.Keys keys, long created) {
+                this.deviceId = deviceId; this.name = name; this.ip = ip; this.sid = sid; this.keys = keys; this.created = created;
+            }
+        }
+
+        private boolean recordFail(String ip, long now, Map<String, Long> lastFailByIp,
+                                   Map<String, List<Long>> failsByIp, List<Long> failTimes) {
+            if (lastFailByIp.size() > 256) {
+                java.util.Iterator<Map.Entry<String, Long>> it = lastFailByIp.entrySet().iterator();
+                while (it.hasNext()) {
+                    if (now - it.next().getValue() > 60_000) it.remove();
+                }
+            }
+            Long prev = lastFailByIp.get(ip);
+            if (prev != null && now - prev < 350) return false;
+            lastFailByIp.put(ip, now);
+            if (failsByIp.size() > 256) {
+                java.util.Iterator<Map.Entry<String, List<Long>>> fit = failsByIp.entrySet().iterator();
+                while (fit.hasNext()) {
+                    List<Long> fl = fit.next().getValue();
+                    while (!fl.isEmpty() && now - fl.get(0) > 60_000) fl.remove(0);
+                    if (fl.isEmpty()) fit.remove();
+                }
+            }
+            List<Long> mine = failsByIp.get(ip);
+            if (mine == null) { mine = new ArrayList<>(); failsByIp.put(ip, mine); }
+            while (!mine.isEmpty() && now - mine.get(0) > 60_000) mine.remove(0);
+            mine.add(now);
+            while (!failTimes.isEmpty() && now - failTimes.get(0) > 60_000) failTimes.remove(0);
+            failTimes.add(now);
+            if (failTimes.size() >= 120) { stop(); listener.onLocked(); }
+            return true;
+        }
     }
 
     public static final class Joined {
-        public final byte[] key; public final String name, ip;
-        Joined(byte[] key, String name, String ip) { this.key = key; this.name = name; this.ip = ip; }
+        public final byte[] key; public final String name, ip, deviceId; public final boolean perDevice;
+        Joined(byte[] key, String name, String ip) { this(key, name, ip, "", false); }
+        Joined(byte[] key, String name, String ip, String deviceId, boolean perDevice) {
+            this.key = key; this.name = name; this.ip = ip; this.deviceId = deviceId; this.perDevice = perDevice;
+        }
     }
 
-    /** Looks for a host showing this PIN. Returns null when none answered in time. */
+    /** Looks for a host showing this PIN. Prefers RFC 9382 SPAKE2 PAKE, falling back to legacy UDP PIN. */
     public static Joined join(String pin, String device, String name, List<String> hosts, int pairPort, long timeoutMs)
             throws GeneralSecurityException {
+        Joined spake = joinSpake2(pin, device, name, hosts, pairPort, Math.max(2500L, timeoutMs / 2));
+        if (spake != null) return spake;
         byte[] pk = pinKey(pin);
         try (DatagramSocket s = new DatagramSocket()) {
             s.setBroadcast(true);
             s.setSoTimeout(300);
-            long end = System.currentTimeMillis() + timeoutMs, nextSend = 0;
+            long end = System.currentTimeMillis() + Math.max(2000L, timeoutMs / 2), nextSend = 0;
             byte[] buffer = new byte[2048];
             while (System.currentTimeMillis() < end) {
                 if (System.currentTimeMillis() >= nextSend) {
@@ -486,7 +620,92 @@ public final class SyncCore {
                     s.receive(p);
                     Message m = open(pk, p.getData(), p.getLength());
                     if (m != null && m.type == PAIR_OK && fresh(m) && m.data.length == 32)
-                        return new Joined(m.data, m.name, p.getAddress().getHostAddress());
+                        return new Joined(m.data, m.name, p.getAddress().getHostAddress(), m.device, false);
+                } catch (java.net.SocketTimeoutException ignored) { }
+            }
+        } catch (IOException e) {
+            return null;
+        }
+        return null;
+    }
+
+    private static Joined joinSpake2(String pin, String device, String name, List<String> hosts, int pairPort, long timeoutMs)
+            throws GeneralSecurityException {
+        Spake2.Client client = new Spake2.Client(pin);
+        byte[] sid = new byte[16];
+        RANDOM.nextBytes(sid);
+        String sidHex = toHex(sid);
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        try {
+            DataOutputStream dos = new DataOutputStream(bos);
+            dos.writeByte(SPAKE_A);
+            dos.write(sid);
+            byte[] dBytes = device.getBytes(StandardCharsets.UTF_8);
+            byte[] nBytes = name.getBytes(StandardCharsets.UTF_8);
+            dos.writeShort(dBytes.length); dos.write(dBytes);
+            dos.writeShort(nBytes.length); dos.write(nBytes);
+            dos.write(client.pA);
+        } catch (IOException e) { return null; }
+        byte[] msgA = bos.toByteArray();
+
+        try (DatagramSocket s = new DatagramSocket()) {
+            s.setBroadcast(true);
+            s.setSoTimeout(300);
+            long end = System.currentTimeMillis() + timeoutMs, nextSend = 0;
+            byte[] buffer = new byte[2048];
+            Spake2.Keys keys = null;
+            String hostId = "", hostName = "", hostIp = "";
+            InetAddress hostAddr = null;
+            int hostPort = pairPort;
+            byte[] msgFin = null;
+            while (System.currentTimeMillis() < end) {
+                if (System.currentTimeMillis() >= nextSend) {
+                    nextSend = System.currentTimeMillis() + 650;
+                    if (msgFin == null) {
+                        for (InetAddress t : broadcastTargets(hosts)) {
+                            try { s.send(new DatagramPacket(msgA, msgA.length, t, pairPort)); } catch (IOException ignored) { }
+                        }
+                    } else if (hostAddr != null) {
+                        try { s.send(new DatagramPacket(msgFin, msgFin.length, hostAddr, hostPort)); } catch (IOException ignored) { }
+                    }
+                }
+                try {
+                    DatagramPacket p = new DatagramPacket(buffer, buffer.length);
+                    s.receive(p);
+                    if (p.getLength() < 17) continue;
+                    byte type = p.getData()[0];
+                    byte[] rsid = java.util.Arrays.copyOfRange(p.getData(), 1, 17);
+                    if (!toHex(rsid).equals(sidHex)) continue;
+                    if (type == SPAKE_B && keys == null) {
+                        DataInputStream dis = new DataInputStream(new ByteArrayInputStream(p.getData(), 17, p.getLength() - 17));
+                        int dLen = dis.readUnsignedShort();
+                        if (dLen > 128) continue;
+                        byte[] dB = new byte[dLen]; dis.readFully(dB);
+                        int nLen = dis.readUnsignedShort();
+                        if (nLen > 128) continue;
+                        byte[] nB = new byte[nLen]; dis.readFully(nB);
+                        dis.readUnsignedShort(); // syncPort
+                        byte[] pB = new byte[65]; dis.readFully(pB);
+                        byte[] macB = new byte[32]; dis.readFully(macB);
+                        Spake2.Keys cand = client.finish(pB);
+                        if (cand == null) continue;
+                        if (!Spake2.constantTimeEquals(macB, cand.mac("host", sid))) return null; // wrong PIN!
+                        keys = cand;
+                        hostId = new String(dB, StandardCharsets.UTF_8);
+                        hostName = new String(nB, StandardCharsets.UTF_8);
+                        hostIp = p.getAddress().getHostAddress();
+                        hostAddr = p.getAddress();
+                        hostPort = p.getPort();
+                        ByteArrayOutputStream fb = new ByteArrayOutputStream();
+                        fb.write(SPAKE_FIN);
+                        fb.write(sid);
+                        fb.write(keys.mac("client", sid));
+                        msgFin = fb.toByteArray();
+                        s.send(new DatagramPacket(msgFin, msgFin.length, hostAddr, hostPort));
+                    } else if (type == SPAKE_OK && keys != null) {
+                        byte[] peerKey = keys.openKey(p.getData(), 17, p.getLength() - 17);
+                        if (peerKey != null) return new Joined(peerKey, hostName, hostIp, hostId, true);
+                    }
                 } catch (java.net.SocketTimeoutException ignored) { }
             }
         } catch (IOException e) {
@@ -612,7 +831,7 @@ public final class SyncCore {
                             try (Socket socket = new Socket()) {
                                 socket.connect(target, 3000);
                                 socket.setSoTimeout(10000);
-                                byte[] packet = seal(keyBytes, type, deviceId, deviceName, port, text, data);
+                                byte[] packet = seal(keyForIp(target.getHostString()), type, deviceId, deviceName, port, text, data);
                                 DataOutputStream out = new DataOutputStream(socket.getOutputStream());
                                 out.writeInt(packet.length);
                                 out.write(packet);
@@ -699,7 +918,7 @@ public final class SyncCore {
             int length = in.readInt();
             if (length <= 12 || length > MAX_PACKET) return;
             byte[] packet = readGrowing(in, length);
-            Message m = accept(open(keyBytes, packet, length));
+            Message m = accept(openAny(packet, length));
             if (m == null) return;
             String senderIp = s.getInetAddress().getHostAddress();
             if (m.type == CLIP) { remember(m, s.getInetAddress()); listener.onClip(m.name, m.text); }
@@ -715,8 +934,12 @@ public final class SyncCore {
     // ---- files: header packet, then 1 MiB chunks, each AES-GCM sealed with a key made for this transfer ----
 
     private byte[] fileKey(String msgId) throws GeneralSecurityException {
+        return fileKey(msgId, keyBytes);
+    }
+
+    private byte[] fileKey(String msgId, byte[] baseKey) throws GeneralSecurityException {
         Mac mac = Mac.getInstance("HmacSHA256");
-        mac.init(new SecretKeySpec(keyBytes, "HmacSHA256"));
+        mac.init(new SecretKeySpec(baseKey, "HmacSHA256"));
         return mac.doFinal(("crossclip-file-v2" + msgId).getBytes(StandardCharsets.UTF_8));
     }
 
@@ -814,7 +1037,7 @@ public final class SyncCore {
         try (Socket socket = new Socket()) {
             socket.connect(new InetSocketAddress(ip, targetPort), 3000);
             socket.setSoTimeout(10000);
-            byte[] packet = seal(keyBytes, QUEUE, randomId(), deviceId, deviceName, port, text.toString(), new byte[0]);
+            byte[] packet = seal(keyForIp(ip), QUEUE, randomId(), deviceId, deviceName, port, text.toString(), new byte[0]);
             DataOutputStream out = new DataOutputStream(socket.getOutputStream());
             out.writeInt(packet.length);
             out.write(packet);
@@ -852,7 +1075,7 @@ public final class SyncCore {
                 try (Socket socket = new Socket()) {
                     socket.connect(new InetSocketAddress(ip, finalPort), 3000);
                     socket.setSoTimeout(5000);
-                    byte[] packet = seal(keyBytes, CANCEL, randomId(), deviceId, deviceName, port, payload, new byte[0]);
+                    byte[] packet = seal(keyForIp(ip), CANCEL, randomId(), deviceId, deviceName, port, payload, new byte[0]);
                     DataOutputStream out = new DataOutputStream(socket.getOutputStream());
                     out.writeInt(packet.length);
                     out.write(packet);
@@ -881,7 +1104,7 @@ public final class SyncCore {
             activeRecvs.put(out, tx);
             socket.setSoTimeout(30000);
             socket.setReceiveBufferSize(1 << 20);
-            SecretKeySpec fk = new SecretKeySpec(fileKey(m.id), "AES");
+            SecretKeySpec fk = new SecretKeySpec(fileKey(m.id, peerKeys.containsKey(m.device) ? peerKeys.get(m.device) : keyBytes), "AES");
             long counter = 0, got = 0;
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             byte[] buffer = new byte[CHUNK + 16];
@@ -950,7 +1173,7 @@ public final class SyncCore {
             reply.writeLong(got);
             reply.flush();
             if (got > 0) listener.fileProgress(m.name, name, got, size, out);
-            SecretKeySpec fk = new SecretKeySpec(fileKey(m.id), "AES");
+            SecretKeySpec fk = new SecretKeySpec(fileKey(m.id, peerKeys.containsKey(m.device) ? peerKeys.get(m.device) : keyBytes), "AES");
             long counter = 0;
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             byte[] buffer = new byte[CHUNK + 16];
@@ -1007,7 +1230,7 @@ public final class SyncCore {
             RANDOM.nextBytes(idBytes);
             String msgId = toHex(idBytes);
             String fp = fingerprint == null ? "" : fingerprint;
-            byte[] header = seal(keyBytes, FILE_RESUME, msgId, deviceId, deviceName, port, size + "\t" + clean + "\t" + fp, new byte[0]);
+            byte[] header = seal(keyForIp(ip), FILE_RESUME, msgId, deviceId, deviceName, port, size + "\t" + clean + "\t" + fp, new byte[0]);
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), 1 << 16));
             out.writeInt(header.length);
             out.write(header);
@@ -1027,7 +1250,7 @@ public final class SyncCore {
                 }
             }
             if (progress != null && offset > 0 && !tx.cancelled) progress.onProgress(offset, size);
-            SecretKeySpec fk = new SecretKeySpec(fileKey(msgId), "AES");
+            SecretKeySpec fk = new SecretKeySpec(fileKey(msgId, keyForIp(ip)), "AES");
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             byte[] block = new byte[CHUNK];
             long counter = 0, sent = offset;
@@ -1076,11 +1299,11 @@ public final class SyncCore {
             byte[] idBytes = new byte[8];
             RANDOM.nextBytes(idBytes);
             String msgId = toHex(idBytes);
-            byte[] header = seal(keyBytes, FILE, msgId, deviceId, deviceName, port, size + "\t" + clean, new byte[0]);
+            byte[] header = seal(keyForIp(ip), FILE, msgId, deviceId, deviceName, port, size + "\t" + clean, new byte[0]);
             DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), 1 << 16));
             out.writeInt(header.length);
             out.write(header);
-            SecretKeySpec fk = new SecretKeySpec(fileKey(msgId), "AES");
+            SecretKeySpec fk = new SecretKeySpec(fileKey(msgId, keyForIp(ip)), "AES");
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             byte[] block = new byte[CHUNK];
             long counter = 0, sent = 0;
@@ -1120,7 +1343,7 @@ public final class SyncCore {
             try {
                 DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
                 udp.receive(packet);
-                Message m = open(keyBytes, packet.getData(), packet.getLength());
+                Message m = openAny(packet.getData(), packet.getLength());
                 if (m == null || m.type != HELLO || m.device.equals(deviceId) || !fresh(m)) continue;
                 Peer old = peers.get(m.device);
                 remember(m, packet.getAddress());
@@ -1148,7 +1371,8 @@ public final class SyncCore {
 
     private void sendHello(InetAddress target) throws IOException {
         try {
-            byte[] packet = seal(keyBytes, HELLO, deviceId, deviceName, port, "", new byte[0]);
+            byte[] k = keyForIp(target.getHostAddress());
+            byte[] packet = seal(k, HELLO, deviceId, deviceName, port, "", new byte[0]);
             udp.send(new DatagramPacket(packet, packet.length, target, port));
         } catch (GeneralSecurityException e) {
             throw new IOException(e);

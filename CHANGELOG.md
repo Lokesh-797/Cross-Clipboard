@@ -2,6 +2,17 @@
 
 ## 2026-12-21
 
+### Added (Phase 3: Security & Pairing Upgrade — SPAKE2 PAKE, Per-Device Keys & QR Pairing)
+- **True PAKE Pairing (RFC 9382 SPAKE2 over P-256, keeping 6-digit PIN)**:
+  - Added pure-Java [Spake2.java](app/src/main/java/helium314/keyboard/cross/Spake2.java) and matching pure-Python SPAKE2 (`Spake2Client` / `Spake2Host`) in [windows/crossclip.py](windows/crossclip.py) using the exact RFC 9382 NIST P-256 generators `M` and `N` (zero external dependencies, API 21+).
+  - [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java) & [windows/crossclip.py](windows/crossclip.py): `PairHost` & `join()` prefer SPAKE2 (`SPAKE_A=10`, `SPAKE_B=11`, `SPAKE_FIN=12`, `SPAKE_OK=13`) with mutual HMAC confirmation and AES-256-GCM delivery of a fresh 32-byte per-device key (legacy UDP `PAIR_REQ`/`PAIR_OK` fallback preserved for older peers & interop tests). Defeats offline brute-force attacks even if every pairing packet is captured.
+- **Per-Device Keys (Real "Forget")**:
+  - [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java), [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt) & [windows/crossclip.py](windows/crossclip.py): Stores a unique key per paired `deviceId` (Android Keystore-wrapped `cross_peer_keys`; Windows DPAPI-wrapped `peer_keys`) plus a `revoked_ids` blocklist. Encrypts unicast/broadcast messages & file streams with each peer's key (`groupKey` fallback only for non-revoked legacy peers). Forgetting one device immediately cuts it off without breaking any other paired device.
+- **QR Code Pairing**:
+  - Added compact zero-dependency QR code generators (Byte mode, ECC Level L, V1–V6) in [QrCode.kt](app/src/main/java/helium314/keyboard/cross/QrCode.kt) and [windows/crossclip.py](windows/crossclip.py).
+  - **Windows & Android**: Added **QR Code** button/modal on the Pairing Code card encoding `crossclip://pair?ip=...&port=47822&pin=...&n=...`.
+  - **Android** ([AndroidManifest.xml](app/src/main/AndroidManifest.xml), [CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt)): Registered `crossclip://pair` deep-link handler (works straight from the native Camera app) + **Scan QR code** button.
+
 ### Fixed (Phase 2 CI fix — `tests/run.sh`)
 - [windows/crossclip.py](windows/crossclip.py): Changed `SyncCore._active_sends` from a `set` to a `dict` keyed by `id(tx)` because `tx` is a `dict` (unhashable), which crashed `send_file()` and `send_file_resumable()` with `TypeError`. Verified locally with a real AES-256-GCM loopback test covering both legacy `FILE` and byte-offset resumed `FILE_RESUME` transfers.
 

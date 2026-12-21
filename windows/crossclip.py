@@ -10,7 +10,297 @@ MAX_DATA = 28 * 1024 * 1024
 MAX_AGE_MS = 15 * 60 * 1000
 PEER_TTL = 60
 HELLO, CLIP, PAIR_REQ, PAIR_OK, IMAGE, FILE, QUEUE, CANCEL, FILE_RESUME = 1, 2, 3, 4, 5, 6, 7, 8, 9
+SPAKE_A, SPAKE_B, SPAKE_FIN, SPAKE_OK = 10, 11, 12, 13
 CHUNK = 1024 * 1024
+
+
+# ---- Pure-Python RFC 9382 SPAKE2 over NIST P-256 (matches Spake2.java) ----
+_SP_P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
+_SP_A = _SP_P - 3
+_SP_B = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
+_SP_N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+_SP_G = (0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296,
+         0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5)
+_SP_M = (0x886e2f97ace46e55ba9dd7242579f2993b64e16ef3dcab95afd497333d8fa12f,
+         0x5ff355163e43ce224e0b0e65ff02ac8e5c7be09419c785e0ca547d55a12e2d20)
+_SP_NP = (0xd8bbd6c639c62937b04d997f38c3770719c629d7014d49a24b4f98baa1292949,
+          0x71820c05636a089525cf8ebd7c96bdf95921d6b7c8ad2ab2a8c32db99f32a6b9)
+_SP_IDA, _SP_IDB, _SP_SALT = b"crossclip-client", b"crossclip-host", b"crossclip-spake2-v1"
+
+
+def _ec_add(p, q):
+    if p is None:
+        return q
+    if q is None:
+        return p
+    px, py = p
+    qx, qy = q
+    if px == qx:
+        if py != qy or py == 0:
+            return None
+        lam = ((3 * px * px + _SP_A) * pow(2 * py, -1, _SP_P)) % _SP_P
+    else:
+        lam = ((qy - py) * pow((qx - px) % _SP_P, -1, _SP_P)) % _SP_P
+    rx = (lam * lam - px - qx) % _SP_P
+    ry = (lam * (px - rx) - py) % _SP_P
+    return rx, ry
+
+
+def _ec_mul(k, p):
+    k %= _SP_N
+    res, cur = None, p
+    while k:
+        if k & 1:
+            res = _ec_add(res, cur)
+        cur = _ec_add(cur, cur)
+        k >>= 1
+    return res
+
+
+def _ec_neg(p):
+    return None if p is None else (p[0], (-p[1]) % _SP_P)
+
+
+def _ec_enc(p):
+    return b"\x04" + p[0].to_bytes(32, "big") + p[1].to_bytes(32, "big")
+
+
+def _ec_dec(data):
+    if not data or len(data) < 65 or data[0] != 0x04:
+        return None
+    x = int.from_bytes(data[1:33], "big")
+    y = int.from_bytes(data[33:65], "big")
+    if not (0 <= x < _SP_P and 0 <= y < _SP_P):
+        return None
+    if (y * y) % _SP_P != (pow(x, 3, _SP_P) + _SP_A * x + _SP_B) % _SP_P:
+        return None
+    return x, y
+
+
+def _sp_scalar(pin):
+    digits = "".join(c for c in str(pin) if c.isdigit()).encode("utf-8")
+    w = int.from_bytes(hashlib.sha256(_SP_SALT + digits).digest(), "big") % _SP_N
+    return w or 1
+
+
+def _sp_derive(pa, pb, z, w_bytes):
+    def field(b):
+        return struct.pack("<Q", len(b)) + b
+    tt = field(_SP_IDA) + field(_SP_IDB) + field(pa) + field(pb) + field(z) + field(w_bytes)
+    prk = hmac.new(_SP_SALT, hashlib.sha256(tt).digest(), hashlib.sha256).digest()
+    ke = hmac.new(prk, b"Ke\x01", hashlib.sha256).digest()
+    kc = hmac.new(prk, b"Kc\x01", hashlib.sha256).digest()
+    return _Spake2Keys(ke, kc)
+
+
+class _Spake2Keys:
+    def __init__(self, ke, kc):
+        self.ke, self.kc = ke, kc
+
+    def mac(self, label, sid):
+        return hmac.new(self.kc, label.encode("utf-8") + sid, hashlib.sha256).digest()
+
+    def seal_key(self, peer_key):
+        nonce = os.urandom(12)
+        return nonce + AESGCM(self.ke).encrypt(nonce, peer_key, None)
+
+    def open_key(self, blob):
+        if len(blob) < 28:
+            return None
+        try:
+            pt = AESGCM(self.ke).decrypt(blob[:12], blob[12:], None)
+            return pt if len(pt) == 32 else None
+        except Exception:
+            return None
+
+
+class Spake2Client:
+    def __init__(self, pin):
+        self.w = _sp_scalar(pin)
+        self.x = 1 + secrets.randbelow(_SP_N - 1)
+        self.pA = _ec_enc(_ec_add(_ec_mul(self.x, _SP_G), _ec_mul(self.w, _SP_M)))
+
+    def finish(self, pb_bytes):
+        pb = _ec_dec(pb_bytes)
+        if pb is None:
+            return None
+        z = _ec_mul(self.x, _ec_add(pb, _ec_neg(_ec_mul(self.w, _SP_NP))))
+        if z is None:
+            return None
+        return _sp_derive(self.pA, pb_bytes, _ec_enc(z), self.w.to_bytes(32, "big"))
+
+
+class Spake2Host:
+    def __init__(self, pin):
+        self.w = _sp_scalar(pin)
+
+    def respond(self, pa_bytes):
+        pa = _ec_dec(pa_bytes)
+        if pa is None:
+            return None
+        y = 1 + secrets.randbelow(_SP_N - 1)
+        pb = _ec_enc(_ec_add(_ec_mul(y, _SP_G), _ec_mul(self.w, _SP_NP)))
+        z = _ec_mul(y, _ec_add(pa, _ec_neg(_ec_mul(self.w, _SP_M))))
+        if z is None:
+            return None
+        return pb, _sp_derive(pa_bytes, pb, _ec_enc(z), self.w.to_bytes(32, "big"))
+
+
+# ---- Zero-dependency QR Code generator (Byte mode, ECC L, V1-V6; matches QrCode.kt) ----
+_QR_EXP = [0] * 512
+_QR_LOG = [0] * 256
+_qx = 1
+for _qi in range(255):
+    _QR_EXP[_qi] = _qx
+    _QR_LOG[_qx] = _qi
+    _qx <<= 1
+    if _qx >= 256:
+        _qx ^= 0x11d
+for _qi in range(255, 512):
+    _QR_EXP[_qi] = _QR_EXP[_qi - 255]
+
+_QR_SPECS = [
+    (1, 19, 7, 1, -1),
+    (2, 34, 10, 1, 18),
+    (3, 55, 15, 1, 22),
+    (4, 80, 20, 1, 26),
+    (5, 108, 26, 1, 30),
+    (6, 136, 18, 2, 34),
+]
+
+
+def _qr_mul(a, b):
+    return 0 if (a == 0 or b == 0) else _QR_EXP[_QR_LOG[a] + _QR_LOG[b]]
+
+
+def _qr_rs(data, ec_len):
+    poly = [1]
+    for i in range(ec_len):
+        nxt = [0] * (len(poly) + 1)
+        for j, pv in enumerate(poly):
+            nxt[j] ^= pv
+            nxt[j + 1] ^= _qr_mul(pv, _QR_EXP[i])
+        poly = nxt
+    res = [0] * ec_len
+    for b in data:
+        f = b ^ res[0]
+        res = res[1:] + [0]
+        for j in range(ec_len):
+            res[j] ^= _qr_mul(poly[j + 1], f)
+    return res
+
+
+def qr_matrix(text):
+    raw = str(text).encode("utf-8")
+    spec = next((sp for sp in _QR_SPECS if len(raw) <= sp[1] - 2), None)
+    if spec is None:
+        return None
+    ver, data_cw, ec_cw, blocks, align = spec
+    bits = []
+    def push(v, n):
+        for i in range(n - 1, -1, -1):
+            bits.append((v >> i) & 1)
+    push(0b0100, 4)
+    push(len(raw), 8)
+    for b in raw:
+        push(b, 8)
+    push(0, min(4, data_cw * 8 - len(bits)))
+    while len(bits) % 8:
+        bits.append(0)
+    cw = [int("".join(str(x) for x in bits[i:i + 8]), 2) for i in range(0, len(bits), 8)]
+    pads, pi = (0xEC, 0x11), 0
+    while len(cw) < data_cw:
+        cw.append(pads[pi & 1])
+        pi += 1
+    bsz = data_cw // blocks
+    dblocks = [cw[i * bsz:(i + 1) * bsz] for i in range(blocks)]
+    eblocks = [_qr_rs(db, ec_cw) for db in dblocks]
+    stream = [db[c] for c in range(bsz) for db in dblocks] + [eb[c] for c in range(ec_cw) for eb in eblocks]
+
+    size = 17 + 4 * ver
+    grid = [[False] * size for _ in range(size)]
+    used = [[False] * size for _ in range(size)]
+
+    def setm(r, c, d):
+        if 0 <= r < size and 0 <= c < size:
+            grid[r][c] = bool(d)
+            used[r][c] = True
+
+    def finder(top, left):
+        for r in range(-1, 8):
+            for c in range(-1, 8):
+                dark = 0 <= r <= 6 and 0 <= c <= 6 and (r in (0, 6) or c in (0, 6) or (2 <= r <= 4 and 2 <= c <= 4))
+                setm(top + r, left + c, dark)
+    finder(0, 0)
+    finder(0, size - 7)
+    finder(size - 7, 0)
+    if align > 0:
+        for r in range(-2, 3):
+            for c in range(-2, 3):
+                setm(align + r, align + c, r in (-2, 2) or c in (-2, 2) or (r == 0 and c == 0))
+    for i in range(8, size - 8):
+        setm(6, i, i % 2 == 0)
+        setm(i, 6, i % 2 == 0)
+    setm(4 * ver + 9, 8, True)
+    for i in range(9):
+        if not used[8][i]:
+            setm(8, i, False)
+        if not used[i][8]:
+            setm(i, 8, False)
+    for i in range(8):
+        setm(8, size - 1 - i, False)
+        if i < 7:
+            setm(size - 1 - i, 8, False)
+
+    bit_idx, col, up = 0, size - 1, True
+    while col > 0:
+        if col == 6:
+            col -= 1
+        rows = range(size - 1, -1, -1) if up else range(size)
+        for r in rows:
+            for dx in (0, 1):
+                c = col - dx
+                if used[r][c]:
+                    continue
+                bit = ((stream[bit_idx >> 3] >> (7 - (bit_idx & 7))) & 1) == 1 if bit_idx < len(stream) * 8 else False
+                bit_idx += 1
+                grid[r][c] = (not bit) if ((r + c) % 2 == 0) else bit
+        col -= 2
+        up = not up
+
+    fmt = 0x77C4
+    for i in range(6):
+        grid[8][i] = bool((fmt >> (14 - i)) & 1)
+    grid[8][7] = bool((fmt >> 8) & 1)
+    grid[8][8] = bool((fmt >> 7) & 1)
+    grid[7][8] = bool((fmt >> 6) & 1)
+    for i in range(6):
+        grid[5 - i][8] = bool((fmt >> (5 - i)) & 1)
+    for i in range(7):
+        grid[size - 1 - i][8] = bool((fmt >> (14 - i)) & 1)
+    for i in range(8):
+        grid[8][size - 8 + i] = bool((fmt >> (7 - i)) & 1)
+    return grid
+
+
+def qr_image(text, size=240):
+    from PIL import Image, ImageDraw
+    m = qr_matrix(text)
+    if m is None:
+        return None
+    n = len(m)
+    quiet = 4
+    total = n + quiet * 2
+    scale = max(1, size // total)
+    dim = total * scale
+    img = Image.new("RGB", (dim, dim), (255, 255, 255))
+    d = ImageDraw.Draw(img)
+    for r in range(n):
+        for c in range(n):
+            if m[r][c]:
+                x0, y0 = (c + quiet) * scale, (r + quiet) * scale
+                d.rectangle((x0, y0, x0 + scale - 1, y0 + scale - 1), fill=(0, 0, 0))
+    return img
 SMALL_FILE_THRESHOLD = 25 * 1024 * 1024
 MAX_PARALLEL_SMALL = 3
 
@@ -214,10 +504,12 @@ class MdnsFallback:
 
 
 class PairHost:
-    """Answers pairing requests for one 6-digit PIN with per-IP cooldown and sliding-window lock."""
-    def __init__(self, pin, group_key, device, name, sync_port=PORT, pair_port=PAIR_PORT, on_paired=print, on_locked=print):
+    """Answers pairing requests for one 6-digit PIN (SPAKE2 PAKE preferred, legacy UDP fallback)."""
+    def __init__(self, pin, group_key, device, name, sync_port=PORT, pair_port=PAIR_PORT, on_paired=print, on_locked=print, on_paired_key=None):
+        self.raw_pin = pin
         self.pin, self.group_key, self.device, self.name = pin_key(pin), group_key, device, name
         self.sync_port, self.pair_port, self.on_paired, self.on_locked = sync_port, pair_port, on_paired, on_locked
+        self.on_paired_key = on_paired_key
         self.running = False
 
     def start(self):
@@ -248,6 +540,23 @@ class PairHost:
         last_fail_by_ip = {}
         fails_by_ip = {}
         fail_times = []
+        spake_sessions = {}
+
+        def record_fail(ip, now):
+            nonlocal last_fail_by_ip, fails_by_ip, fail_times
+            if len(last_fail_by_ip) > 256:
+                last_fail_by_ip = {k: v for k, v in last_fail_by_ip.items() if now - v <= 60.0}
+            last_fail_by_ip[ip] = now
+            if len(fails_by_ip) > 256:
+                fails_by_ip = {k: [t for t in v if now - t <= 60.0] for k, v in fails_by_ip.items()}
+                fails_by_ip = {k: v for k, v in fails_by_ip.items() if v}
+            fails_by_ip.setdefault(ip, []).append(now)
+            fail_times = [t for t in fail_times if now - t <= 60.0]
+            fail_times.append(now)
+            if len(fail_times) >= 120:
+                self.stop()
+                self.on_locked()
+
         while self.running:
             try:
                 packet, addr = self.sock.recvfrom(2048)
@@ -255,7 +564,7 @@ class PairHost:
                 continue
             except OSError:
                 return
-            if len(packet) <= 28:  # ignore tiny stray UDP noise
+            if len(packet) <= 20:  # ignore tiny stray UDP noise
                 continue
             now = time.time()
             ip = addr[0]
@@ -270,22 +579,73 @@ class PairHost:
                     continue  # this IP is locked out for now
             prev = last_fail_by_ip.get(ip, 0.0)
             if prev and now - prev < 0.35:
-                continue  # per-IP cooldown BEFORE decrypt (never reset prev!)
+                continue  # per-IP cooldown BEFORE crypto (never reset prev!)
+
+            # ---- SPAKE2 PAKE (RFC 9382 P-256) keeping 6-digit PIN ----
+            fb = packet[0]
+            if fb == SPAKE_A and len(packet) >= 1 + 16 + 2 + 2 + 65:
+                try:
+                    sid = packet[1:17]
+                    pos = 17
+                    (dlen,) = struct.unpack_from(">H", packet, pos)
+                    pos += 2
+                    if dlen > 128 or pos + dlen + 2 > len(packet):
+                        continue
+                    cid = packet[pos:pos + dlen].decode("utf-8", "replace")
+                    pos += dlen
+                    (nlen,) = struct.unpack_from(">H", packet, pos)
+                    pos += 2
+                    if nlen > 128 or pos + nlen + 65 > len(packet):
+                        continue
+                    cname = packet[pos:pos + nlen].decode("utf-8", "replace")
+                    pos += nlen
+                    pa = packet[pos:pos + 65]
+                    rep = Spake2Host(self.raw_pin).respond(pa)
+                    if rep is None:
+                        record_fail(ip, now)
+                        continue
+                    pb, keys = rep
+                    if len(spake_sessions) > 64:
+                        spake_sessions = {k: v for k, v in spake_sessions.items() if now - v[4] <= 30.0}
+                    spake_sessions[sid] = (cid, cname, ip, keys, now)
+                    my_id = self.device.encode("utf-8")
+                    my_name = self.name.encode("utf-8", "replace")
+                    reply = (bytes([SPAKE_B]) + sid + struct.pack(">H", len(my_id)) + my_id
+                             + struct.pack(">H", len(my_name)) + my_name
+                             + struct.pack(">H", self.sync_port) + pb + keys.mac("host", sid))
+                    self.sock.sendto(reply, addr)
+                except OSError:
+                    continue
+                continue
+            if fb == SPAKE_FIN and len(packet) == 1 + 16 + 32:
+                sid, mac_a = packet[1:17], packet[17:49]
+                sess = spake_sessions.pop(sid, None)
+                if not sess or sess[2] != ip or now - sess[4] > 30.0:
+                    continue
+                cid, cname, _, keys, _ = sess
+                if not hmac.compare_digest(mac_a, keys.mac("client", sid)):
+                    record_fail(ip, now)
+                    continue
+                last_fail_by_ip.pop(ip, None)
+                fresh_key = secrets.token_bytes(32)
+                reply = bytes([SPAKE_OK]) + sid + keys.seal_key(fresh_key)
+                try:
+                    self.sock.sendto(reply, addr)
+                except OSError:
+                    continue
+                self.stop()  # close immediately so this PIN cannot be reused
+                if self.on_paired_key:
+                    self.on_paired_key(cid, cname, ip, fresh_key)
+                else:
+                    self.on_paired(cname, ip)
+                return
+
+            # ---- Legacy UDP pairing fallback ----
+            if len(packet) <= 28:
+                continue
             msg = unseal(self.pin, packet)
             if not msg or msg[0] != PAIR_REQ or not fresh(msg[1]):
-                if len(last_fail_by_ip) > 256:
-                    last_fail_by_ip = {k: v for k, v in last_fail_by_ip.items() if now - v <= 60.0}
-                last_fail_by_ip[ip] = now
-                if len(fails_by_ip) > 256:
-                    # Prune only expired entries (NEVER wipe active lockouts on spoofed flood!)
-                    fails_by_ip = {k: [t for t in v if now - t <= 60.0] for k, v in fails_by_ip.items()}
-                    fails_by_ip = {k: v for k, v in fails_by_ip.items() if v}
-                fails_by_ip.setdefault(ip, []).append(now)
-                fail_times = [t for t in fail_times if now - t <= 60.0]
-                fail_times.append(now)
-                if len(fail_times) >= 120:
-                    self.stop()
-                    self.on_locked()
+                record_fail(ip, now)
                 continue
             last_fail_by_ip.pop(ip, None)
             try:
@@ -297,13 +657,85 @@ class PairHost:
             return
 
 
-def join(pin, device, name, hosts=(), pair_port=PAIR_PORT, timeout=12):
-    """Looks for a host showing this PIN. Returns (key, name, ip) or None."""
-    pk = pin_key(pin)
+def _join_spake2(pin, device, name, hosts=(), pair_port=PAIR_PORT, timeout=6):
+    client = Spake2Client(pin)
+    sid = os.urandom(16)
+    db = device.encode("utf-8")
+    nb = name.encode("utf-8", "replace")
+    msg_a = bytes([SPAKE_A]) + sid + struct.pack(">H", len(db)) + db + struct.pack(">H", len(nb)) + nb + client.pA
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     s.settimeout(0.3)
     end, next_send = time.time() + timeout, 0
+    keys = msg_fin = host_addr = host_id = host_name = host_ip = None
+    try:
+        while time.time() < end:
+            if time.time() >= next_send:
+                next_send = time.time() + 0.65
+                if msg_fin is None:
+                    for target in broadcast_targets(hosts):
+                        try:
+                            s.sendto(msg_a, (target, pair_port))
+                        except OSError:
+                            pass
+                elif host_addr is not None:
+                    try:
+                        s.sendto(msg_fin, host_addr)
+                    except OSError:
+                        pass
+            try:
+                packet, addr = s.recvfrom(2048)
+            except (socket.timeout, OSError):
+                continue
+            if len(packet) < 17 or packet[1:17] != sid:
+                continue
+            if packet[0] == SPAKE_B and keys is None:
+                pos = 17
+                if pos + 2 > len(packet):
+                    continue
+                (dlen,) = struct.unpack_from(">H", packet, pos)
+                pos += 2
+                if dlen > 128 or pos + dlen + 2 > len(packet):
+                    continue
+                host_id = packet[pos:pos + dlen].decode("utf-8", "replace")
+                pos += dlen
+                (nlen,) = struct.unpack_from(">H", packet, pos)
+                pos += 2
+                if nlen > 128 or pos + nlen + 2 + 65 + 32 > len(packet):
+                    continue
+                host_name = packet[pos:pos + nlen].decode("utf-8", "replace")
+                pos += nlen + 2  # skip syncPort
+                pb, mac_b = packet[pos:pos + 65], packet[pos + 65:pos + 97]
+                cand = client.finish(pb)
+                if cand is None:
+                    continue
+                if not hmac.compare_digest(mac_b, cand.mac("host", sid)):
+                    return None  # wrong PIN
+                keys, host_addr, host_ip = cand, addr, addr[0]
+                msg_fin = bytes([SPAKE_FIN]) + sid + keys.mac("client", sid)
+                try:
+                    s.sendto(msg_fin, host_addr)
+                except OSError:
+                    pass
+            elif packet[0] == SPAKE_OK and keys is not None:
+                peer_key = keys.open_key(packet[17:])
+                if peer_key is not None:
+                    return peer_key, host_name, host_ip, host_id, True
+    finally:
+        s.close()
+    return None
+
+
+def join(pin, device, name, hosts=(), pair_port=PAIR_PORT, timeout=12):
+    """Looks for a host showing this PIN. Prefers SPAKE2 PAKE, falls back to legacy UDP PIN."""
+    sp = _join_spake2(pin, device, name, hosts, pair_port, max(2.5, timeout / 2))
+    if sp is not None:
+        return sp
+    pk = pin_key(pin)
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    s.settimeout(0.3)
+    end, next_send = time.time() + max(2.0, timeout / 2), 0
     try:
         while time.time() < end:
             if time.time() >= next_send:
@@ -339,10 +771,44 @@ class SyncCore:
         self._active_sends = {}
         self._active_recvs = {}
         self.key, self.id, self.name, self.port, self.hosts = key, device_id, name, port, list(hosts)
+        self.peer_keys = {}
+        self.revoked_ids = set()
         self.on_clip, self.on_image, self.on_peer, self.on_status = on_clip, on_image, on_peer, on_status
         self.peers = {}  # device id -> (name, ip, port, last seen)
         self.seen = {}
         self.running = False
+
+    def set_peer_key(self, peer_id, key_bytes):
+        if peer_id and key_bytes and len(key_bytes) == 32:
+            self.revoked_ids.discard(peer_id)
+            self.peer_keys[peer_id] = key_bytes
+
+    def revoke_device(self, peer_id):
+        if not peer_id:
+            return
+        self.peer_keys.pop(peer_id, None)
+        self.revoked_ids.add(peer_id)
+        self.peers.pop(peer_id, None)
+
+    def _key_for_ip(self, ip):
+        if ip:
+            for pid, (_, pip, _, _) in list(self.peers.items()):
+                if pip == ip and pid in self.peer_keys:
+                    return self.peer_keys[pid]
+        return self.key
+
+    def _open_any(self, packet):
+        for pid, pkey in list(self.peer_keys.items()):
+            msg = unseal(pkey, packet)
+            if msg:
+                if msg[3] in self.revoked_ids:
+                    return None
+                if msg[3] == pid:
+                    return msg
+        msg = unseal(self.key, packet)
+        if msg and msg[3] not in self.revoked_ids and msg[3] not in self.peer_keys:
+            return msg
+        return None
 
     def peer_ip_by_name(self, name):
         if not name:
@@ -396,7 +862,7 @@ class SyncCore:
             try:
                 with socket.create_connection((ip, port), timeout=3) as s:
                     s.settimeout(5)
-                    packet = seal(self.key, CANCEL, self.id, self.name, self.port, payload, b"")
+                    packet = seal(self._key_for_ip(ip), CANCEL, self.id, self.name, self.port, payload, b"")
                     s.sendall(struct.pack(">I", len(packet)) + packet)
             except OSError:
                 pass
@@ -481,7 +947,7 @@ class SyncCore:
     def _send_one(self, target, kind, text, data):
         try:
             with socket.create_connection(target, timeout=3) as s:
-                packet = seal(self.key, kind, self.id, self.name, self.port, text, data)
+                packet = seal(self._key_for_ip(target[0]), kind, self.id, self.name, self.port, text, data)
                 s.settimeout(20)
                 s.sendall(struct.pack(">I", len(packet)) + packet)
         except OSError as e:
@@ -493,13 +959,13 @@ class SyncCore:
         text = "".join(f"{size}\t{name}\n" for name, size in items[:500])
         try:
             with socket.create_connection((ip, port), timeout=3) as s:
-                packet = seal(self.key, QUEUE, self.id, self.name, self.port, text, b"")
+                packet = seal(self._key_for_ip(ip), QUEUE, self.id, self.name, self.port, text, b"")
                 s.sendall(struct.pack(">I", len(packet)) + packet)
         except OSError:
             pass
 
-    def _file_key(self, msg_id):
-        return hmac.new(self.key, b"crossclip-file-v2" + msg_id.encode(), hashlib.sha256).digest()
+    def _file_key(self, msg_id, base_key=None):
+        return hmac.new(base_key if base_key is not None else self.key, b"crossclip-file-v2" + msg_id.encode(), hashlib.sha256).digest()
 
     _RESERVED_NAMES = frozenset(
         {"CON", "PRN", "AUX", "NUL"}
@@ -563,9 +1029,10 @@ class SyncCore:
                 if tx["cancelled"]:
                     raise OSError("cancelled")
                 msg_id = secrets.token_hex(8)
-                header = seal(self.key, FILE, self.id, self.name, self.port, f"{size}\t{clean}", b"", msg_id)
+                pkey = self._key_for_ip(ip)
+                header = seal(pkey, FILE, self.id, self.name, self.port, f"{size}\t{clean}", b"", msg_id)
                 s.sendall(struct.pack(">I", len(header)) + header)
-                aes = AESGCM(self._file_key(msg_id))
+                aes = AESGCM(self._file_key(msg_id, pkey))
                 counter = sent = 0
                 while True:
                     if tx["cancelled"]:
@@ -612,7 +1079,8 @@ class SyncCore:
                 if tx["cancelled"]:
                     raise OSError("cancelled")
                 msg_id = secrets.token_hex(8)
-                header = seal(self.key, FILE_RESUME, self.id, self.name, self.port, f"{size}\t{clean}\t{fp}", b"", msg_id)
+                pkey = self._key_for_ip(ip)
+                header = seal(pkey, FILE_RESUME, self.id, self.name, self.port, f"{size}\t{clean}\t{fp}", b"", msg_id)
                 s.sendall(struct.pack(">I", len(header)) + header)
                 raw_off = b""
                 while len(raw_off) < 8:
@@ -627,7 +1095,7 @@ class SyncCore:
                     src.seek(offset)
                     if progress and not tx["cancelled"]:
                         progress(offset, size)
-                aes = AESGCM(self._file_key(msg_id))
+                aes = AESGCM(self._file_key(msg_id, pkey))
                 counter = 0
                 sent = offset
                 while True:
@@ -674,7 +1142,7 @@ class SyncCore:
             with self._lock:
                 self._active_recvs[sink] = tx
             conn.settimeout(30)
-            aes = AESGCM(self._file_key(msg[2]))
+            aes = AESGCM(self._file_key(msg[2], self.peer_keys.get(msg[3], self.key)))
             counter = got = 0
             begin, shown = time.time(), 0.0
             while True:
@@ -819,7 +1287,7 @@ class SyncCore:
             conn.sendall(struct.pack(">q", got))
             if got > 0 and getattr(self, "on_file_progress_ex", None):
                 self.on_file_progress_ex(msg[4], name, got, size, 0.0, sink)
-            aes = AESGCM(self._file_key(msg[2]))
+            aes = AESGCM(self._file_key(msg[2], self.peer_keys.get(msg[3], self.key)))
             counter = 0
             begin, shown = time.time(), 0.0
             while True:
@@ -898,7 +1366,7 @@ class SyncCore:
                 (n,) = struct.unpack(">I", read(4, use_deadline=True))
                 if not 12 < n <= MAX_PACKET:
                     return
-                msg = self._check(unseal(self.key, read(n, use_deadline=True)))
+                msg = self._check(self._open_any(read(n, use_deadline=True)))
                 if msg and msg[0] == FILE:
                     self._remember(msg, ip)
                     self._receive_file(conn, read, msg, ip)
@@ -951,7 +1419,7 @@ class SyncCore:
                 continue
             except OSError:
                 return
-            msg = unseal(self.key, packet)
+            msg = self._open_any(packet)
             if not msg or msg[0] != HELLO or msg[3] == self.id or not fresh(msg[1]):
                 continue
             old = self.peers.get(msg[3])
@@ -962,7 +1430,7 @@ class SyncCore:
 
     def _hello(self, ip):
         try:
-            self.udp.sendto(seal(self.key, HELLO, self.id, self.name, self.port), (ip, self.port))
+            self.udp.sendto(seal(self._key_for_ip(ip), HELLO, self.id, self.name, self.port), (ip, self.port))
         except OSError:
             pass
 
@@ -2648,6 +3116,8 @@ def main():
     config.setdefault("id", uuid.uuid4().hex)
     config.setdefault("hosts", "")
     config.setdefault("devices", [])  # saved devices: {id, name, ip, seen}
+    config.setdefault("peer_keys", {})  # per-device keys: device_id -> dpapi:...
+    config.setdefault("revoked_ids", [])  # forgotten device IDs (blocked immediately)
     config.setdefault("last_ip", "")
     config.setdefault("save_dir", "")
     config.setdefault("watch_shots", True)   # Win+PrtSc screenshots from Pictures\Screenshots
@@ -2689,6 +3159,51 @@ def main():
         raw = secrets.token_bytes(32)
         _store_group_key(raw)
         return raw
+
+    def _wrap_secret(raw_bytes):
+        enc = _dpapi_call(raw_bytes, protect=True)
+        if not enc and os.name == "nt":
+            enc = _dpapi_call(raw_bytes, protect=True)
+        if enc:
+            return f"dpapi:{enc.hex()}"
+        if os.name != "nt":
+            return raw_bytes.hex()
+        return None
+
+    def _unwrap_secret(stored):
+        if isinstance(stored, str) and stored.startswith("dpapi:"):
+            try:
+                dec = _dpapi_call(bytes.fromhex(stored[6:]), protect=False)
+                return dec if dec and len(dec) == 32 else None
+            except ValueError:
+                return None
+        if isinstance(stored, str) and len(stored) == 64:
+            try:
+                return bytes.fromhex(stored)
+            except ValueError:
+                return None
+        return None
+
+    def _save_peer_key(peer_id, raw_bytes):
+        if not peer_id or not raw_bytes or len(raw_bytes) != 32:
+            return
+        wrapped = _wrap_secret(raw_bytes)
+        if wrapped:
+            config.setdefault("peer_keys", {})[peer_id] = wrapped
+        rev = config.setdefault("revoked_ids", [])
+        if peer_id in rev:
+            rev.remove(peer_id)
+        save()
+        if state["core"]:
+            state["core"].set_peer_key(peer_id, raw_bytes)
+
+    def _apply_peer_keys(core_obj):
+        for rid in list(config.get("revoked_ids", [])):
+            core_obj.revoke_device(rid)
+        for pid, blob in list(config.get("peer_keys", {}).items()):
+            dec = _unwrap_secret(blob)
+            if dec:
+                core_obj.set_peer_key(pid, dec)
 
     group_key = {"raw": _load_group_key()}
 
@@ -2929,6 +3444,7 @@ def main():
         core.on_queue_ex = on_queue_incoming
         core.on_cancel_ex = lambda did, f, ip, n: events.put(("rcancel", did, f, ip, n))
         core.on_file_done_resumable = lambda f, n, size, got, ok, cancelled, sink: events.put(("filedone", f, n, size, ok, sink.path, sink, got, cancelled))
+        _apply_peer_keys(core)
         try:
             core.start()
         except OSError as e:
@@ -2988,7 +3504,8 @@ def main():
             try:
                 host = PairHost(pin, raw_key, dev_id, host_name,
                                 on_paired=lambda n, ip, g=gen: events.put(("paired", n, ip, g)),
-                                on_locked=lambda g=gen: events.put(("locked", g)))
+                                on_locked=lambda g=gen: events.put(("locked", g)),
+                                on_paired_key=lambda cid, n, ip, pk, g=gen: events.put(("paired_key", cid, n, ip, pk, g)))
                 if gen != state["pair_gen"] or not state["visible"] or state["page"] != "sync":
                     return
                 host.start()
@@ -3046,14 +3563,22 @@ def main():
         threading.Thread(target=work, daemon=True).start()
 
     def forget_device(device):
-        # a device that is still on the network and has our key shows up again by itself
+        # Remove per-device key and add to revoked list so it is cut off immediately without affecting other devices
+        dev_id = device.get("id", "")
         config["devices"] = [d for d in config["devices"] if d is not device]
+        if dev_id:
+            config.get("peer_keys", {}).pop(dev_id, None)
+            rev = config.setdefault("revoked_ids", [])
+            if dev_id not in rev:
+                rev.append(dev_id)
         if state["target"] == device["ip"]:
             state["target"] = None
         if config.get("last_ip") == device["ip"]:
             config["last_ip"] = ""
         save()
         if state["core"]:
+            if dev_id:
+                state["core"].revoke_device(dev_id)
             state["core"].hosts = hosts()
         saved_sig["v"] = target_sig["v"] = None
         toast(f"{device['name']} forgotten")
@@ -3998,13 +4523,50 @@ def main():
     pin_box = W.Card(pair_card.body, pad=6, fill="#0b1d42", outline="#34b3f0", radius=14)
     pin_box.pack(fill="x", pady=S(10))
     tk.Label(pin_box.body, textvariable=pin_var, font=("Consolas", 23, "bold"), bg="#0b1d42", fg="#52e2ff").pack(fill="x")
+    def show_qr_dialog():
+        pin = state["pin"]
+        if len(pin) != 6:
+            toast("Wait for pairing code first")
+            return
+        from urllib.parse import quote
+        ip = my_ip()
+        link = f"crossclip://pair?ip={quote(ip if ip != 'unknown' else '')}&port={PAIR_PORT}&pin={pin}&n={quote(host_name[:20])}"
+        img = qr_image(link, S(240))
+        dlg = tk.Toplevel(root)
+        dlg.title("QR Code Pairing")
+        dlg.configure(bg=BG)
+        dlg.transient(root)
+        dlg.grab_set()
+        dlg.resizable(False, False)
+        body = tk.Frame(dlg, bg=CARD, padx=S(22), pady=S(18), highlightthickness=1, highlightbackground=BORDER)
+        body.pack(fill="both", expand=True, padx=S(12), pady=S(12))
+        lab(body, "Scan to pair securely (SPAKE2)", 13, FG, True, bg=CARD, anchor="center").pack(fill="x", pady=(0, S(12)))
+        if img is not None:
+            from PIL import ImageTk as _ImageTk
+            qr_photo = _ImageTk.PhotoImage(img)
+            lbl = tk.Label(body, image=qr_photo, bg="#ffffff", bd=S(6), relief="flat")
+            lbl._img = qr_photo
+            lbl.pack()
+        else:
+            lab(body, "Could not generate QR code", 10, RED, bg=CARD).pack(pady=S(20))
+        lab(body, f"PIN: {fmt_pin(pin)}", 15, "#52e2ff", True, bg=CARD, anchor="center").pack(fill="x", pady=(S(12), S(2)))
+        lab(body, "Scan with your phone's Camera app to link with one tap.", 8, DIM, bg=CARD, anchor="center").pack(fill="x", pady=(0, S(12)))
+        W.Btn(body, "Close", dlg.destroy, kind="ghost", height=34, size=9, radius=17).pack(fill="x")
+        dlg.update_idletasks()
+        dw, dh = max(S(320), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
+        rx = root.winfo_x() + (root.winfo_width() - dw) // 2
+        ry = root.winfo_y() + (root.winfo_height() - dh) // 2
+        dlg.geometry(f"{dw}x{dh}+{max(0, rx)}+{max(0, ry)}")
+
     pin_btns = tk.Frame(pair_card.body, bg=CARD)
     pin_btns.pack(fill="x")
     pin_btns.columnconfigure(0, weight=1, uniform="q")
     pin_btns.columnconfigure(1, weight=1, uniform="q")
-    W.Btn(pin_btns, "New code", new_pairing, kind="ghost", height=34, size=9, radius=17, icon="refresh").grid(row=0, column=0, sticky="ew", padx=(0, S(4)))
-    W.Btn(pin_btns, "Copy", copy_pin, kind="ghost", height=34, size=9, radius=17, icon="copy").grid(row=0, column=1, sticky="ew", padx=(S(4), 0))
-    lab(pair_card.body, "Enter this code on another device to link instantly.", 8, DIM, bg=CARD, wraplength=S(280)).pack(fill="x", pady=(S(8), 0))
+    pin_btns.columnconfigure(2, weight=1, uniform="q")
+    W.Btn(pin_btns, "New code", new_pairing, kind="ghost", height=34, size=9, radius=17, icon="refresh").grid(row=0, column=0, sticky="ew", padx=(0, S(3)))
+    W.Btn(pin_btns, "Copy", copy_pin, kind="ghost", height=34, size=9, radius=17, icon="copy").grid(row=0, column=1, sticky="ew", padx=S(3))
+    W.Btn(pin_btns, "QR Code", show_qr_dialog, kind="ghost", height=34, size=9, radius=17).grid(row=0, column=2, sticky="ew", padx=(S(3), 0))
+    lab(pair_card.body, "Enter this code or scan QR to link securely (SPAKE2).", 8, DIM, bg=CARD, wraplength=S(300)).pack(fill="x", pady=(S(8), 0))
 
     join_card = W.Card(pair_row, pad=14)
     join_card.grid(row=0, column=1, sticky="nsew", padx=(S(5), 0))
@@ -4463,6 +5025,15 @@ def main():
             save_device("pair:" + event[2], event[1], event[2], update_last_ip=True)
             toast(f"{event[1]} joined")
             new_pairing()
+        elif kind == "paired_key":
+            _, cid, cname, cip, pkey, pgen = event
+            if pgen != state["pair_gen"]:
+                return False
+            dev_id = cid or ("pair:" + cip)
+            _save_peer_key(dev_id, pkey)
+            save_device(dev_id, cname, cip, update_last_ip=True)
+            toast(f"{cname} joined (SPAKE2)")
+            new_pairing()
         elif kind == "locked":
             if len(event) > 1 and event[1] != state["pair_gen"]:
                 return False
@@ -4471,18 +5042,31 @@ def main():
                 new_pairing()
         elif kind == "joined":
             if event[1]:
-                group_key["raw"] = event[1][0]
-                key_saved = _store_group_key(event[1][0])
-                config["sync_on"] = True
-                save_device("pair:" + event[1][2], event[1][1], event[1][2], update_last_ip=True)
-                save()
-                start_core()
-                new_pairing()
-                join_var.set("")
-                if key_saved:
-                    toast(f"Connected with {event[1][1]}")
+                res = event[1]
+                if len(res) >= 5 and res[4]:
+                    pkey, hname, hip, hid, _ = res
+                    dev_id = hid or ("pair:" + hip)
+                    _save_peer_key(dev_id, pkey)
+                    config["sync_on"] = True
+                    save_device(dev_id, hname, hip, update_last_ip=True)
+                    save()
+                    start_core()
+                    new_pairing()
+                    join_var.set("")
+                    toast(f"Connected with {hname} (SPAKE2)")
                 else:
-                    toast(f"Connected with {event[1][1]} (warning: Windows DPAPI could not save key)")
+                    group_key["raw"] = res[0]
+                    key_saved = _store_group_key(res[0])
+                    config["sync_on"] = True
+                    save_device("pair:" + res[2], res[1], res[2], update_last_ip=True)
+                    save()
+                    start_core()
+                    new_pairing()
+                    join_var.set("")
+                    if key_saved:
+                        toast(f"Connected with {res[1]}")
+                    else:
+                        toast(f"Connected with {res[1]} (warning: Windows DPAPI could not save key)")
             else:
                 toast("No device found with this code")
         elif kind == "probe":

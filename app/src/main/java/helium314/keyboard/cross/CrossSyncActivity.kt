@@ -84,7 +84,95 @@ class CrossSyncActivity : CrossScreen() {
         CrossSync.onChange = { if (resumed && !isFinishing && codeBoxes?.code().isNullOrEmpty()) rebuild() }
         CrossSync.startPairing(this) { if (resumed && !isFinishing && codeBoxes?.code().isNullOrEmpty()) rebuild() }
         rebuild() // shows the new code
+        handlePairingDeepLink(intent)
         handler.post(ticker)
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePairingDeepLink(intent)
+    }
+
+    private fun handlePairingDeepLink(intent: android.content.Intent?) {
+        val data = intent?.data ?: return
+        if (data.scheme != "crossclip" || data.host != "pair") return
+        val pin = data.getQueryParameter("pin")?.replace(Regex("[^0-9]"), "") ?: return
+        val ip = data.getQueryParameter("ip")?.trim().orEmpty()
+        intent.data = null // consume once
+        if (pin.length != 6) return
+        if (ip.isNotEmpty()) {
+            val existing = prefs().getString(CrossSync.PREF_HOSTS, "") ?: ""
+            if (!existing.contains(ip)) {
+                val merged = if (existing.isBlank()) ip else "$ip $existing"
+                prefs().edit().putString(CrossSync.PREF_HOSTS, merged).apply()
+            }
+        }
+        toast("Pairing via QR link…")
+        requestNetworkPermission()
+        CrossSync.join(this, pin) { name ->
+            if (isFinishing || isDestroyed) return@join
+            if (name == null) toast("Could not pair via QR code")
+            else { toast("Connected with $name"); if (resumed) rebuild() }
+        }
+    }
+
+    private fun showQrDialog(pin: String) {
+        if (pin.length != 6) {
+            toast("Wait for pairing code first")
+            return
+        }
+        val ip = CrossSync.localAddresses().firstOrNull() ?: ""
+        val link = "crossclip://pair?ip=${android.net.Uri.encode(ip)}&port=${SyncCore.PAIR_PORT}&pin=$pin&n=${android.net.Uri.encode(Build.MODEL.take(20))}"
+        val bmp = QrCode.bitmap(link, dp(240))
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(20), dp(18), dp(20), dp(10))
+        }
+        if (bmp != null) {
+            box.addView(android.widget.ImageView(this).apply {
+                setImageBitmap(bmp)
+                adjustViewBounds = true
+            }, LinearLayout.LayoutParams(dp(240), dp(240)))
+        } else {
+            box.addView(label("Could not generate QR code", 14f, TEXT))
+        }
+        box.addView(label("Scan with your phone's Camera app\nor another device to pair securely (SPAKE2).", 12f, SECONDARY).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, 0)
+        })
+        box.addView(label("PIN: ${pin.substring(0, 3)} ${pin.substring(3)}", 15f, 0xFF4FD8FF.toInt()).apply {
+            typeface = Typeface.MONOSPACE
+            setPadding(0, dp(8), 0, 0)
+        })
+        AlertDialog.Builder(this)
+            .setTitle("QR Code Pairing")
+            .setView(box)
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    private fun launchQrScanner() {
+        val scanIntent = android.content.Intent("com.google.zxing.client.android.SCAN").apply {
+            putExtra("SCAN_MODE", "QR_CODE_MODE")
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(scanIntent, 21)
+        } catch (_: Exception) {
+            toast("Scan the QR code with your Camera app to pair automatically")
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 21 && resultCode == RESULT_OK) {
+            val content = data?.getStringExtra("SCAN_RESULT") ?: return
+            val uri = try { android.net.Uri.parse(content) } catch (_: Exception) { return }
+            handlePairingDeepLink(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))
+        }
     }
 
     override fun onPause() {
@@ -385,7 +473,8 @@ class CrossSyncActivity : CrossScreen() {
                 toast("Code copied")
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4) })
             addSpaced(buttons, 10)
-            addSpaced(label("Enter this code on another device to link instantly. It works only while this screen is open.", 12f, SECONDARY), 10)
+            addSpaced(smallButton("Show QR code", textSizeSp = 11.5f, padH = 8) { showQrDialog(pin) }, 6)
+            addSpaced(label("Enter this code or scan QR to link securely (SPAKE2). Works only while open.", 11.5f, SECONDARY), 8)
         }
         val joinCard = makeCard().apply {
             val head = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -409,6 +498,7 @@ class CrossSyncActivity : CrossScreen() {
                     }
                 }
             }, 16)
+            addSpaced(smallButton("Scan QR code", textSizeSp = 11.5f, padH = 8) { launchQrScanner() }, 8)
         }
         if (sideBySide) {
             list.addSpaced(LinearLayout(this).apply {
