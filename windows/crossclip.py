@@ -336,7 +336,7 @@ class SyncCore:
         self.on_file_open, self.on_file_done = on_file_open, on_file_done
         self.on_file_progress = on_file_progress
         self._lock = threading.Lock()
-        self._active_sends = set()
+        self._active_sends = {}
         self._active_recvs = {}
         self.key, self.id, self.name, self.port, self.hosts = key, device_id, name, port, list(hosts)
         self.on_clip, self.on_image, self.on_peer, self.on_status = on_clip, on_image, on_peer, on_status
@@ -369,7 +369,7 @@ class SyncCore:
 
     def cancel_all(self):
         with self._lock:
-            targets = list(self._active_recvs.values()) + list(self._active_sends)
+            targets = list(self._active_recvs.values()) + list(self._active_sends.values())
         for tx in targets:
             self._abort_tx(tx)
 
@@ -377,7 +377,7 @@ class SyncCore:
         clean = self.clean_rel_path(name)
         with self._lock:
             targets = [tx for tx in self._active_recvs.values() if tx["name"] == clean]
-            targets += [tx for tx in self._active_sends if tx["name"] == clean]
+            targets += [tx for tx in self._active_sends.values() if tx["name"] == clean]
         for tx in targets:
             self._abort_tx(tx)
 
@@ -555,7 +555,7 @@ class SyncCore:
             with socket.socket() as s:
                 tx = {"name": clean, "conn": s, "cancelled": False}
                 with self._lock:
-                    self._active_sends.add(tx)
+                    self._active_sends[id(tx)] = tx
                 s.settimeout(4)
                 s.connect((ip, port))
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
@@ -592,7 +592,7 @@ class SyncCore:
         finally:
             if tx is not None:
                 with self._lock:
-                    self._active_sends.discard(tx)
+                    self._active_sends.pop(id(tx), None)
 
     def send_file_resumable(self, ip, name, size, fingerprint, src, progress=None):
         """Sends one file using FILE_RESUME with byte-offset resume handshake."""
@@ -604,7 +604,7 @@ class SyncCore:
             with socket.socket() as s:
                 tx = {"name": clean, "conn": s, "cancelled": False}
                 with self._lock:
-                    self._active_sends.add(tx)
+                    self._active_sends[id(tx)] = tx
                 s.settimeout(4)
                 s.connect((ip, port))
                 s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
@@ -655,7 +655,7 @@ class SyncCore:
         finally:
             if tx is not None:
                 with self._lock:
-                    self._active_sends.discard(tx)
+                    self._active_sends.pop(id(tx), None)
 
     def _receive_file(self, conn, read, msg, ip):
         size, _, raw = msg[6].partition("\t")

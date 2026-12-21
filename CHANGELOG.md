@@ -2,6 +2,9 @@
 
 ## 2026-12-21
 
+### Fixed (Phase 2 CI fix — `tests/run.sh`)
+- [windows/crossclip.py](windows/crossclip.py): Changed `SyncCore._active_sends` from a `set` to a `dict` keyed by `id(tx)` because `tx` is a `dict` (unhashable), which crashed `send_file()` and `send_file_resumable()` with `TypeError`. Verified locally with a real AES-256-GCM loopback test covering both legacy `FILE` and byte-offset resumed `FILE_RESUME` transfers.
+
 ### Added (Phase 2: Transfer Engine v3 — Resume, Parallel small files, Per-device approval & mDNS)
 - **Byte-offset resume (`FILE_RESUME = 9`)**:
   - [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java) & [windows/crossclip.py](windows/crossclip.py): Added `FILE_RESUME = 9` alongside legacy `FILE = 6` (100% backwards-compatible with existing interop tests). Header carries a fast 16-hex SHA-256 fingerprint (size + first 64 KB); receiver replies with an 8-byte byte offset so interrupted transfers resume cleanly from `.part` without re-sending already received bytes.
