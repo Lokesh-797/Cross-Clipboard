@@ -772,6 +772,7 @@ class SyncCore:
         self._active_recvs = {}
         self.key, self.id, self.name, self.port, self.hosts = key, device_id, name, port, list(hosts)
         self.peer_keys = {}
+        self.known_ips = {}
         self.revoked_ids = set()
         self.on_clip, self.on_image, self.on_peer, self.on_status = on_clip, on_image, on_peer, on_status
         self.peers = {}  # device id -> (name, ip, port, last seen)
@@ -790,8 +791,16 @@ class SyncCore:
         self.revoked_ids.add(peer_id)
         self.peers.pop(peer_id, None)
 
+    def remember_address(self, peer_id, ip):
+        if peer_id and ip:
+            self.known_ips[ip] = peer_id
+
     def _key_for_ip(self, ip):
         if ip:
+            pid = self.known_ips.get(ip)
+            if pid and pid in self.peer_keys:
+                return self.peer_keys[pid]
+            # not expiry-checked on purpose: a quiet peer still has the same key
             for pid, (_, pip, _, _) in list(self.peers.items()):
                 if pip == ip and pid in self.peer_keys:
                     return self.peer_keys[pid]
@@ -1214,6 +1223,7 @@ class SyncCore:
     def _remember(self, msg, ip):
         old = self.peers.get(msg[3])
         self.peers[msg[3]] = (msg[4], ip, msg[5], time.time())
+        self.known_ips[ip] = msg[3]
         if self.on_peer and (not old or old[1] != ip or old[0] != msg[4]):
             self.on_peer(msg[3], msg[4], ip)
 
@@ -1430,7 +1440,13 @@ class SyncCore:
 
     def _hello(self, ip):
         try:
-            self.udp.sendto(seal(self._key_for_ip(ip), HELLO, self.id, self.name, self.port), (ip, self.port))
+            k = self._key_for_ip(ip)
+            self.udp.sendto(seal(k, HELLO, self.id, self.name, self.port), (ip, self.port))
+            if k is self.key:
+                # address unknown (broadcast / first contact): also hello under every paired device's own key,
+                # each device can only open the one made for it
+                for pk in list(self.peer_keys.values()):
+                    self.udp.sendto(seal(pk, HELLO, self.id, self.name, self.port), (ip, self.port))
         except OSError:
             pass
 
@@ -3222,6 +3238,8 @@ def main():
             dec = _unwrap_secret(blob)
             if dec:
                 core_obj.set_peer_key(pid, dec)
+        for d in list(config.get("devices", [])):
+            core_obj.remember_address(d.get("id", ""), d.get("ip", ""))
 
     group_key = {"raw": _load_group_key()}
 
@@ -3378,6 +3396,7 @@ def main():
         save()
         if state["core"]:
             state["core"].hosts = hosts()
+            state["core"].remember_address(dev_id, ip)
 
     batch_approved_ip = {"ip": ""}
 

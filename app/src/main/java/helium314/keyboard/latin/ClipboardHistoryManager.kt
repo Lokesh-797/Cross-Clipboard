@@ -155,6 +155,14 @@ class ClipboardHistoryManager(
             clipboardDao?.deleteClipAt(index)
     }
 
+    /** Deletes the entry at [index] even when it is pinned (explicit Delete from the long-press menu). */
+    fun deleteEntry(index: Int): Boolean {
+        val dao = clipboardDao ?: return false
+        if (index < 0 || index >= dao.count()) return false
+        dao.deleteClipAt(index)
+        return true
+    }
+
     fun sortHistoryEntries() {
         clipboardDao?.sort()
     }

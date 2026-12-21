@@ -491,6 +491,7 @@ public class LatinIME extends InputMethodService implements
         mSettings.startListener();
         CrossPrefs.load(this);
         CrossPrefs.loadLearned(this);
+        helium314.keyboard.cross.CrossShortcuts.start(this);
         CrossSync.restart(this);
         helium314.keyboard.cross.CrossScreenshots.INSTANCE.restart(this);
         KeyboardIconsSet.Companion.getInstance().loadIcons(this);

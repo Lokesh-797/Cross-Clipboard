@@ -103,8 +103,53 @@ class ClipboardAdapter(
         }
 
         override fun onLongClick(view: View): Boolean {
-            clipboardHistoryManager?.toggleClipPinned(view.tag as Long)
+            val id = view.tag as? Long ?: return true
+            val position = bindingAdapterPosition
+            val pinned = (if (position != RecyclerView.NO_POSITION) clipboardHistoryManager?.getHistoryEntry(position)?.isPinned else null) == true
+            showActionPopup(view, pinned, onPin = { clipboardHistoryManager?.toggleClipPinned(id) }, onDelete = {
+                if (position != RecyclerView.NO_POSITION && clipboardHistoryManager?.deleteEntry(position) == true)
+                    notifyItemRemoved(position)
+            })
             return true
+        }
+
+        /** Small Pin / Delete menu above the pressed clip (a long press no longer pins straight away). */
+        private fun showActionPopup(anchor: View, pinned: Boolean, onPin: () -> Unit, onDelete: () -> Unit) {
+            val context = anchor.context
+            val density = context.resources.displayMetrics.density
+            val box = android.widget.LinearLayout(context).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                val bg = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = 22 * density
+                    setColor(0xF2262B33.toInt())
+                    setStroke((1 * density).toInt(), 0x33FFFFFF)
+                }
+                background = bg
+                setPadding((6 * density).toInt(), (4 * density).toInt(), (6 * density).toInt(), (4 * density).toInt())
+                elevation = 8 * density
+            }
+            val window = android.widget.PopupWindow(box, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, true)
+            window.isOutsideTouchable = true
+            window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
+            fun item(label: String, color: Int, action: () -> Unit) = TextView(context).apply {
+                text = label
+                setTextColor(color)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding((16 * density).toInt(), (10 * density).toInt(), (16 * density).toInt(), (10 * density).toInt())
+                setOnClickListener { window.dismiss(); action() }
+            }
+            box.addView(item(if (pinned) "Unpin" else "Pin", 0xFFFFFFFF.toInt(), onPin))
+            box.addView(item("Delete", 0xFFFF6B6B.toInt(), onDelete))
+            box.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+            val x = (anchor.width - box.measuredWidth) / 2
+            val y = -anchor.height - box.measuredHeight
+            try {
+                window.showAsDropDown(anchor, x, y)
+            } catch (e: Exception) {
+                // no window token (rare): fall back to the old behaviour instead of doing nothing
+                onPin()
+            }
         }
     }
 }

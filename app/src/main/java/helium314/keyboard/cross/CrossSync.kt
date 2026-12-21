@@ -640,6 +640,7 @@ object CrossSync {
         }
         updateDirectShareShortcuts(context)
         core?.setHosts(hosts(context))
+        core?.rememberAddress(id.let(::cleanField), ip.let(::cleanField))
     }
 
     private fun wrapKeyString(rawKey: ByteArray): String {
@@ -919,6 +920,7 @@ object CrossSync {
                 })
                 loadPeerKeys(app).forEach { (pid, pk) -> started.setPeerKey(pid, pk) }
                 loadRevokedIds(app).forEach { rid -> started.revokeDevice(rid) }
+                saved(app).forEach { d -> started.rememberAddress(d.id, d.ip) }
                 started.start()
                 main.post { attach(app, started, gen) }
             } catch (e: Exception) {

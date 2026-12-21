@@ -9,6 +9,7 @@ import android.text.TextUtils
 import com.android.inputmethod.latin.utils.BinaryDictionaryUtils
 import helium314.keyboard.compat.CompatBreakIterator
 import helium314.keyboard.cross.CrossPrefs
+import helium314.keyboard.cross.CrossShortcuts
 import helium314.keyboard.keyboard.Keyboard
 import helium314.keyboard.keyboard.internal.keyboard_parser.getEmojiDefaultVersion
 import helium314.keyboard.latin.CapsMode
@@ -175,8 +176,24 @@ class Suggest(private val mDictionaryFacilitator: DictionaryFacilitator) {
         }
         val isTypedWordValid = firstOccurrenceOfTypedWordInSuggestions > -1 || (!resultsArePredictions && !allowsToBeAutoCorrected)
         addLearnedWords(suggestionsList, ngramContext, typedWordString, capitalizedTypedWord, hasAutoCorrection)
+        addPersonalShortcuts(suggestionsList, typedWordString, mDictionaryFacilitator.mainLocale)
         return SuggestedWords(suggestionsList, suggestionResults.rawSuggestions, typedWordInfo,
             isTypedWordValid, hasAutoCorrection || correctToCapitalizedWord, false, inputStyle, sequenceNumber)
+    }
+
+    /** A personal dictionary shortcut ("omw") shows its expansion first, right after the typed word. */
+    private fun addPersonalShortcuts(list: MutableList<SuggestedWordInfo>, typed: String, locale: java.util.Locale?) {
+        if (typed.isEmpty()) return
+        var position = 1
+        for (word in CrossShortcuts.expansionsFor(typed, locale)) {
+            val existing = list.indexOfFirst { it.word == word }
+            if (existing in 0 until position) continue
+            if (existing >= 0) list.removeAt(existing)
+            list.add(position.coerceAtMost(list.size), SuggestedWordInfo(word, "", SuggestedWordInfo.MAX_SCORE - 2,
+                SuggestedWordInfo.KIND_SHORTCUT, Dictionary.DICTIONARY_USER_SHORTCUT,
+                SuggestedWordInfo.NOT_AN_INDEX, SuggestedWordInfo.NOT_A_CONFIDENCE))
+            position++
+        }
     }
 
     /** Puts the words the user typed before right after the typed word (and a pending correction). */

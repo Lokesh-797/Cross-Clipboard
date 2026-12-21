@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-21 (evening)
+
+### Fixed
+- **Paired device shows "Offline" and file/folder transfers fail (phone -> PC) after Forget + re-pair** ([SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java), [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt), [windows/crossclip.py](windows/crossclip.py)): since per-device keys, a sender that did not yet know a peer's address sealed HELLO / file streams with the old group key, which the paired peer (that only trusts its per-device key) silently dropped. Now
+  - both cores remember every paired device's last address (`rememberAddress` / `remember_address`, seeded from Saved Devices, never expires) and pick that device's key for it;
+  - a HELLO sent to an unknown address (broadcast / first contact) is also sent once under every paired device's own key, so two paired devices always find each other.
+- **Clipboard history**: long-press on a copied text/screenshot now opens a small **Pin / Unpin / Delete** popup instead of pinning straight away ([ClipboardAdapter.kt](app/src/main/java/helium314/keyboard/keyboard/clipboard/ClipboardAdapter.kt), `ClipboardHistoryManager.deleteEntry`). Delete also works for pinned clips. (Swipe-to-delete for unpinned clips is unchanged.)
+- **Personal dictionary shortcuts did not appear in suggestions**: the native dictionary scores a shortcut below ordinary words, so it never reached the strip. New [CrossShortcuts.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcuts.kt) keeps a cached copy of the system personal dictionary shortcuts (auto-reloads on change) and [Suggest.kt](app/src/main/java/helium314/keyboard/latin/suggestions/Suggest.kt) shows the expansion right after the typed word (language-aware, entries without language match every language).
+
+### Tests
+- New `tests/PerDeviceTest.java` + `tests/perdevice_test.py` (wired into `tests/run.sh`): Java <-> Python file transfer (with sub-folder path) using only per-device peer keys and *different* group keys, which is what real pairing produces. The older tests only covered the legacy group key.
+
 ## 2026-12-21
 
 ### Added (Phase 4: Clipboard History, Compact Sync Indicator, Snippets, QS Tile, Direct Share & Diagnostics/Backup)

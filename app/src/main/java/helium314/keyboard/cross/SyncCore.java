@@ -207,9 +207,22 @@ public final class SyncCore {
         peers.remove(peerId);
     }
 
+    /** Last known address of every paired device (saved devices + anyone who said hello), never expires. */
+    private final Map<String, String> knownIps = new ConcurrentHashMap<>();
+
+    public void rememberAddress(String peerId, String ip) {
+        if (peerId != null && !peerId.isEmpty() && ip != null && !ip.isEmpty()) knownIps.put(ip, peerId);
+    }
+
     private byte[] keyForIp(String ip) {
         if (ip != null && !ip.isEmpty()) {
-            for (Peer p : peerList()) {
+            String id = knownIps.get(ip);
+            if (id != null) {
+                byte[] pk = peerKeys.get(id);
+                if (pk != null) return pk;
+            }
+            // not expired-checked on purpose: a peer that was quiet for a while still has the same key
+            for (Peer p : peers.values()) {
                 if (ip.equals(p.ip)) {
                     byte[] pk = peerKeys.get(p.id);
                     if (pk != null) return pk;
@@ -1362,6 +1375,7 @@ public final class SyncCore {
 
     private void remember(Message m, InetAddress address) {
         Peer p = new Peer(m.device, m.name, address, m.port);
+        knownIps.put(p.ip, p.id);
         Peer old = peers.put(m.device, p);
         if (old == null || !old.ip.equals(p.ip) || !old.name.equals(p.name)) listener.onPeer(p.id, p.name, p.ip);
     }
@@ -1377,6 +1391,14 @@ public final class SyncCore {
             byte[] k = keyForIp(target.getHostAddress());
             byte[] packet = seal(k, HELLO, deviceId, deviceName, port, "", new byte[0]);
             udp.send(new DatagramPacket(packet, packet.length, target, port));
+            if (k == keyBytes) {
+                // Address unknown (broadcast or first contact): also say hello once under every paired device's own key,
+                // each device can only open the one made for it. Without this two paired devices never find each other.
+                for (byte[] pk : peerKeys.values()) {
+                    byte[] extra = seal(pk, HELLO, deviceId, deviceName, port, "", new byte[0]);
+                    udp.send(new DatagramPacket(extra, extra.length, target, port));
+                }
+            }
         } catch (GeneralSecurityException e) {
             throw new IOException(e);
         }

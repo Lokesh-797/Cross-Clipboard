@@ -6,11 +6,18 @@ cd "$(dirname "$0")/.."
 out=$(mktemp -d)
 javac -encoding utf-8 -d "$out" app/src/main/java/helium314/keyboard/cross/Spake2.java \
     app/src/main/java/helium314/keyboard/cross/SyncCore.java \
-    app/src/main/java/helium314/keyboard/cross/LearnedWords.java tests/InteropTest.java
+    app/src/main/java/helium314/keyboard/cross/LearnedWords.java tests/InteropTest.java tests/PerDeviceTest.java
 timeout 90 java -Dfile.encoding=UTF-8 -cp "$out" InteropTest 246810 48200 & j=$!
 trap 'kill "$j" 2>/dev/null || true; rm -rf "$out"' EXIT
 sleep 2
 python3 -c "import cryptography" 2>/dev/null || timeout 60 pip install -q cryptography
 timeout 90 python3 -u tests/interop_test.py 246810 48200
 wait "$j"
+# per-device keys: different group keys, only the paired peer key is shared
+pk=$(python3 -c "import os;print(os.urandom(32).hex())")
+timeout 90 java -Dfile.encoding=UTF-8 -cp "$out" PerDeviceTest 48300 "$pk" & j2=$!
+trap 'kill "$j" "$j2" 2>/dev/null || true; rm -rf "$out"' EXIT
+sleep 2
+timeout 90 python3 -u tests/perdevice_test.py 48300 "$pk"
+wait "$j2"
 echo "run.sh done"
