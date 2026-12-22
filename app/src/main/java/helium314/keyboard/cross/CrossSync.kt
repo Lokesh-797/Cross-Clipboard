@@ -74,6 +74,7 @@ object CrossSync {
     val clipHistory = CopyOnWriteArrayList<ClipEntry>()
     private const val PREF_CLIP_HISTORY = "cross_clip_history"
     private const val PREF_SNIPPETS = "cross_snippets"
+    private const val PREF_HIDDEN_SNIPPETS = "cross_hidden_snippets"
     private const val MAX_CLIP_HISTORY = 40
     @Volatile private var historyLoaded = false
 
@@ -143,6 +144,19 @@ object CrossSync {
         val arr = org.json.JSONArray()
         items.filter { it.isNotBlank() }.take(50).forEach { arr.put(it.take(500)) }
         context.prefs().edit().putString(PREF_SNIPPETS, arr.toString()).apply()
+    }
+
+    fun loadHiddenSnippets(context: Context): Set<String> =
+        context.prefs().getStringSet(PREF_HIDDEN_SNIPPETS, emptySet())?.toSet() ?: emptySet()
+
+    fun hideBuiltinSnippet(context: Context, item: String) {
+        val next = loadHiddenSnippets(context).toMutableSet()
+        next.add(item)
+        context.prefs().edit().putStringSet(PREF_HIDDEN_SNIPPETS, next).apply()
+    }
+
+    fun restoreBuiltinSnippets(context: Context) {
+        context.prefs().edit().remove(PREF_HIDDEN_SNIPPETS).apply()
     }
 
     fun peerKeyCount(context: Context): Int =

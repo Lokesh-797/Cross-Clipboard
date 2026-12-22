@@ -350,8 +350,17 @@ public final class RichInputConnection implements PrivateCommandPerformer {
             lengthBefore = textToReplace.length() - startIndex;
             lengthAfter = startIndex;
         }
+        if (!isConnected()) {
+            commitText(textToCommit, newCursorPosition);
+            return;
+        }
         beginBatchEdit(); // batch to avoid getting unwanted selection updates
-        mIC.deleteSurroundingText(lengthBefore, lengthAfter);
+        if (lengthBefore > 0 && lengthAfter == 0) {
+            deleteTextBeforeCursor(lengthBefore);
+        } else {
+            mIC.deleteSurroundingText(lengthBefore, lengthAfter);
+            reloadTextCache();
+        }
         commitText(textToCommit, newCursorPosition);
         endBatchEdit();
     }

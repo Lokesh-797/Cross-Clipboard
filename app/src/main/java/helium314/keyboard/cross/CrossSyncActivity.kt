@@ -252,19 +252,56 @@ class CrossSyncActivity : CrossScreen() {
             setPadding(dp(12), dp(12), dp(12), dp(12))
         }
         box.addView(hosts, LinearLayout.LayoutParams(-1, -2))
-        box.addView(label("Both devices need the same WiFi or hotspot, and Cross Keyboard must be the default keyboard.", 12f, SECONDARY).apply {
+        val pinInput = EditText(this).apply {
+            hint = "6-digit code (optional, to pair a new device)"
+            textSize = 14f
+            setTextColor(TEXT); setHintTextColor(SECONDARY)
+            inputType = InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(android.text.InputFilter.LengthFilter(6))
+            background = glassDrawable(12, 0x22000000, 0x44FFFFFF)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+        }
+        box.addView(pinInput, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        box.addView(label("Already paired? Tap Connect. New device? Enter its IP + 6-digit code and tap Pair via IP.", 12f, SECONDARY).apply {
             setPadding(0, dp(10), 0, 0)
         })
         AlertDialog.Builder(this)
             .setTitle("Troubleshoot / Connect via IP")
             .setView(box)
-            .setPositiveButton("Save IP & Connect") { _, _ ->
+            .setPositiveButton("Connect") { _, _ ->
                 val text = hosts.text.toString().trim()
-                prefs.edit().putString(CrossSync.PREF_HOSTS, text).apply()
+                val pinCode = pinInput.text.toString().replace(Regex("[^0-9]"), "")
+                prefs.edit().putString(CrossSync.PREF_HOSTS, text).putBoolean(CrossSync.PREF_ENABLED, true).apply()
+                if (pinCode.length == 6) {
+                    toast("Pairing via IP…")
+                    requestNetworkPermission()
+                    CrossSync.join(this@CrossSyncActivity, pinCode) { name ->
+                        if (isFinishing || isDestroyed) return@join
+                        if (name == null) toast("Could not pair via IP — check IP, code & WiFi")
+                        else { toast("Connected with $name"); if (resumed) rebuild() }
+                    }
+                    return@setPositiveButton
+                }
                 CrossSync.restart(this@CrossSyncActivity)
                 toast("Saved, looking for the device…")
                 text.split(Regex("[\\s,]+")).filter { it.isNotEmpty() }.forEach { ip ->
-                    handler.postDelayed({ if (!isFinishing) connect(CrossSync.Saved("manual:$ip", ip, ip)) }, 2500)
+                    handler.postDelayed({ if (!isFinishing) connect(CrossSync.Saved("manual:$ip", ip, ip)) }, 1800)
+                }
+            }
+            .setNeutralButton("Pair via IP") { _, _ ->
+                val text = hosts.text.toString().trim()
+                val pinCode = pinInput.text.toString().replace(Regex("[^0-9]"), "")
+                if (text.isEmpty() || pinCode.length != 6) {
+                    toast("Enter both IP address and 6-digit code")
+                    return@setNeutralButton
+                }
+                prefs.edit().putString(CrossSync.PREF_HOSTS, text).putBoolean(CrossSync.PREF_ENABLED, true).apply()
+                toast("Pairing via IP…")
+                requestNetworkPermission()
+                CrossSync.join(this@CrossSyncActivity, pinCode) { name ->
+                    if (isFinishing || isDestroyed) return@join
+                    if (name == null) toast("Could not pair via IP — check IP, code & WiFi")
+                    else { toast("Connected with $name"); if (resumed) rebuild() }
                 }
             }
             .setNegativeButton("Close", null)
@@ -304,11 +341,12 @@ class CrossSyncActivity : CrossScreen() {
 
     private fun showSnippetsDialog() {
         val custom = CrossSync.loadSnippets(this).toMutableList()
+        val hidden = CrossSync.loadHiddenSnippets(this)
+        val builtins = (CrossSync.DEFAULT_KAOMOJI + CrossSync.DEFAULT_EMOJIS).filter { it !in hidden }
         val combined = mutableListOf<String>()
         combined.addAll(custom)
-        combined.addAll(CrossSync.DEFAULT_KAOMOJI)
-        combined.addAll(CrossSync.DEFAULT_EMOJIS)
-        val snippetDialog = AlertDialog.Builder(this)
+        combined.addAll(builtins)
+        val builder = AlertDialog.Builder(this)
             .setTitle("Emoji, Kaomoji & Snippets")
             .setItems(combined.toTypedArray()) { _, which ->
                 val text = combined[which]
@@ -318,7 +356,7 @@ class CrossSyncActivity : CrossScreen() {
                 CrossSync.sendTextNow(text)
                 toast("Copied & sent: $text")
             }
-            .setNeutralButton("Add snippet") { _, _ ->
+            .setPositiveButton("Add snippet") { _, _ ->
                 val input = EditText(this).apply {
                     hint = "Type custom snippet (e.g. email, address, reply)"
                     setTextColor(TEXT); setHintTextColor(SECONDARY)
@@ -340,23 +378,34 @@ class CrossSyncActivity : CrossScreen() {
                     .show()
             }
             .setNegativeButton("Close", null)
-            .create()
+        if (hidden.isNotEmpty()) {
+            builder.setNeutralButton("Restore built-ins") { _, _ ->
+                CrossSync.restoreBuiltinSnippets(this)
+                toast("Built-in snippets restored")
+                showSnippetsDialog()
+            }
+        }
+        val snippetDialog = builder.create()
         snippetDialog.setOnShowListener {
             snippetDialog.listView.setOnItemLongClickListener { _, _, pos, _ ->
-                if (pos < custom.size) {
-                    AlertDialog.Builder(this)
-                        .setTitle("Delete snippet?")
-                        .setMessage(custom[pos])
-                        .setPositiveButton("Delete") { _, _ ->
+                val itemText = combined[pos]
+                val isCustom = pos < custom.size
+                AlertDialog.Builder(this)
+                    .setTitle("Delete snippet?")
+                    .setMessage(itemText)
+                    .setPositiveButton("Delete") { _, _ ->
+                        if (isCustom) {
                             custom.removeAt(pos)
                             CrossSync.saveSnippets(this, custom)
-                            snippetDialog.dismiss()
-                            toast("Snippet deleted")
-                            showSnippetsDialog()
+                        } else {
+                            CrossSync.hideBuiltinSnippet(this, itemText)
                         }
-                        .setNegativeButton("Cancel", null)
-                        .show()
-                } else toast("Built-in items can't be deleted")
+                        snippetDialog.dismiss()
+                        toast("Snippet deleted")
+                        showSnippetsDialog()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
                 true
             }
         }

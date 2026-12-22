@@ -97,8 +97,53 @@ class WaveView(context: Context) : View(context) {
 
 /** Six single digit boxes for the pairing code. */
 class DigitBoxes(context: Context) : LinearLayout(context) {
-    private val boxes = List(6) { EditText(context) }
+    private inner class PinEditText(ctx: Context, private val boxIndex: Int) : EditText(ctx) {
+        override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection? {
+            val base = super.onCreateInputConnection(outAttrs) ?: return null
+            return object : android.view.inputmethod.InputConnectionWrapper(base, true) {
+                override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+                    if (beforeLength > 0 && afterLength == 0) {
+                        handleBackspace(boxIndex)
+                        return true
+                    }
+                    return super.deleteSurroundingText(beforeLength, afterLength)
+                }
+
+                override fun sendKeyEvent(event: KeyEvent): Boolean {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DEL) {
+                        handleBackspace(boxIndex)
+                        return true
+                    }
+                    return super.sendKeyEvent(event)
+                }
+            }
+        }
+    }
+
+    private val boxes = List(6) { PinEditText(context, it) }
     private val density = resources.displayMetrics.density
+    private var updating = false
+
+    private fun handleBackspace(index: Int) {
+        val current = boxes[index]
+        updating = true
+        try {
+            if (current.text.isNotEmpty()) {
+                current.setText("")
+                if (index > 0) {
+                    boxes[index - 1].requestFocus()
+                    boxes[index - 1].setSelection(boxes[index - 1].text.length)
+                }
+            } else if (index > 0) {
+                val prev = boxes[index - 1]
+                prev.setText("")
+                prev.requestFocus()
+                prev.setSelection(0)
+            }
+        } finally {
+            updating = false
+        }
+    }
 
     init {
         gravity = Gravity.CENTER
@@ -114,12 +159,17 @@ class DigitBoxes(context: Context) : LinearLayout(context) {
                 addTextChangedListener(object : TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                     override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                    override fun afterTextChanged(s: Editable?) { if (s?.length == 1 && index < 5) boxes[index + 1].requestFocus() }
+                    override fun afterTextChanged(s: Editable?) {
+                        if (updating) return
+                        if (s?.length == 1 && index < 5) {
+                            boxes[index + 1].requestFocus()
+                            boxes[index + 1].setSelection(boxes[index + 1].text.length)
+                        }
+                    }
                 })
                 setOnKeyListener { _, keyCode, event ->
-                    if (keyCode == KeyEvent.KEYCODE_DEL && event.action == KeyEvent.ACTION_DOWN && text.isEmpty() && index > 0) {
-                        boxes[index - 1].setText("")
-                        boxes[index - 1].requestFocus()
+                    if (keyCode == KeyEvent.KEYCODE_DEL && event.action == KeyEvent.ACTION_DOWN) {
+                        handleBackspace(index)
                         true
                     } else false
                 }

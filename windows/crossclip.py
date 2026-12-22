@@ -3159,6 +3159,7 @@ def main():
     config.setdefault("sync_images", True)   # clipboard pictures and screenshots
     config.setdefault("clip_history", [])    # recent non-sensitive text clips
     config.setdefault("snippets", [])        # custom snippet shortcuts
+    config.setdefault("hidden_snippets", []) # built-in emoji/kaomoji hidden by the user
     SAVE_DIR["path"] = config["save_dir"]
     if os.name == "nt" and not config.get("ctx_menu_init"):
         # first run of this version: make sure the Explorer "Send to Phone" entry exists (can be switched off in Settings)
@@ -3675,9 +3676,48 @@ def main():
 
     def save_ip_and_connect():
         save_hosts()
-        if xf["state"] != "active":
+        if not config["sync_on"]:
+            config["sync_on"] = True
+            save()
+        if not state["core"]:
             start_core()
-        toast("Looking for the device...")
+        raw_ips = [h for h in hosts_var.get().replace(",", " ").split() if h]
+        if not raw_ips:
+            toast("Enter the other device's IP address")
+            return
+        toast(f"Looking for {', '.join(raw_ips)}...")
+
+        def probe_work():
+            core = state["core"]
+            found = False
+            for ip in raw_ips:
+                try:
+                    if core and core.probe(ip, 4.0):
+                        events.put(("probe", ip, True))
+                        found = True
+                except Exception:
+                    pass
+            if not found:
+                events.put(("probe_miss", ", ".join(raw_ips)))
+        threading.Thread(target=probe_work, daemon=True).start()
+
+    def pair_via_ip(ip_text, pin_text):
+        ips = [h for h in ip_text.replace(",", " ").split() if h]
+        pin = "".join(c for c in pin_text if c.isdigit())
+        if not ips or len(pin) != 6:
+            status.set("Enter both IP address and 6-digit code")
+            return
+        hosts_var.set(" ".join(ips))
+        save_hosts()
+        status.set(f"Pairing with {ips[0]}...")
+
+        def work():
+            try:
+                result = join(pin, config["id"], host_name, ips)
+            except Exception:
+                result = None
+            events.put(("joined", result))
+        threading.Thread(target=work, daemon=True).start()
 
     # ------------------------------------------------------------------ files: choose, append, send, retry, cancel
     send_lock = threading.Lock()
@@ -4480,20 +4520,45 @@ def main():
         body.pack(fill="both", expand=True, padx=S(12), pady=S(12))
         lab(body, "Troubleshoot / Connect via IP", 13, FG, True, bg=CARD).pack(anchor="w")
         lab(body, f"This PC's IP: {my_ip()}", 10, ACCENT, True, bg=CARD).pack(anchor="w", pady=(S(10), S(2)))
-        lab(body, "Other device's IP (separate several with spaces)", 8, DIM, bg=CARD).pack(anchor="w", pady=(0, S(6)))
+        lab(body, "Other device's IP (separate several with spaces)", 8, DIM, bg=CARD).pack(anchor="w", pady=(0, S(4)))
         draft_hosts = tk.StringVar(value=hosts_var.get())
         ip_entry = entry_box(body, draft_hosts)
         ip_entry.pack(fill="x", ipady=S(6), ipadx=S(6))
         ip_entry.focus_set()
+        lab(body, "6-digit code (optional, to pair a new device directly via IP)", 8, DIM, bg=CARD).pack(anchor="w", pady=(S(10), S(4)))
+        draft_pin = tk.StringVar()
+        pin_entry = entry_box(body, draft_pin)
+        pin_entry.pack(fill="x", ipady=S(6), ipadx=S(6))
         btn_row = tk.Frame(body, bg=CARD)
         btn_row.pack(fill="x", pady=(S(14), 0))
         btn_row.columnconfigure(0, weight=1, uniform="td")
         btn_row.columnconfigure(1, weight=1, uniform="td")
-        W.Btn(btn_row, "Close", dlg.destroy, kind="ghost", height=34, size=9, radius=17).grid(row=0, column=0, sticky="ew", padx=(0, S(4)))
-        W.Btn(btn_row, "Save IP & Connect", lambda: (hosts_var.set(draft_hosts.get().strip()), save_ip_and_connect(), dlg.destroy()),
-              kind="grad", height=34, size=9, radius=17).grid(row=0, column=1, sticky="ew", padx=(S(4), 0))
+        btn_row.columnconfigure(2, weight=1, uniform="td")
+
+        def do_connect():
+            ip_val = draft_hosts.get().strip()
+            pin_val = "".join(c for c in draft_pin.get() if c.isdigit())
+            if len(pin_val) == 6 and ip_val:
+                pair_via_ip(ip_val, pin_val)
+            else:
+                hosts_var.set(ip_val)
+                save_ip_and_connect()
+            dlg.destroy()
+
+        def do_pair():
+            ip_val = draft_hosts.get().strip()
+            pin_val = "".join(c for c in draft_pin.get() if c.isdigit())
+            if not ip_val or len(pin_val) != 6:
+                status.set("Enter both IP address and 6-digit code")
+                return
+            pair_via_ip(ip_val, pin_val)
+            dlg.destroy()
+
+        W.Btn(btn_row, "Close", dlg.destroy, kind="ghost", height=34, size=9, radius=17).grid(row=0, column=0, sticky="ew", padx=(0, S(3)))
+        W.Btn(btn_row, "Pair via IP", do_pair, kind="ghost", height=34, size=9, radius=17).grid(row=0, column=1, sticky="ew", padx=S(3))
+        W.Btn(btn_row, "Connect", do_connect, kind="grad", height=34, size=9, radius=17).grid(row=0, column=2, sticky="ew", padx=(S(3), 0))
         dlg.update_idletasks()
-        dw, dh = max(S(380), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
+        dw, dh = max(S(410), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
         rx = root.winfo_x() + (root.winfo_width() - dw) // 2
         ry = root.winfo_y() + (root.winfo_height() - dh) // 2
         dlg.geometry(f"{dw}x{dh}+{max(0, rx)}+{max(0, ry)}")
@@ -4556,7 +4621,9 @@ def main():
 
     def show_snippets_dialog():
         custom = [s for s in config.get("snippets", []) if isinstance(s, str) and s.strip()]
-        combined = list(custom) + DEFAULT_KAOMOJI + DEFAULT_EMOJIS
+        hidden = set(config.get("hidden_snippets", []))
+        builtins = [s for s in (DEFAULT_KAOMOJI + DEFAULT_EMOJIS) if s not in hidden]
+        combined = [(s, True) for s in custom] + [(s, False) for s in builtins]
         dlg = tk.Toplevel(root)
         dlg.title("Emoji, Kaomoji & Snippets")
         dlg.configure(bg=BG)
@@ -4569,7 +4636,7 @@ def main():
                         relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER,
                         font=(EMOJI, 10), height=10, width=42)
         lb.pack(fill="both", expand=True)
-        for item in combined:
+        for item, _ in combined:
             lb.insert("end", item)
         add_var = tk.StringVar()
         arow = tk.Frame(body, bg=CARD)
@@ -4583,15 +4650,40 @@ def main():
             custom.insert(0, txt[:500])
             config["snippets"] = custom[:50]
             save()
-            combined.insert(0, txt[:500])
+            combined.insert(0, (txt[:500], True))
             lb.insert(0, txt[:500])
             add_var.set("")
+
+        def delete_snip(_e=None):
+            sel = lb.curselection()
+            if not sel:
+                return
+            idx = sel[0]
+            txt, is_custom = combined[idx]
+            if is_custom:
+                if txt in custom:
+                    custom.remove(txt)
+                config["snippets"] = custom[:50]
+            else:
+                hidden.add(txt)
+                config["hidden_snippets"] = sorted(hidden)
+            save()
+            combined.pop(idx)
+            lb.delete(idx)
+            toast("Snippet deleted")
+
+        def restore_builtins():
+            config["hidden_snippets"] = []
+            save()
+            dlg.destroy()
+            toast("Built-in snippets restored")
+            show_snippets_dialog()
 
         def use_snip():
             sel = lb.curselection()
             if not sel:
                 return
-            txt = combined[sel[0]]
+            txt = combined[sel[0]][0]
             state["last"] = txt
             root.clipboard_clear()
             root.clipboard_append(txt)
@@ -4602,13 +4694,17 @@ def main():
             toast(f"Copied & sent: {txt[:24]}")
             dlg.destroy()
 
+        lb.bind("<Delete>", delete_snip)
         W.Btn(arow, "Add", add_snip, kind="ghost", height=30, width=64, size=9, radius=15).pack(side="right")
         brow = tk.Frame(body, bg=CARD)
         brow.pack(fill="x", pady=(S(10), 0))
-        W.Btn(brow, "Close", dlg.destroy, kind="ghost", height=30, width=80, size=9, radius=15).pack(side="left")
-        W.Btn(brow, "Copy & Send", use_snip, kind="grad", height=32, width=124, size=9, radius=16).pack(side="right")
+        W.Btn(brow, "Close", dlg.destroy, kind="ghost", height=30, width=72, size=9, radius=15).pack(side="left")
+        W.Btn(brow, "Delete", delete_snip, kind="danger", height=30, width=76, size=9, radius=15).pack(side="left", padx=(S(6), 0))
+        if hidden:
+            W.Btn(brow, "Restore", restore_builtins, kind="ghost", height=30, width=78, size=9, radius=15).pack(side="left", padx=(S(6), 0))
+        W.Btn(brow, "Copy & Send", use_snip, kind="grad", height=32, width=116, size=9, radius=16).pack(side="right")
         dlg.update_idletasks()
-        dw, dh = max(S(400), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
+        dw, dh = max(S(430), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
         dlg.geometry(f"{dw}x{dh}+{max(0, root.winfo_x() + (root.winfo_width() - dw) // 2)}+{max(0, root.winfo_y() + (root.winfo_height() - dh) // 2)}")
 
     def sync_menu(anchor):
@@ -4846,11 +4942,20 @@ def main():
         else:
             set_chip(sync_chip, text, "off")
 
-    # ---------------------------------------------------------- page 3: Settings
-    b = pages["settings"].body
+    # ---------------------------------------------------------- page 3: Settings (scrollable)
+    settings_host = pages["settings"].body
+    sbg = settings_host["bg"]
+    settings_scroller = W.Scroller(settings_host)
+    settings_scroller.pages = ("settings",)
+    settings_scroller.canvas.configure(bg=sbg)
+    settings_scroller.inner.configure(bg=sbg)
+    settings_scroller.configure(bg=sbg)
+    scrollers.append(settings_scroller)
+    settings_scroller.pack(fill="both", expand=True)
+    b = settings_scroller.inner
     b.columnconfigure(0, weight=1)
-    lab(b, "Settings", 23, FG, True).pack(fill="x", pady=(S(4), 0))
-    lab(b, "Cross Clipboard keeps running in the tray when you close this window.", 9, DIM).pack(fill="x", pady=(S(2), S(8)))
+    lab(b, "Settings", 23, FG, True, bg=sbg).pack(fill="x", pady=(S(4), 0))
+    lab(b, "Cross Clipboard keeps running in the tray when you close this window.", 9, DIM, bg=sbg).pack(fill="x", pady=(S(2), S(8)))
 
     def setting(card_body, title, sub, value, command):
         line = tk.Frame(card_body, bg=CARD)
@@ -5362,14 +5467,17 @@ def main():
                 toast("No device found with this code")
         elif kind == "probe":
             toast(f"{event[1]} connected" if event[2] else f"{event[1]} is offline")
+        elif kind == "probe_miss":
+            toast(f"No paired device at {event[1]} — enter its 6-digit code to pair")
         elif kind == "ipc_send":
-            show()
-            go("files")
             entries = collect_paths_for_send(event[1])
-            if entries:
-                enqueue_paths(entries)
-            else:
-                hint.set("No valid files found to send")
+            if not entries:
+                file_toast("No valid files found to send")
+                return False
+            auto_send_in_bg(entries)
+        elif kind == "ipc_auto_retry":
+            entries, deadline = event[1], event[2]
+            auto_send_in_bg(entries, deadline=deadline)
         elif kind == "show":
             show()
         elif kind == "quit":
@@ -5433,12 +5541,70 @@ def main():
         else:
             root.after(150, anim_tick)
 
+    def _pick_auto_target(core, online_only=True):
+        if xf["mode"] == "send" and xf["state"] == "active" and xf.get("peer_ip"):
+            return xf["peer_ip"]
+        online = [ip for _, _, ip in core.online()] if core else []
+        if state["target"] and state["target"] in online:
+            return state["target"]
+        last_ip = config.get("last_ip", "")
+        if last_ip and last_ip in online:
+            return last_ip
+        if online:
+            return online[0]
+        if not online_only:
+            if state["target"]:
+                return state["target"]
+            if last_ip:
+                return last_ip
+        return None
+
+    def auto_send_in_bg(entries, deadline=None):
+        """Queues and immediately sends Explorer 'Send to Phone' files in the background."""
+        core = state["core"]
+        if not core:
+            if config["sync_on"]:
+                start_core()
+                core = state["core"]
+        now = time.time()
+        dl = deadline if deadline is not None else now + 4.0
+        target = _pick_auto_target(core, online_only=(now < dl)) if core else None
+        if not target:
+            if core and now < dl:
+                root.after(400, lambda: events.put(("ipc_auto_retry", entries, dl)))
+                return
+            # No paired device reachable — show File transfer screen so user can pick/connect
+            show()
+            go("files")
+            enqueue_paths(entries)
+            hint.set("No phone connected — pick a device and press Send")
+            return
+        if xf["state"] == "active" and xf["mode"] == "recv":
+            file_toast("Wait for receiving to finish before sending")
+            return
+        enqueue_paths(entries)
+        if xf["state"] == "ready":
+            queued = [f for f in xf["files"] if f["state"] == "queued" and f.get("path")]
+            if queued and core:
+                state["skip"] = set()
+                for f in queued:
+                    f["done"], f["abort"] = 0, False
+                with send_lock:
+                    send_queue.clear()
+                    send_queue.extend(queued)
+                announce = [(f["name"], f["size"]) for f in queued]
+                peer_name = next((n for _, n, ip in core.online() if ip == target), target)
+                file_toast(f"Sending {len(queued)} file(s) to {peer_name}...")
+                launch_sender(core, target, announce)
+        elif xf["state"] == "active" and xf["mode"] == "send":
+            file_toast(f"Added {len(entries)} file(s) to active transfer")
+
     folder_var.set(save_folder())
     try:
         ipc_srv["sock"] = _start_ipc_server(events)
     except OSError:
         pass
-    start_minimized = "--minimized" in sys.argv and tray["icon"] and not send_args
+    start_minimized = ("--minimized" in sys.argv or bool(send_args)) and tray["icon"]
     if start_minimized:
         state["visible"] = False
     go("files" if send_args else "sync")
