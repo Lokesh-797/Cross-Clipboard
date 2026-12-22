@@ -17,19 +17,22 @@ import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import helium314.keyboard.latin.R
 import helium314.keyboard.latin.utils.prefs
 
-/** Clipboard sync tab: switches, status, clipboard history & snippets (pairing moved to Devices tab). */
+/** Settings tab (4th): collapsible Clipboard Sync, collapsible Clipboard Tools, Keep in recents, Diagnostics & Backup. */
 class CrossSyncActivity : CrossScreen() {
-    override val heading = "Clipboard sync"
-    override val tab get() = 1
+    override val heading = "Settings"
+    override val tab get() = 3
     private val handler = Handler(Looper.getMainLooper())
     private var chip: TextView? = null
+    private var syncSubBox: LinearLayout? = null
+    private var toolsSubBox: LinearLayout? = null
+    private var syncExpanded = false
+    private var toolsExpanded = false
     private var failedDevice: CrossSync.Saved? = null
     private var approvalDialogShown: CrossSync.ApprovalRequest? = null
     private var resumed = false
@@ -74,6 +77,7 @@ class CrossSyncActivity : CrossScreen() {
     override fun onResume() {
         super.onResume()
         resumed = true
+        applyRecentsPreference()
         CrossSync.onChange = { if (resumed && !isFinishing) updateChip() }
         rebuild()
         handler.post(ticker)
@@ -107,29 +111,23 @@ class CrossSyncActivity : CrossScreen() {
         }
     }
 
-    private fun headerIcon(res: Int, size: Int = 24, action: (View) -> Unit) = icon(res, TEXT, size).apply {
-        setPadding(dp(8), dp(8), dp(8), dp(8))
-        layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
-        setOnClickListener { action(this) }
-    }
-
     override fun tabHeader(): View = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(4), dp(10), 0, dp(8))
-        addView(label("Clipboard sync", 26f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(headerIcon(R.drawable.ic_cross_refresh) {
-            CrossSync.restart(this@CrossSyncActivity); failedDevice = null; toast("Searching for devices…")
-        })
-        addView(headerIcon(R.drawable.ic_cross_help) { showHelp() })
-        addView(headerIcon(R.drawable.ic_cross_more, 26) { menu(it) })
+        addView(label("Settings", 26f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
     }
 
-    private fun showHelp() {
-        AlertDialog.Builder(this).setTitle("Clipboard sync")
-            .setMessage("Copy text or links on one device to paste them on the other.\n\n" +
-                    "To pair a new device or manage saved devices, open the Devices tab below. " +
-                    "Things marked as private (like passwords) are never sent.")
-            .setPositiveButton("OK", null).show()
+    private fun copyAndMaybeSend(labelName: String, text: String) {
+        CrossSync.ignoreNextClipboardChange()
+        (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+            .setPrimaryClip(ClipData.newPlainText(labelName, text))
+        val syncOn = prefs().getBoolean(CrossSync.PREF_ENABLED, false)
+        if (syncOn) {
+            CrossSync.sendTextNow(text)
+            toast("Copied & sent")
+        } else {
+            toast("Clipboard sync is off — copied locally only")
+        }
     }
 
     private fun showHistoryDialog() {
@@ -148,12 +146,7 @@ class CrossSyncActivity : CrossScreen() {
         AlertDialog.Builder(this)
             .setTitle("Clipboard History (${items.size})")
             .setItems(labels) { _, which ->
-                val chosen = items[which].text
-                CrossSync.ignoreNextClipboardChange()
-                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                    .setPrimaryClip(ClipData.newPlainText("Cross Clipboard", chosen))
-                CrossSync.sendTextNow(chosen)
-                toast("Copied & sent to paired device")
+                copyAndMaybeSend("Cross Clipboard", items[which].text)
             }
             .setNeutralButton("Clear all") { _, _ ->
                 CrossSync.clearClipHistory(this)
@@ -187,12 +180,7 @@ class CrossSyncActivity : CrossScreen() {
         val builder = AlertDialog.Builder(this)
             .setTitle("Emoji, Kaomoji & Snippets")
             .setItems(combined.toTypedArray()) { _, which ->
-                val text = combined[which]
-                CrossSync.ignoreNextClipboardChange()
-                (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                    .setPrimaryClip(ClipData.newPlainText("Cross Snippet", text))
-                CrossSync.sendTextNow(text)
-                toast("Copied & sent: $text")
+                copyAndMaybeSend("Cross Snippet", combined[which])
             }
             .setPositiveButton("Add") { _, _ ->
                 val input = EditText(this).apply {
@@ -248,23 +236,6 @@ class CrossSyncActivity : CrossScreen() {
         snippetDialog.show()
     }
 
-    /** Clipboard-related actions only (pairing actions live on Devices tab). */
-    private fun menu(anchor: View) {
-        PopupMenu(this, anchor).apply {
-            menu.add(0, 1, 0, "Clipboard History")
-            menu.add(0, 2, 1, "Emoji / Kaomoji / Snippets")
-            menu.add(0, 3, 2, "Diagnostics & Backup")
-            setOnMenuItemClickListener {
-                when (it.itemId) {
-                    1 -> showHistoryDialog()
-                    2 -> showSnippetsDialog()
-                    3 -> startActivity(Intent(this@CrossSyncActivity, CrossDiagnosticsActivity::class.java))
-                }
-                true
-            }
-        }.show()
-    }
-
     private fun styledSwitch(checked: Boolean, changed: (Boolean) -> Unit) = Switch(this).apply {
         isChecked = checked
         val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
@@ -315,82 +286,162 @@ class CrossSyncActivity : CrossScreen() {
 
     override fun content() {
         val prefs = prefs()
+        val syncOn = prefs.getBoolean(CrossSync.PREF_ENABLED, false)
 
-        // master clipboard sync card
+        // 1. Clipboard Sync card (tapping the "Clipboard Sync" label expands/collapses sub-toggles when ON)
         list.addSpaced(makeCard().apply {
             val head = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-            head.addView(label("Clipboard Sync", 20f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
-            head.addView(styledSwitch(prefs.getBoolean(CrossSync.PREF_ENABLED, false)) {
-                prefs.edit().putBoolean(CrossSync.PREF_ENABLED, it).apply()
+            val titleArea = LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                addView(label("Clipboard Sync", 19f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+                setOnClickListener {
+                    if (!prefs.getBoolean(CrossSync.PREF_ENABLED, false)) {
+                        toast("Turn on Clipboard Sync first")
+                        return@setOnClickListener
+                    }
+                    syncExpanded = !syncExpanded
+                    syncSubBox?.visibility = if (syncExpanded) View.VISIBLE else View.GONE
+                }
+            }
+            head.addView(titleArea, LinearLayout.LayoutParams(0, -2, 1f))
+            head.addView(styledSwitch(syncOn) { on ->
+                prefs.edit().putBoolean(CrossSync.PREF_ENABLED, on).apply()
                 requestNetworkPermission()
                 CrossSync.restart(this@CrossSyncActivity)
                 failedDevice = null
+                if (!on) {
+                    syncExpanded = false
+                    syncSubBox?.visibility = View.GONE
+                }
                 updateChip()
             })
             addView(head)
             chip = label("", 13f, SECONDARY).apply { setPadding(dp(12), dp(10), dp(12), dp(10)) }
             addSpaced(chip!!, 10)
-            addView(View(context).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1).apply { topMargin = dp(12); bottomMargin = dp(12) })
-            val toggles = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-            val left = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-            left.addView(icon(R.drawable.ic_cross_link, 0xFF8FA6C9.toInt(), 22))
-            left.addView(label("Sync Text & Links", 14f, TEXT).apply { setPadding(dp(8), 0, dp(6), 0) }, LinearLayout.LayoutParams(0, -2, 1f))
-            left.addView(styledSwitch(prefs.getBoolean(CrossSync.PREF_SYNC_TEXT, true)) { prefs.edit().putBoolean(CrossSync.PREF_SYNC_TEXT, it).apply() })
-            val right = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-            right.addView(icon(R.drawable.ic_cross_screenshot, 0xFF8FA6C9.toInt(), 22))
-            right.addView(LinearLayout(context).apply {
+
+            val subBox = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(dp(8), 0, dp(6), 0)
-                addView(label("Auto-Sync Screenshots", 14f, TEXT))
-                addView(label("Shares new screenshots instantly", 11f, SECONDARY))
-            }, LinearLayout.LayoutParams(0, -2, 1f))
-            right.addView(styledSwitch(prefs.getBoolean(CrossScreenshots.PREF, false)) {
-                prefs.edit().putBoolean(CrossScreenshots.PREF, it).apply()
-                if (it && !CrossScreenshots.allowed(this@CrossSyncActivity)) {
-                    if (Build.VERSION.SDK_INT >= 23) requestPermissions(arrayOf(CrossScreenshots.permission()), 2)
+                visibility = if (syncOn && syncExpanded) View.VISIBLE else View.GONE
+                addView(View(context).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1).apply { topMargin = dp(12); bottomMargin = dp(12) })
+                val row1 = LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(4), 0, dp(8))
+                    addView(icon(R.drawable.ic_cross_link, 0xFF8FA6C9.toInt(), 22))
+                    addView(label("Sync Text & Links", 15f, TEXT).apply { setPadding(dp(10), 0, dp(6), 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(styledSwitch(prefs.getBoolean(CrossSync.PREF_SYNC_TEXT, true)) { prefs.edit().putBoolean(CrossSync.PREF_SYNC_TEXT, it).apply() })
                 }
-                else CrossScreenshots.restart(this@CrossSyncActivity)
-            })
-            toggles.addView(left, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(8) })
-            toggles.addView(right, LinearLayout.LayoutParams(0, -2, 1.2f))
-            addView(toggles)
+                addView(row1)
+                val row2 = LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(4), 0, dp(2))
+                    addView(icon(R.drawable.ic_cross_screenshot, 0xFF8FA6C9.toInt(), 22))
+                    addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(10), 0, dp(6), 0)
+                        addView(label("Auto-Sync Screenshots", 15f, TEXT))
+                        addView(label("Shares new screenshots instantly", 12f, SECONDARY))
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(styledSwitch(prefs.getBoolean(CrossScreenshots.PREF, false)) {
+                        prefs.edit().putBoolean(CrossScreenshots.PREF, it).apply()
+                        if (it && !CrossScreenshots.allowed(this@CrossSyncActivity)) {
+                            if (Build.VERSION.SDK_INT >= 23) requestPermissions(arrayOf(CrossScreenshots.permission()), 2)
+                        }
+                        else CrossScreenshots.restart(this@CrossSyncActivity)
+                    })
+                }
+                addView(row2)
+            }
+            syncSubBox = subBox
+            addView(subBox)
         }, 4)
         updateChip()
 
-        // quick actions card for clipboard history & snippets
+        // 2. Clipboard Tools card (tap to expand/collapse; does NOT send when Clipboard Sync is OFF)
         list.addSpaced(makeCard().apply {
-            addView(label("Clipboard Tools", 16f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
-            val histRow = LinearLayout(context).apply {
+            val head = LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(12), 0, dp(10))
                 isClickable = true
-                setOnClickListener { showHistoryDialog() }
-                addView(iconTile(R.drawable.ic_cross_clipboard, size = 40, round = false))
-                addView(LinearLayout(context).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(12), 0, dp(6), 0)
-                    addView(label("Clipboard History", 15f, TEXT))
-                    addView(label("View and re-send recent copied items", 12f, SECONDARY))
-                }, LinearLayout.LayoutParams(0, -2, 1f))
+                setPadding(0, dp(2), 0, dp(2))
+                addView(label("Clipboard Tools", 18f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 20))
+                setOnClickListener {
+                    toolsExpanded = !toolsExpanded
+                    toolsSubBox?.visibility = if (toolsExpanded) View.VISIBLE else View.GONE
+                }
             }
-            addView(histRow)
-            addView(View(context).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1))
-            val snipRow = LinearLayout(context).apply {
+            addView(head)
+            val tSub = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                visibility = if (toolsExpanded) View.VISIBLE else View.GONE
+                addView(View(context).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1).apply { topMargin = dp(10); bottomMargin = dp(4) })
+                val histRow = LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(10), 0, dp(10))
+                    isClickable = true
+                    setOnClickListener { showHistoryDialog() }
+                    addView(iconTile(R.drawable.ic_cross_clipboard, size = 40, round = false))
+                    addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(12), 0, dp(6), 0)
+                        addView(label("Clipboard History", 15f, TEXT))
+                        addView(label("View and re-send recent copied items", 12f, SECONDARY))
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 20))
+                }
+                addView(histRow)
+                addView(View(context).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1))
+                val snipRow = LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(10), 0, dp(2))
+                    isClickable = true
+                    setOnClickListener { showSnippetsDialog() }
+                    addView(iconTile(R.drawable.ic_cross_copy, size = 40, round = false))
+                    addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(12), 0, dp(6), 0)
+                        addView(label("Emoji, Kaomoji & Snippets", 15f, TEXT))
+                        addView(label("Quick phrases, symbols and custom replies", 12f, SECONDARY))
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 20))
+                }
+                addView(snipRow)
+            }
+            toolsSubBox = tSub
+            addView(tSub)
+        }, 12)
+
+        // 3. Keep in recents toggle
+        list.addSpaced(makeCard().apply {
+            val row = LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, dp(10), 0, dp(4))
-                isClickable = true
-                setOnClickListener { showSnippetsDialog() }
-                addView(iconTile(R.drawable.ic_cross_copy, size = 40, round = false))
-                addView(LinearLayout(context).apply {
+                val txt = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(dp(12), 0, dp(6), 0)
-                    addView(label("Emoji, Kaomoji & Snippets", 15f, TEXT))
-                    addView(label("Quick phrases, symbols and custom replies", 12f, SECONDARY))
-                }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 20))
+                    addView(label("Keep in recents", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+                    addView(label("Show Cross Clipboard in recent apps list", 12.5f, SECONDARY))
+                }
+                addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(styledSwitch(prefs.getBoolean(CrossSync.PREF_KEEP_IN_RECENTS, true)) { keep ->
+                    prefs.edit().putBoolean(CrossSync.PREF_KEEP_IN_RECENTS, keep).apply()
+                    applyRecentsPreference()
+                })
             }
-            addView(snipRow)
+            addView(row)
+        }, 12)
+
+        // 4. Diagnostics & Backup (moved from Keyboard settings)
+        list.addSpaced(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = glassDrawable(20)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            isClickable = true
+            setOnClickListener { startActivity(Intent(this@CrossSyncActivity, CrossDiagnosticsActivity::class.java)) }
+            addView(iconTile(R.drawable.ic_cross_settings, size = 42, round = false))
+            val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
+            txt.addView(label("Diagnostics & Backup", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+            txt.addView(label("Network status, export/import settings, reset", 12.5f, SECONDARY))
+            addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
         }, 12)
     }
 }

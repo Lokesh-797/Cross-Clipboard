@@ -237,6 +237,8 @@ object CrossSync {
     private val resumeLock = Any()
     private const val PREF_RESUME = "cross_resume_map"
     private const val PREF_AUTO_SAVE = "cross_auto_save_"
+    private const val PREF_CLIP_SYNC = "cross_clip_sync_"
+    const val PREF_KEEP_IN_RECENTS = "cross_keep_in_recents"
     private const val SMALL_FILE_THRESHOLD = 25L * 1024 * 1024
     private const val MAX_PARALLEL_SMALL = 3
     @Volatile private var batchApprovedIp = ""
@@ -420,6 +422,31 @@ object CrossSync {
         if (deviceId.isNotEmpty() && prefs.contains(autoSaveKey(deviceId))) return prefs.getBoolean(autoSaveKey(deviceId), false)
         if (ip.isNotEmpty() && prefs.contains(autoSaveKey(ip))) return prefs.getBoolean(autoSaveKey(ip), false)
         return false
+    }
+
+    private fun clipSyncKey(idOrIp: String) = PREF_CLIP_SYNC + idOrIp.replace(Regex("[^A-Za-z0-9._:-]"), "_")
+
+    fun isClipSyncEnabled(context: Context, deviceId: String, ip: String = ""): Boolean {
+        val prefs = context.prefs()
+        if (deviceId.isNotEmpty() && prefs.contains(clipSyncKey(deviceId))) return prefs.getBoolean(clipSyncKey(deviceId), false)
+        if (ip.isNotEmpty() && prefs.contains(clipSyncKey(ip))) return prefs.getBoolean(clipSyncKey(ip), false)
+        return false
+    }
+
+    fun setClipSyncEnabled(context: Context, device: Saved, enabled: Boolean) {
+        context.prefs().edit()
+            .putBoolean(clipSyncKey(device.id), enabled)
+            .putBoolean(clipSyncKey(device.ip), enabled)
+            .apply()
+        syncAllowedClipIdsToCore(context)
+    }
+
+    fun syncAllowedClipIdsToCore(context: Context) {
+        val allowed = saved(context)
+            .filter { isClipSyncEnabled(context, it.id, it.ip) }
+            .map { it.id }
+            .toSet()
+        core?.setClipSyncAllowedIds(allowed)
     }
 
     fun setAutoSave(context: Context, device: Saved, autoSave: Boolean) {
@@ -1017,6 +1044,8 @@ object CrossSync {
                 loadPeerKeys(app).forEach { (pid, pk) -> started.setPeerKey(pid, pk) }
                 loadRevokedIds(app).forEach { rid -> started.revokeDevice(rid) }
                 started.setDefaultPeerId(defaultDeviceId(app))
+                val allowed = saved(app).filter { isClipSyncEnabled(app, it.id, it.ip) }.map { it.id }.toSet()
+                started.setClipSyncAllowedIds(allowed)
                 saved(app).forEach { d -> started.rememberAddress(d.id, d.ip) }
                 started.start()
                 main.post { attach(app, started, gen) }

@@ -315,7 +315,7 @@ class CrossFilesActivity : CrossScreen() {
         shownSending = CrossSync.queueSending
 
         // who gets the files (defaults to Default device; dropdown picks any device for this transfer only)
-        if (devices.isEmpty()) card { note(if (CrossSync.running) "No saved devices yet. Pair a device in Clipboard sync." else "Clipboard sync is off. Switch it on in Clipboard sync first.") }
+        if (devices.isEmpty()) card { note(if (CrossSync.running) "No saved devices yet. Pair a device in Devices." else "Clipboard sync is off. Switch it on in Settings or pair in Devices.") }
         else {
             val defId = CrossSync.defaultDeviceId(this)
             val cur = devices.firstOrNull { it.ip == selected } ?: devices.first()
@@ -405,7 +405,7 @@ class CrossFilesActivity : CrossScreen() {
             addSpaced(rows!!, 8)
         }
 
-        list.note("Files are encrypted and sent straight to the other device over your WiFi. Files from your paired devices are saved without asking.")
+        list.note("Files are encrypted and sent directly over WiFi. Incoming files ask before saving unless Auto-save is enabled for that device in Devices → ⋮.")
         list.addView(View(this), LinearLayout.LayoutParams(1, dp(48)))
         refresh()
     }

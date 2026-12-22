@@ -169,6 +169,7 @@ public final class SyncCore {
     private final int port;
     private volatile List<String> manualHosts;
     private volatile String defaultPeerId = "";
+    private volatile java.util.Set<String> clipSyncAllowedIds = null; // null = unrestricted (legacy callers/tests)
     private final Listener listener;
     private final Map<String, Peer> peers = new ConcurrentHashMap<>();
     private final Map<String, Boolean> seenIds = new LinkedHashMap<String, Boolean>() {
@@ -195,6 +196,10 @@ public final class SyncCore {
 
     public void setDefaultPeerId(String peerId) {
         this.defaultPeerId = peerId == null ? "" : peerId.trim();
+    }
+
+    public void setClipSyncAllowedIds(java.util.Set<String> allowedIds) {
+        this.clipSyncAllowedIds = allowedIds == null ? null : Collections.unmodifiableSet(new java.util.HashSet<>(allowedIds));
     }
 
     public void setPeerKey(String peerId, byte[] peerKey) {
@@ -903,24 +908,33 @@ public final class SyncCore {
             exec.execute(() -> {
                 Map<String, InetSocketAddress> targets = new LinkedHashMap<>();
                 String defId = defaultPeerId;
+                java.util.Set<String> allowed = clipSyncAllowedIds;
                 if (!defId.isEmpty()) {
-                    Peer defPeer = peers.get(defId);
-                    if (defPeer != null && System.currentTimeMillis() - defPeer.seen < PEER_TTL_MS) {
-                        targets.put(defPeer.ip, new InetSocketAddress(defPeer.ip, defPeer.port));
-                    } else {
-                        for (Map.Entry<String, String> e : knownIps.entrySet()) {
-                            if (defId.equals(e.getValue())) {
-                                targets.put(e.getKey(), new InetSocketAddress(e.getKey(), port));
-                                break;
+                    if (allowed == null || allowed.contains(defId)) {
+                        Peer defPeer = peers.get(defId);
+                        if (defPeer != null && System.currentTimeMillis() - defPeer.seen < PEER_TTL_MS) {
+                            targets.put(defPeer.ip, new InetSocketAddress(defPeer.ip, defPeer.port));
+                        } else {
+                            for (Map.Entry<String, String> e : knownIps.entrySet()) {
+                                if (defId.equals(e.getValue())) {
+                                    targets.put(e.getKey(), new InetSocketAddress(e.getKey(), port));
+                                    break;
+                                }
                             }
                         }
                     }
                 } else {
-                    for (Peer p : peerList()) targets.put(p.ip, new InetSocketAddress(p.ip, p.port));
-                    for (String host : manualHosts) {
-                        if (host == null) continue;
-                        String h = host.trim();
-                        if (!h.isEmpty()) targets.putIfAbsent(h, new InetSocketAddress(h, port));
+                    for (Peer p : peerList()) {
+                        if (allowed == null || allowed.contains(p.id)) {
+                            targets.put(p.ip, new InetSocketAddress(p.ip, p.port));
+                        }
+                    }
+                    if (allowed == null) {
+                        for (String host : manualHosts) {
+                            if (host == null) continue;
+                            String h = host.trim();
+                            if (!h.isEmpty()) targets.putIfAbsent(h, new InetSocketAddress(h, port));
+                        }
                     }
                 }
                 for (InetSocketAddress target : targets.values()) {

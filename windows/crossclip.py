@@ -789,6 +789,7 @@ class SyncCore:
         self.known_ips = {}
         self.revoked_ids = set()
         self.default_peer_id = ""
+        self.clip_sync_allowed_ids = None  # None = unrestricted (legacy callers/tests)
         self.on_clip, self.on_image, self.on_peer, self.on_status = on_clip, on_image, on_peer, on_status
         self.peers = {}  # device id -> (name, ip, port, last seen)
         self.seen = {}
@@ -983,24 +984,31 @@ class SyncCore:
     def set_default_peer_id(self, peer_id):
         self.default_peer_id = (peer_id or "").strip()
 
+    def set_clip_sync_allowed_ids(self, allowed_ids):
+        self.clip_sync_allowed_ids = None if allowed_ids is None else set(allowed_ids)
+
     def _broadcast(self, kind, text, data):
         if not self.running:
             return
         targets = set()
         def_id = self.default_peer_id
+        allowed = self.clip_sync_allowed_ids
         if def_id:
-            entry = self.peers.get(def_id)
-            if entry and time.time() - entry[3] < PEER_TTL:
-                targets.add((entry[1], entry[2]))
-            else:
-                for kip, kid in list(self.known_ips.items()):
-                    if kid == def_id:
-                        targets.add((kip, self.port))
-                        break
+            if allowed is None or def_id in allowed:
+                entry = self.peers.get(def_id)
+                if entry and time.time() - entry[3] < PEER_TTL:
+                    targets.add((entry[1], entry[2]))
+                else:
+                    for kip, kid in list(self.known_ips.items()):
+                        if kid == def_id:
+                            targets.add((kip, self.port))
+                            break
         else:
-            targets = {(ip, port) for _, ip, port, seen in list(self.peers.values()) if time.time() - seen < PEER_TTL}
-            known = {ip for ip, _ in targets}
-            targets |= {(h, self.port) for h in self.hosts if h not in known}
+            targets = {(ip, port) for pid, (_, ip, port, seen) in list(self.peers.items())
+                       if time.time() - seen < PEER_TTL and (allowed is None or pid in allowed)}
+            if allowed is None:
+                known = {ip for ip, _ in targets}
+                targets |= {(h, self.port) for h in self.hosts if h not in known}
         for target in targets:
             threading.Thread(target=self._send_one, args=(target, kind, text, data), daemon=True).start()
 
@@ -3375,6 +3383,8 @@ def main():
         for d in list(config.get("devices", [])):
             core_obj.remember_address(d.get("id", ""), d.get("ip", ""))
         core_obj.set_default_peer_id(config.get("default_device", ""))
+        allowed = {d.get("id", "") for d in config.get("devices", []) if d.get("id") and bool(d.get("clip_sync", False))}
+        core_obj.set_clip_sync_allowed_ids(allowed)
 
     group_key = {"raw": _load_group_key()}
 
@@ -3525,12 +3535,15 @@ def main():
     def save_device(dev_id, dev_name, ip, update_last_ip=False):
         clean_name = "".join(" " if c in "\t\r\n" else c for c in str(dev_name)).strip() or "Device"
         prev_auto = False
+        prev_clip = False
         for d in config["devices"]:
             if (dev_id and d.get("id") == dev_id) or (ip and d.get("ip") == ip):
                 prev_auto = bool(d.get("auto_save", False))
+                prev_clip = bool(d.get("clip_sync", False))
                 break
         config["devices"] = [d for d in config["devices"] if d["id"] != dev_id and d["ip"] != ip]
-        config["devices"].append({"id": dev_id, "name": clean_name, "ip": ip, "seen": time.time(), "auto_save": prev_auto})
+        config["devices"].append({"id": dev_id, "name": clean_name, "ip": ip, "seen": time.time(),
+                                  "auto_save": prev_auto, "clip_sync": prev_clip})
         if update_last_ip and ip:
             config["last_ip"] = ip
         if not config.get("default_device") and dev_id:
@@ -3541,6 +3554,17 @@ def main():
         if state["core"]:
             state["core"].hosts = hosts()
             state["core"].remember_address(dev_id, ip)
+            allowed = {d.get("id", "") for d in config.get("devices", []) if d.get("id") and bool(d.get("clip_sync", False))}
+            state["core"].set_clip_sync_allowed_ids(allowed)
+
+    def _set_clip_sync(device, value):
+        device["clip_sync"] = bool(value)
+        save()
+        if state["core"]:
+            allowed = {d.get("id", "") for d in config.get("devices", []) if d.get("id") and bool(d.get("clip_sync", False))}
+            state["core"].set_clip_sync_allowed_ids(allowed)
+        saved_sig["v"] = None
+        toast(f"Clipboard sync {'on' if value else 'off'} for {device['name']}")
 
     batch_approved_ip = {"ip": ""}
 
@@ -5083,7 +5107,6 @@ def main():
             draw()
 
         add_item("Troubleshoot / Connect via IP", "link", show_troubleshoot_dialog)
-        add_item("New pairing code", "refresh", new_pairing)
         win.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         mw, mh = win.winfo_reqwidth(), win.winfo_reqheight()
@@ -5248,12 +5271,14 @@ def main():
 
         is_def = bool(config.get("default_device", "") and d.get("id") == config.get("default_device", ""))
         auto_on = bool(d.get("auto_save", False))
+        clip_on = bool(d.get("clip_sync", False))
         if is_on:
             add_action_row("Disconnect", lambda d=d: disconnect_device(d))
         else:
             add_action_row("Connect", lambda d=d: connect_device(d))
         add_action_row("Set default", lambda d=d: _set_default_device(d), toggle_val=is_def)
         add_action_row("Auto-save", lambda d=d, v=(not auto_on): _set_auto_save(d, v), toggle_val=auto_on)
+        add_action_row("Clipboard sync", lambda d=d, v=(not clip_on): _set_clip_sync(d, v), toggle_val=clip_on)
         add_action_row("Forget", lambda d=d: forget_device(d), danger=True)
         win.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
@@ -5269,7 +5294,7 @@ def main():
     def render_saved(online):
         devs = sorted(config["devices"], key=lambda d: d["name"].lower())
         def_id = config.get("default_device", "")
-        sig = tuple((d["id"], d["ip"], d["name"], d["ip"] in online, bool(d.get("auto_save", False)), d.get("id") == def_id) for d in devs)
+        sig = tuple((d["id"], d["ip"], d["name"], d["ip"] in online, bool(d.get("auto_save", False)), bool(d.get("clip_sync", False)), d.get("id") == def_id) for d in devs)
         if sig == saved_sig["v"]:
             return
         saved_sig["v"] = sig

@@ -16,11 +16,11 @@ class CrossHomeActivity : Activity() {
         val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
         val ready = UncachedInputMethodManagerUtils.isThisImeCurrent(this, imm) && UncachedInputMethodManagerUtils.isThisImeEnabled(this, imm)
         val target = if (!ready) SettingsActivity::class.java // shows the welcome wizard
-        else when (prefs().getInt(CrossScreen.LAST_TAB, 1)) {
-            0 -> CrossFilesActivity::class.java
-            2 -> CrossDevicesActivity::class.java
-            3 -> CrossKeyboardSettingsActivity::class.java
-            else -> CrossSyncActivity::class.java
+        else when (prefs().getInt(CrossScreen.LAST_TAB, 0)) {
+            1 -> CrossDevicesActivity::class.java
+            2 -> CrossKeyboardSettingsActivity::class.java
+            3 -> CrossSyncActivity::class.java
+            else -> CrossFilesActivity::class.java
         }
         startActivity(Intent(this, target))
         finish()

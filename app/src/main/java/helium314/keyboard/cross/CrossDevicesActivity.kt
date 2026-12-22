@@ -29,7 +29,7 @@ import helium314.keyboard.latin.utils.prefs
 /** Devices tab: pairing (6-digit code + QR + join) and saved devices. */
 class CrossDevicesActivity : CrossScreen() {
     override val heading = "Devices"
-    override val tab get() = 2
+    override val tab get() = 1
     private val handler = Handler(Looper.getMainLooper())
     private var codeBoxes: DigitBoxes? = null
     private var devicesBox: LinearLayout? = null
@@ -258,17 +258,15 @@ class CrossDevicesActivity : CrossScreen() {
             .show()
     }
 
-    /** Pairing-related actions only (clipboard actions live on Clipboard sync tab). */
+    /** Pairing-related actions only (clipboard actions live on Settings tab). */
     private fun menu(anchor: View) {
         PopupMenu(this, anchor).apply {
             menu.add(0, 1, 0, "Troubleshoot / Connect via IP")
-            menu.add(0, 2, 1, "New pairing code")
-            menu.add(0, 3, 2, "Forget all devices")
+            menu.add(0, 2, 1, "Forget all devices")
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     1 -> showTroubleshootDialog()
-                    2 -> { CrossSync.startPairing(this@CrossDevicesActivity) { if (resumed && !isFinishing) rebuild() }; rebuild() }
-                    3 -> AlertDialog.Builder(this@CrossDevicesActivity).setTitle("Forget all saved devices?")
+                    2 -> AlertDialog.Builder(this@CrossDevicesActivity).setTitle("Forget all saved devices?")
                         .setPositiveButton("Forget") { _, _ ->
                             CrossSync.saved(this@CrossDevicesActivity).forEach { d -> CrossSync.forget(this@CrossDevicesActivity, d) }
                             rebuild()
@@ -317,6 +315,7 @@ class CrossDevicesActivity : CrossScreen() {
 
     private fun showDeviceMenu(anchor: View, device: CrossSync.Saved, isOn: Boolean) {
         val autoSave = CrossSync.isAutoSave(this, device.id, device.ip)
+        val clipSync = CrossSync.isClipSyncEnabled(this, device.id, device.ip)
         val isDefault = CrossSync.defaultDeviceId(this) == device.id
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -361,6 +360,12 @@ class CrossDevicesActivity : CrossScreen() {
         addDivider()
         addToggleRow("Auto-save", autoSave) { on ->
             CrossSync.setAutoSave(this, device, on)
+            fillDevices()
+        }
+        addDivider()
+        addToggleRow("Clipboard sync", clipSync) { on ->
+            CrossSync.setClipSyncEnabled(this, device, on)
+            toast(if (on) "Clipboard sync on for ${device.name}" else "Clipboard sync off for ${device.name}")
             fillDevices()
         }
         addDivider()

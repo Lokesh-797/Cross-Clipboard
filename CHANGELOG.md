@@ -2,6 +2,18 @@
 
 ## 2026-12-22
 
+### Added / Fixed (Android Settings tab, per-device Clipboard sync toggle, Devices menu cleanup & File Transfer note)
+- **Android Settings tab (4th) replacing Clipboard sync tab** ([CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt), [CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt), [CrossHomeActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossHomeActivity.kt), [CrossKeyboardSettingsActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossKeyboardSettingsActivity.kt)):
+  - Reordered Android bottom navigation to: **File transfer**, **Devices**, **Keyboard**, **Settings**.
+  - Removed refresh, help, and 3-dot buttons from the **Settings** header.
+  - **Clipboard Sync** card keeps the main toggle; tapping `"Clipboard Sync"` expands/collapses **Sync Text & Links** and **Auto-Sync Screenshots** (only when Clipboard Sync is ON).
+  - **Clipboard Tools** card expands/collapses on tap; when Clipboard Sync is OFF, items copy locally only and do not send.
+  - Added **Keep in recents** toggle (`PREF_KEEP_IN_RECENTS` applied via `ActivityManager.appTasks.setExcludeFromRecents()`).
+  - Moved **Diagnostics & Backup** from Keyboard settings to **Settings**.
+- **Per-device `Clipboard sync` toggle (Android + Windows)** ([SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java), [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt), [CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt), [windows/crossclip.py](windows/crossclip.py)): Added a **Clipboard sync** toggle in each saved device's `⋮` menu (defaults to **OFF** after pairing). When ON, that device syncs text/links and screenshots according to the main Clipboard Sync settings.
+- **Removed duplicate `New pairing code` from Devices `⋮` menu (Android + Windows)** ([CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt), [windows/crossclip.py](windows/crossclip.py)): Kept only the button directly under the pairing code.
+- **Updated File Transfer footer & empty-state notes (Android)** ([CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt)): Updated text to reference **Devices**, **Settings**, and per-device **Auto-save**.
+
 ### Added / Fixed (Backspace suggestions fix, larger 3-dot icons & new Devices tab on Android + Windows)
 - **Suggestions stay active after Backspace** ([InputLogic.java](app/src/main/java/helium314/keyboard/latin/inputlogic/InputLogic.java)): Removed the early `if (true)` neutral-strip return in `restartSuggestionsAfterDelete()` so deleting a wrong letter restarts suggestions for the remaining word immediately instead of silencing suggestions until the next Space.
 - **Even larger 3-dot (`⋮`) icons on Android** ([CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt), [CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt)): Increased Saved Devices `⋮` icon from `30 dp` → `36 dp` and Transfer History row `⋮` icons from `28 dp` → `34 dp`.

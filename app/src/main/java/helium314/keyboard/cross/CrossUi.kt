@@ -45,7 +45,7 @@ abstract class CrossScreen : Activity() {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
             background = when {
-                tab == 3 -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                tab == 2 -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     intArrayOf(0xFF04060D.toInt(), 0xFF070C1F.toInt(), 0xFF050812.toInt()))
                 glass -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     intArrayOf(0xFF070B16.toInt(), 0xFF0B1330.toInt(), 0xFF0A0E1E.toInt()))
@@ -58,20 +58,30 @@ abstract class CrossScreen : Activity() {
         rebuild()
     }
 
-    /** 0 File transfer, 1 Clipboard sync, 2 Devices, 3 Keyboard settings; -1 for the plain sub screens. */
+    /** 0 File transfer, 1 Devices, 2 Keyboard settings, 3 Settings; -1 for the plain sub screens. */
     protected open val tab: Int get() = -1
     protected val glass: Boolean get() = tab >= 0
     /** Header of a tab screen; the default is just the title. */
     protected open fun tabHeader(): View? = null
 
+    protected fun applyRecentsPreference() {
+        if (android.os.Build.VERSION.SDK_INT >= 21) {
+            val keep = prefs().getBoolean(CrossSync.PREF_KEEP_IN_RECENTS, true)
+            val am = getSystemService(android.app.ActivityManager::class.java) ?: return
+            try {
+                am.appTasks.forEach { it.setExcludeFromRecents(!keep) }
+            } catch (_: Exception) { }
+        }
+    }
+
     private fun bottomBar(): View {
         val tabs = listOf(
             Triple("File transfer", helium314.keyboard.latin.R.drawable.ic_cross_transfer, CrossFilesActivity::class.java),
-            Triple("Clipboard sync", helium314.keyboard.latin.R.drawable.ic_cross_clipboard, CrossSyncActivity::class.java),
             Triple("Devices", helium314.keyboard.latin.R.drawable.ic_cross_phone, CrossDevicesActivity::class.java),
-            Triple("Keyboard", helium314.keyboard.latin.R.drawable.ic_cross_keyboard, CrossKeyboardSettingsActivity::class.java))
+            Triple("Keyboard", helium314.keyboard.latin.R.drawable.ic_cross_keyboard, CrossKeyboardSettingsActivity::class.java),
+            Triple("Settings", helium314.keyboard.latin.R.drawable.ic_cross_settings, CrossSyncActivity::class.java))
         val bar = LinearLayout(this).apply {
-            setBackgroundColor(if (tab == 3) 0xFF060912.toInt() else 0xFF0A101F.toInt())
+            setBackgroundColor(if (tab == 2) 0xFF060912.toInt() else 0xFF0A101F.toInt())
             setPadding(dp(4), dp(6), dp(4), dp(8))
         }
         tabs.forEachIndexed { index, (name, iconRes, target) ->
