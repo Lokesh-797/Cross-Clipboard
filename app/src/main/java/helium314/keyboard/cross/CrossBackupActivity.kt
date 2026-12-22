@@ -9,124 +9,225 @@ import android.view.Gravity
 import android.view.View
 import android.widget.LinearLayout
 import android.widget.Toast
+import androidx.core.content.edit
+import helium314.keyboard.dictionarypack.DictionaryPackConstants
 import helium314.keyboard.keyboard.KeyboardSwitcher
-import helium314.keyboard.latin.BuildConfig
+import helium314.keyboard.keyboard.emoji.SupportedEmojis
+import helium314.keyboard.latin.checkVersionUpgrade
+import helium314.keyboard.latin.common.FileUtils
+import helium314.keyboard.latin.database.Database
+import helium314.keyboard.latin.settings.Settings
+import helium314.keyboard.latin.transferOldPinnedClips
+import helium314.keyboard.latin.utils.DeviceProtectedUtils
+import helium314.keyboard.latin.utils.ExecutorUtils
+import helium314.keyboard.latin.utils.LayoutUtilsCustom
+import helium314.keyboard.latin.utils.SubtypeSettings
 import helium314.keyboard.latin.utils.prefs
-import org.json.JSONArray
-import org.json.JSONObject
+import helium314.keyboard.latin.utils.protectedPrefs
+import helium314.keyboard.settings.preferences.PREFS_FILE_NAME
+import helium314.keyboard.settings.preferences.PROTECTED_PREFS_FILE_NAME
+import helium314.keyboard.settings.preferences.backupFilePatterns
+import helium314.keyboard.settings.preferences.readJsonLinesToSettings
+import helium314.keyboard.settings.preferences.restoreEntryToDir
+import helium314.keyboard.settings.preferences.settingsToJsonStream
+import java.io.File
+import java.io.FileInputStream
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 
-/** Full backup & restore screen for app + keyboard settings (saves via system file wizard; never exports secret keys). */
+/** Full ZIP backup & restore matching HeliBoard's format (clipboard, dicts, layouts, user history, db & preferences; never exports secret keys). */
 class CrossBackupActivity : CrossScreen() {
     override val heading = "Backup & Restore"
     override val tab get() = 3
 
-    private fun isSecretKey(key: String): Boolean =
-        key == "cross_group_key" ||
+    private fun isSecretKey(key: String?): Boolean =
+        key == null ||
+            key == "cross_group_key" ||
             key == "cross_peer_keys" ||
             key == "cross_revoked_ids" ||
             key.startsWith("cross_key_") ||
             key.startsWith("cross_pin_")
 
-    private fun buildFullBackupJson(): String {
-        val prefs = prefs()
-        val root = JSONObject()
-        root.put("format", "crossclip-full-backup-v1")
-        root.put("app_version", BuildConfig.VERSION_NAME)
-        root.put("exported_at", System.currentTimeMillis())
+    private fun exportZip(uri: Uri) {
+        val ctx = this
+        val filesDir = ctx.filesDir ?: return
+        val filesPath = filesDir.path + File.separator
+        val files = filesDir.walk().filter { f ->
+            val path = f.path.replace(filesPath, "")
+            f.isFile && backupFilePatterns.any { path.matches(it) }
+        }.toList()
+        val protectedFilesDir = DeviceProtectedUtils.getFilesDir(ctx)
+        val protectedFilesPath = protectedFilesDir.path + File.separator
+        val protectedFiles = protectedFilesDir.walk().filter { f ->
+            val path = f.path.replace(protectedFilesPath, "")
+            f.isFile && backupFilePatterns.any { path.matches(it) }
+        }.toList()
 
-        // All non-secret preferences (covers Cross Clipboard + full HeliBoard/Keyboard customization!)
-        val allPrefsObj = JSONObject()
-        prefs.all.forEach { (k, v) ->
-            if (isSecretKey(k) || v == null) return@forEach
-            val entry = JSONObject()
-            when (v) {
-                is Boolean -> { entry.put("t", "bool"); entry.put("v", v) }
-                is Int -> { entry.put("t", "int"); entry.put("v", v) }
-                is Long -> { entry.put("t", "long"); entry.put("v", v) }
-                is Float -> { entry.put("t", "float"); entry.put("v", v.toDouble()) }
-                is String -> { entry.put("t", "str"); entry.put("v", v) }
-                is Set<*> -> {
-                    entry.put("t", "set")
-                    val arr = JSONArray()
-                    v.forEach { item -> if (item != null) arr.put(item.toString()) }
-                    entry.put("v", arr)
+        ExecutorUtils.getBackgroundExecutor(ExecutorUtils.KEYBOARD).execute {
+            try {
+                contentResolver.openOutputStream(uri)?.use { os ->
+                    ZipOutputStream(os).use { zip ->
+                        files.forEach { f ->
+                            FileInputStream(f).buffered().use { ins ->
+                                zip.putNextEntry(ZipEntry(f.path.replace(filesPath, "")))
+                                ins.copyTo(zip, 4096)
+                                zip.closeEntry()
+                            }
+                        }
+                        protectedFiles.forEach { f ->
+                            FileInputStream(f).buffered().use { ins ->
+                                zip.putNextEntry(ZipEntry(f.path.replace(protectedFilesDir.path, "unprotected")))
+                                ins.copyTo(zip, 4096)
+                                zip.closeEntry()
+                            }
+                        }
+                        val dbFile = ctx.getDatabasePath(Database.NAME)
+                        if (dbFile.exists()) {
+                            FileInputStream(dbFile).buffered().use { ins ->
+                                zip.putNextEntry(ZipEntry(Database.NAME))
+                                ins.copyTo(zip, 4096)
+                                zip.closeEntry()
+                            }
+                        }
+                        val filteredPrefs = ctx.prefs().all.filterKeys { !isSecretKey(it) }
+                        zip.putNextEntry(ZipEntry(PREFS_FILE_NAME))
+                        settingsToJsonStream(filteredPrefs, zip)
+                        zip.closeEntry()
+                        zip.putNextEntry(ZipEntry(PROTECTED_PREFS_FILE_NAME))
+                        settingsToJsonStream(ctx.protectedPrefs().all, zip)
+                        zip.closeEntry()
+                    }
                 }
-                else -> return@forEach
+                runOnUiThread {
+                    if (!isFinishing) Toast.makeText(this, "Full ZIP backup saved", Toast.LENGTH_LONG).show()
+                }
+            } catch (t: Throwable) {
+                runOnUiThread {
+                    if (!isFinishing) Toast.makeText(this, "Backup failed: ${t.message}", Toast.LENGTH_LONG).show()
+                }
             }
-            allPrefsObj.put(k, entry)
         }
-        root.put("prefs", allPrefsObj)
-
-        // Saved devices per-device flags (non-secret)
-        val devices = JSONArray()
-        CrossSync.saved(this).forEach { d ->
-            devices.put(JSONObject().apply {
-                put("id", d.id)
-                put("name", d.name)
-                put("ip", d.ip)
-                put("auto_save", CrossSync.isAutoSave(this@CrossBackupActivity, d.id, d.ip))
-                put("clip_sync", CrossSync.isClipSyncEnabled(this@CrossBackupActivity, d.id, d.ip))
-            })
-        }
-        root.put("devices", devices)
-        return root.toString(2)
     }
 
-    private fun restoreFromJson(raw: String): Boolean {
-        return try {
-            val root = JSONObject(raw)
-            val fmt = root.optString("format")
-            if (fmt != "crossclip-full-backup-v1" && fmt != "crossclip-backup-v1" && fmt != "crossclip-backup-v2") return false
-            val ed = prefs().edit()
-            if (fmt == "crossclip-full-backup-v1") {
-                val allPrefs = root.optJSONObject("prefs") ?: return false
-                val keys = allPrefs.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    if (isSecretKey(k)) continue
-                    val entry = allPrefs.optJSONObject(k) ?: continue
-                    when (entry.optString("t")) {
-                        "bool" -> ed.putBoolean(k, entry.optBoolean("v"))
-                        "int" -> ed.putInt(k, entry.optInt("v"))
-                        "long" -> ed.putLong(k, entry.optLong("v"))
-                        "float" -> ed.putFloat(k, entry.optDouble("v").toFloat())
-                        "str" -> ed.putString(k, entry.optString("v"))
-                        "set" -> {
-                            val arr = entry.optJSONArray("v") ?: JSONArray()
-                            val set = LinkedHashSet<String>()
-                            for (i in 0 until arr.length()) set.add(arr.optString(i))
-                            ed.putStringSet(k, set)
+    private fun restoreZip(uri: Uri) {
+        val ctx = this
+        ExecutorUtils.getBackgroundExecutor(ExecutorUtils.KEYBOARD).execute {
+            val restoredDb = ctx.getDatabasePath(Database.NAME + "_restored")
+            val oldPrefs = ctx.prefs().all.toMap()
+            val secretSnapshot = oldPrefs.filterKeys { isSecretKey(it) }
+            val filesDir = ctx.filesDir!!
+            val protectedFilesDir = DeviceProtectedUtils.getFilesDir(ctx)
+            val filesDirBackup = File(filesDir.absolutePath + "_bak")
+            val protectedDirBackup = File(protectedFilesDir.absolutePath + "_bak")
+            filesDirBackup.deleteRecursively()
+            protectedDirBackup.deleteRecursively()
+            filesDir.renameTo(filesDirBackup)
+            protectedFilesDir.renameTo(protectedDirBackup)
+            try {
+                var anyMatch = false
+                contentResolver.openInputStream(uri)?.use { ins ->
+                    ZipInputStream(ins).use { zip ->
+                        var entry: ZipEntry? = zip.nextEntry
+                        LayoutUtilsCustom.onLayoutFileChanged()
+                        Settings.getInstance().stopListener()
+                        while (entry != null) {
+                            when {
+                                entry.name.startsWith("unprotected${File.separator}") -> {
+                                    val adj = entry.name.substringAfter("unprotected${File.separator}")
+                                    if (backupFilePatterns.any { adj.matches(it) }) {
+                                        restoreEntryToDir(zip, protectedFilesDir, adj)
+                                    }
+                                    anyMatch = true
+                                }
+                                backupFilePatterns.any { entry.name.matches(it) } -> {
+                                    restoreEntryToDir(zip, filesDir, entry.name)
+                                    anyMatch = true
+                                }
+                                entry.name == Database.NAME -> {
+                                    FileUtils.copyStreamToNewFile(zip, restoredDb)
+                                    anyMatch = true
+                                }
+                                entry.name == PREFS_FILE_NAME -> {
+                                    val lines = String(zip.readBytes()).split("\n")
+                                    val prefs = ctx.prefs()
+                                    prefs.edit { clear() }
+                                    readJsonLinesToSettings(lines, prefs)
+                                    // Preserve device pairing encryption keys across restores
+                                    prefs.edit {
+                                        secretSnapshot.forEach { (k, v) ->
+                                            when (v) {
+                                                is String -> putString(k, v)
+                                                is Int -> putInt(k, v)
+                                                is Long -> putLong(k, v)
+                                                is Float -> putFloat(k, v)
+                                                is Boolean -> putBoolean(k, v)
+                                                is Set<*> -> putStringSet(k, v.filterIsInstance<String>().toSet())
+                                            }
+                                        }
+                                    }
+                                    anyMatch = true
+                                }
+                                entry.name == PROTECTED_PREFS_FILE_NAME -> {
+                                    val lines = String(zip.readBytes()).split("\n")
+                                    val p = ctx.protectedPrefs()
+                                    p.edit { clear() }
+                                    readJsonLinesToSettings(lines, p)
+                                    anyMatch = true
+                                }
+                            }
+                            zip.closeEntry()
+                            entry = zip.nextEntry
                         }
                     }
                 }
-                ed.apply()
-            } else {
-                if (root.has("sync_text")) ed.putBoolean(CrossSync.PREF_SYNC_TEXT, root.getBoolean("sync_text"))
-                if (root.has("hosts")) ed.putString(CrossSync.PREF_HOSTS, root.getString("hosts"))
-                ed.apply()
-                root.optJSONArray("snippets")?.let { arr ->
-                    val list = mutableListOf<String>()
-                    for (i in 0 until arr.length()) arr.optString(i).takeIf { it.isNotBlank() }?.let { list.add(it) }
-                    CrossSync.saveSnippets(this, list)
-                }
-            }
-            root.optJSONArray("devices")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val d = arr.optJSONObject(i) ?: continue
-                    val id = d.optString("id")
-                    val ip = d.optString("ip")
-                    if (id.isNotEmpty() || ip.isNotEmpty()) {
-                        val s = CrossSync.Saved(id, d.optString("name", "Device"), ip)
-                        if (d.has("auto_save")) CrossSync.setAutoSave(this, s, d.optBoolean("auto_save", false))
-                        if (d.has("clip_sync")) CrossSync.setClipSyncEnabled(this, s, d.optBoolean("clip_sync", false), notifyPeer = false)
+                if (!anyMatch) throw Exception("No valid backup entries found in ZIP")
+                if (restoredDb.exists()) Database.copyFromDb(restoredDb, ctx)
+                filesDirBackup.deleteRecursively()
+                protectedDirBackup.deleteRecursively()
+                checkVersionUpgrade(ctx)
+                transferOldPinnedClips(ctx)
+                Settings.getInstance().startListener()
+                SubtypeSettings.reloadEnabledSubtypes(ctx)
+                sendBroadcast(Intent(DictionaryPackConstants.NEW_DICTIONARY_INTENT_ACTION))
+                LayoutUtilsCustom.onLayoutFileChanged()
+                LayoutUtilsCustom.removeMissingLayouts(ctx)
+                SupportedEmojis.load(ctx)
+                CrossPrefs.load(ctx)
+                CrossSync.syncAllowedClipIdsToCore(ctx)
+                KeyboardSwitcher.getInstance().setThemeNeedsReload()
+                runOnUiThread {
+                    if (!isFinishing) {
+                        Toast.makeText(this, "Full backup restored", Toast.LENGTH_LONG).show()
+                        rebuild()
                     }
                 }
+            } catch (t: Throwable) {
+                filesDir.deleteRecursively()
+                filesDirBackup.renameTo(filesDir)
+                protectedFilesDir.deleteRecursively()
+                protectedDirBackup.renameTo(protectedFilesDir)
+                ctx.prefs().edit {
+                    clear()
+                    oldPrefs.forEach { (k, v) ->
+                        when (v) {
+                            is String -> putString(k, v)
+                            is Int -> putInt(k, v)
+                            is Long -> putLong(k, v)
+                            is Float -> putFloat(k, v)
+                            is Boolean -> putBoolean(k, v)
+                            is Set<*> -> putStringSet(k, v.filterIsInstance<String>().toSet())
+                        }
+                    }
+                }
+                Settings.getInstance().startListener()
+                runOnUiThread {
+                    if (!isFinishing) Toast.makeText(this, "Restore failed: ${t.message}", Toast.LENGTH_LONG).show()
+                }
             }
-            CrossSync.syncAllowedClipIdsToCore(this)
-            try { KeyboardSwitcher.getInstance().setThemeNeedsReload() } catch (_: Exception) { }
-            true
-        } catch (_: Exception) {
-            false
         }
     }
 
@@ -134,29 +235,8 @@ class CrossBackupActivity : CrossScreen() {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode != Activity.RESULT_OK) return
         val uri: Uri = data?.data ?: return
-        if (requestCode == 41) {
-            try {
-                contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(buildFullBackupJson().toByteArray(Charsets.UTF_8))
-                }
-                Toast.makeText(this, "Full backup saved", Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                Toast.makeText(this, "Could not save backup: ${e.message}", Toast.LENGTH_LONG).show()
-            }
-        } else if (requestCode == 42) {
-            try {
-                val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-                val ok = restoreFromJson(raw)
-                Toast.makeText(
-                    this,
-                    if (ok) "Backup restored — reopen keyboard to apply all changes" else "Invalid backup file",
-                    Toast.LENGTH_LONG
-                ).show()
-                if (ok) rebuild()
-            } catch (e: Exception) {
-                Toast.makeText(this, "Could not read backup: ${e.message}", Toast.LENGTH_LONG).show()
-            }
-        }
+        if (requestCode == 41) exportZip(uri)
+        else if (requestCode == 42) restoreZip(uri)
     }
 
     override fun tabHeader(): View = LinearLayout(this).apply {
@@ -167,16 +247,22 @@ class CrossBackupActivity : CrossScreen() {
 
     override fun content() {
         card {
-            addView(label("Full Backup", 18f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+            addView(label("Full Backup (ZIP)", 18f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
             addSpaced(label(
-                "Saves all Cross Clipboard settings, snippets, history, per-device preferences, and full keyboard customization (themes, layouts, preferences, toolbar & typing settings) into a JSON file using the file picker.\n\nEncryption keys are never included.",
-                13f, SECONDARY
+                "Saves everything into a single ZIP file using the file picker:\n" +
+                    "• App & keyboard preferences (preferences.json, protected_preferences.json)\n" +
+                    "• Pinned clipboard items & images (clipboard/)\n" +
+                    "• Dictionaries & typing history (dicts/, UserHistoryDictionary.*)\n" +
+                    "• Custom layouts, fonts, backgrounds & database (unprotected/, heliboard.db)\n\n" +
+                    "Device encryption keys are never exported and stay preserved during restore.",
+                12.5f, SECONDARY
             ), 8)
-            addSpaced(fancyButton("Export Backup File") {
+            addSpaced(fancyButton("Export Backup ZIP") {
+                val date = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Calendar.getInstance().time)
                 val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/json"
-                    putExtra(Intent.EXTRA_TITLE, "cross-clipboard-full-backup.json")
+                    type = "application/zip"
+                    putExtra(Intent.EXTRA_TITLE, "Cross_Keyboard_backup_$date.zip")
                 }
                 @Suppress("DEPRECATION")
                 startActivityForResult(intent, 41)
@@ -184,16 +270,16 @@ class CrossBackupActivity : CrossScreen() {
         }
 
         card {
-            addView(label("Restore Backup", 18f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+            addView(label("Restore Backup (ZIP)", 18f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
             addSpaced(label(
-                "Pick a previously saved backup JSON file to restore all app and keyboard settings.",
-                13f, SECONDARY
+                "Select a previously exported ZIP backup to restore all app and keyboard settings, layouts, dictionaries, and clipboard data.",
+                12.5f, SECONDARY
             ), 8)
-            addSpaced(fancyButton("Import Backup File") {
+            addSpaced(fancyButton("Import Backup ZIP") {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = "*/*"
-                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain"))
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/octet-stream"))
                 }
                 @Suppress("DEPRECATION")
                 startActivityForResult(intent, 42)

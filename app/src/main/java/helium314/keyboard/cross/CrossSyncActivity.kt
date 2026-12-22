@@ -475,5 +475,20 @@ class CrossSyncActivity : CrossScreen() {
             addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
             addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
         }, 12)
+
+        // 6. About (moved from Keyboard settings)
+        list.addSpaced(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = glassDrawable(20)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            isClickable = true
+            setOnClickListener { startActivity(Intent(this@CrossSyncActivity, CrossAboutActivity::class.java)) }
+            addView(iconTile(R.drawable.ic_settings_about, size = 42, round = false))
+            val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
+            txt.addView(label("About", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+            txt.addView(label("Version, privacy and source code", 12.5f, SECONDARY))
+            addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
+        }, 12)
     }
 }

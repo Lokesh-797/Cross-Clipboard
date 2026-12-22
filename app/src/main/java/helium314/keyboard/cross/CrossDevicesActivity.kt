@@ -456,8 +456,25 @@ class CrossDevicesActivity : CrossScreen() {
                 toast("Code copied")
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4) })
             addSpaced(buttons, 10)
-            addSpaced(smallButton("Show QR code", textSizeSp = 11.5f, padH = 8) { showQrDialog(pin) }, 6)
-            addSpaced(label("Enter this code or scan QR to link securely (SPAKE2). Works only while open.", 11.5f, SECONDARY), 8)
+            val qrTile = android.widget.FrameLayout(context).apply {
+                background = glassDrawable(12, 0xFF0A1633.toInt(), 0xFF2D5190.toInt())
+                isClickable = true
+                setOnClickListener { showQrDialog(pin) }
+                val dummyBmp = QrCode.bitmap("crossclip://preview/$pin", dp(96))
+                if (dummyBmp != null) {
+                    addView(android.widget.ImageView(context).apply {
+                        setImageBitmap(dummyBmp)
+                        scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                        alpha = 0.20f
+                    }, android.widget.FrameLayout.LayoutParams(-1, -1))
+                }
+                addView(label("Show QR", 13f, TEXT).apply {
+                    setTypeface(typeface, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    setBackgroundColor(0x55081228)
+                }, android.widget.FrameLayout.LayoutParams(-1, -1))
+            }
+            addView(qrTile, LinearLayout.LayoutParams(-1, dp(78)).apply { topMargin = dp(10) })
         }
         val joinCard = makeCard().apply {
             val head = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }

@@ -57,24 +57,59 @@ class CrossEditorActivity : CrossScreen() {
     private fun open(target: String) = startActivity(Intent(this, CrossEditorActivity::class.java).putExtra(SCREEN, target))
 
     private fun menu() {
+        var testField: EditText? = null
         card("Edit on the keyboard") {
             toggle("Editor mode", CrossPrefs.editMode) {
                 CrossPrefs.setEditMode(this@CrossEditorActivity, it)
-                if (!it) CrossEdit.close()
+                if (it) {
+                    testField?.let { et ->
+                        et.requestFocus()
+                        et.postDelayed({
+                            val imm = getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                            imm?.showSoftInput(et, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
+                        }, 150)
+                    }
+                } else {
+                    CrossEdit.close()
+                }
             }
             note("While this is on, tapping any key of the real keyboard opens a small editor above the keyboard instead of typing. " +
                     "Size, gap, colours and what the key types can be changed there and you see the result at once. Turn it off here or with Done.")
+            val tf = field("Tap here to preview / edit the keyboard", "")
+            testField = tf
         }
-        card("Keys") {
-            entry("ABC keys", "Letters and number row") { open(ABC) }
-            entry("Function keys", "Shift, delete, language, D-pad, comma, space") { open(FUNCTION) }
-            entry("Action key", "Enter / search / send") { open(ACTION) }
-            entry("Numpad", "Keys, colours and height") { open(NUMPAD) }
-            entry("Symbol screens", "2 to 4 screens, any symbol on any key") { open(SYMBOLS) }
-        }
-        card("Look and typing") {
-            entry("Size and theme", "Height, corner shape, main colours") { open(SIZE) }
-            entry("Typing memory", "Words learned from your typing") { open(MEMORY) }
+        card("Reset") {
+            note("Restore all keyboard colors, key sizes, gaps, custom mappings, extra keys, numpad scale, and symbol screens back to default.")
+            button("Reset keyboard") {
+                AlertDialog.Builder(this@CrossEditorActivity)
+                    .setTitle("Reset keyboard?")
+                    .setMessage("All custom colors, sizes, gaps, key mappings, and symbol edits will be reset to defaults.")
+                    .setPositiveButton("Reset") { _, _ ->
+                        val ed = prefs().edit()
+                        ed.remove(CrossPrefs.COLOR_LETTERS)
+                            .remove(CrossPrefs.COLOR_FUNCTIONAL)
+                            .remove(CrossPrefs.COLOR_NUMBERS)
+                            .remove(CrossPrefs.COLOR_TEXT)
+                            .remove(CrossPrefs.COLOR_ACTION)
+                            .remove(CrossPrefs.KEY_MAP)
+                            .remove(CrossPrefs.KEY_EXTRAS)
+                            .remove(CrossPrefs.KEY_SIZES)
+                            .remove(CrossPrefs.GAP_H)
+                            .remove(CrossPrefs.GAP_V)
+                            .remove(CrossPrefs.KEY_COLORS)
+                            .remove(CrossPrefs.RADIUS)
+                            .remove(CrossPrefs.NUMPAD_SCALE)
+                            .remove(CrossPrefs.PAGE_COUNT)
+                            .remove(CrossPrefs.EDIT_MODE)
+                        for (i in 0 until CrossPrefs.MAX_PAGES) ed.remove(CrossPrefs.PAGE_PREFIX + i)
+                        ed.apply()
+                        CrossEdit.close()
+                        Toast.makeText(this@CrossEditorActivity, "Keyboard reset to default", Toast.LENGTH_SHORT).show()
+                        changed()
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
         }
     }
 

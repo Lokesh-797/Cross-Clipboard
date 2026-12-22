@@ -3121,12 +3121,13 @@ def make_widgets(tk, ttk, scale=1.0):
                 x += size + gap
 
     class Page(tk.Canvas):
-        """A page on a smooth midnight navy gradient. Content (.body) fits the window."""
-        def __init__(self, parent, maxw=1080):
-            tk.Canvas.__init__(self, parent, bg=BG1, highlightthickness=0, bd=0)
+        """A page on a smooth midnight navy gradient (or solid_bg). Content (.body) fits the window."""
+        def __init__(self, parent, maxw=1080, solid_bg=None):
+            tk.Canvas.__init__(self, parent, bg=solid_bg or BG1, highlightthickness=0, bd=0)
             self.maxw = sc(maxw)
+            self.solid_bg = solid_bg
             self.size, self.resized = (0, 0), None
-            self.body = tk.Frame(self, bg=BG)
+            self.body = tk.Frame(self, bg=solid_bg or BG)
             self.win = self.create_window(0, 0, window=self.body, anchor="n")
             self.bg_item = None
             self._bg_img = None
@@ -3138,7 +3139,7 @@ def make_widgets(tk, ttk, scale=1.0):
             pad_x, pad_y = sc(20), sc(10)
             w = min(max(pw - pad_x * 2, sc(240)), self.maxw)
             h = max(ph - pad_y * 2, sc(120))
-            if (pw, ph) != self._bg_wh:
+            if not self.solid_bg and (pw, ph) != self._bg_wh:
                 self._bg_wh = (pw, ph)
                 self._bg_img = ImageTk.PhotoImage(_vgrad_rgb(pw, ph, BG1, BG2, c_mid="#091532"))
                 if self.bg_item is None:
@@ -4715,9 +4716,9 @@ def main():
     holder.rowconfigure(0, weight=1)
     holder.columnconfigure(0, weight=1)
     pages = {
-        "files": W.Page(holder),
-        "devices": W.Page(holder),
-        "settings": W.Page(holder, maxw=9999),
+        "files": W.Page(holder, maxw=9999),
+        "devices": W.Page(holder, maxw=9999),
+        "settings": W.Page(holder, maxw=9999, solid_bg="#040814"),
     }
     for page in pages.values():
         page.grid(row=0, column=0, sticky="nsew")
@@ -4748,8 +4749,8 @@ def main():
 
     # ---------------------------------------------------------- page 1: File transfer (two columns when wide)
     b = pages["files"].body
-    b.columnconfigure(0, weight=1, uniform="fc")
-    b.columnconfigure(1, weight=1, uniform="fc")
+    b.columnconfigure(0, weight=0, minsize=S(420))
+    b.columnconfigure(1, weight=1)
     b.rowconfigure(0, weight=0)
     b.rowconfigure(1, weight=1)
     # Compact top bar with fixed "Save location" pill on the upper-right corner (matching Android)
@@ -5090,8 +5091,8 @@ def main():
 
     # ---------------------------------------------------------- page 2: Devices (pairing + saved devices)
     bd = pages["devices"].body
-    bd.columnconfigure(0, weight=10, uniform="dc")
-    bd.columnconfigure(1, weight=11, uniform="dc")
+    bd.columnconfigure(0, weight=0, minsize=S(420))
+    bd.columnconfigure(1, weight=1)
     bd.rowconfigure(1, weight=1)
 
     def show_devices_help():
@@ -5173,9 +5174,7 @@ def main():
     pair_head.pack(fill="x")
     lab(pair_head, "Your Pairing Code", 11, "#4de0ff", True, bg=CARD).pack(side="left")
     W.icon_widget(pair_head, "link", size=18, color="#4de0ff", bg=CARD).pack(side="right")
-    pin_box = W.Card(pair_card.body, pad=6, fill="#0b1d42", outline="#34b3f0", radius=14)
-    pin_box.pack(fill="x", pady=S(10))
-    tk.Label(pin_box.body, textvariable=pin_var, font=("Consolas", 23, "bold"), bg="#0b1d42", fg="#52e2ff").pack(fill="x")
+
     def show_qr_dialog():
         pin = state["pin"]
         if len(pin) != 6:
@@ -5206,15 +5205,39 @@ def main():
         ry = root.winfo_y() + (root.winfo_height() - dh) // 2
         dlg.geometry(f"{dw}x{dh}+{max(0, rx)}+{max(0, ry)}")
 
-    pin_btns = tk.Frame(pair_card.body, bg=CARD)
+    pair_body_grid = tk.Frame(pair_card.body, bg=CARD)
+    pair_body_grid.pack(fill="x", pady=(S(10), 0))
+    pair_body_grid.columnconfigure(0, weight=1)
+    pair_body_grid.columnconfigure(1, weight=0)
+
+    pair_left = tk.Frame(pair_body_grid, bg=CARD)
+    pair_left.grid(row=0, column=0, sticky="nsew", padx=(0, S(10)))
+    pin_box = W.Card(pair_left, pad=6, fill="#0b1d42", outline="#34b3f0", radius=14)
+    pin_box.pack(fill="x", pady=(0, S(8)))
+    tk.Label(pin_box.body, textvariable=pin_var, font=("Consolas", 22, "bold"), bg="#0b1d42", fg="#52e2ff").pack(fill="x")
+    pin_btns = tk.Frame(pair_left, bg=CARD)
     pin_btns.pack(fill="x")
     pin_btns.columnconfigure(0, weight=1, uniform="q")
     pin_btns.columnconfigure(1, weight=1, uniform="q")
-    pin_btns.columnconfigure(2, weight=1, uniform="q")
     W.Btn(pin_btns, "New code", new_pairing, kind="ghost", height=34, size=9, radius=17, icon="refresh").grid(row=0, column=0, sticky="ew", padx=(0, S(3)))
-    W.Btn(pin_btns, "Copy", copy_pin, kind="ghost", height=34, size=9, radius=17, icon="copy").grid(row=0, column=1, sticky="ew", padx=S(3))
-    W.Btn(pin_btns, "QR Code", show_qr_dialog, kind="ghost", height=34, size=9, radius=17).grid(row=0, column=2, sticky="ew", padx=(S(3), 0))
-    lab(pair_card.body, "Enter this code or scan QR to link securely (SPAKE2).", 8, DIM, bg=CARD, wraplength=S(300)).pack(fill="x", pady=(S(8), 0))
+    W.Btn(pin_btns, "Copy", copy_pin, kind="ghost", height=34, size=9, radius=17, icon="copy").grid(row=0, column=1, sticky="ew", padx=(S(3), 0))
+
+    # Tall right QR preview tile with faint dummy QR pattern + centered "Show QR" label
+    qr_size = S(96)
+    qr_cv = tk.Canvas(pair_body_grid, width=qr_size, height=qr_size, bg="#0a1633",
+                      highlightthickness=1, highlightbackground="#2d5190", bd=0, cursor="hand2")
+    qr_cv.grid(row=0, column=1, sticky="ns")
+    _dummy_qr = qr_image("crossclip://preview/show-qr", qr_size)
+    if _dummy_qr is not None:
+        from PIL import Image as _QImg, ImageTk as _QITk
+        _bg_rgba = _dummy_qr.convert("RGBA")
+        # Dim the dummy QR pattern over dark navy so "Show QR" text pops cleanly
+        _tint = _QImg.new("RGBA", _bg_rgba.size, (10, 22, 51, 200))
+        _blended = _QImg.alpha_composite(_bg_rgba, _tint)
+        qr_cv._img = _QITk.PhotoImage(_blended)
+        qr_cv.create_image(qr_size // 2, qr_size // 2, image=qr_cv._img)
+    qr_cv.create_text(qr_size // 2, qr_size // 2, text="Show QR", fill="#eaf2ff", font=font(9, True))
+    qr_cv.bind("<ButtonRelease-1>", lambda _e: show_qr_dialog())
 
     join_card = W.Card(left_col, pad=14)
     join_card.pack(fill="x")

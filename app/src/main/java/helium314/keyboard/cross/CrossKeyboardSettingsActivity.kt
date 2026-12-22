@@ -131,7 +131,6 @@ class CrossKeyboardSettingsActivity : CrossScreen() {
         section("System")
         group(
             Row("Advanced", "Key hold delay, input features, reset", R.drawable.ic_settings_advanced, SettingsDestination.Advanced),
-            Row("About", "Version, privacy and terms", R.drawable.ic_settings_about, SettingsDestination.About),
         )
     }
 
