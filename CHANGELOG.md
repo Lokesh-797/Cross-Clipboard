@@ -2,6 +2,10 @@
 
 ## 2026-12-22
 
+### Fixed (Android dummy QR fit & tall pairing cards, Windows in-window rounded modal overlays)
+- **Android dummy QR tile fits cleanly without cropping** ([CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt)): Switched `qrTile` image from `CENTER_CROP` (`78 dp`) to `FIT_CENTER` (`148 dp` with `8 dp` padding) so the entire faint QR pattern displays cleanly with centered **Show QR** text and balances both side-by-side pairing cards evenly.
+- **Replaced Windows `overrideredirect` popup dialogs with in-window rounded modal overlays** ([windows/crossclip.py](windows/crossclip.py)): Converted `make_modal()` to a centered rounded dark `W.Card` inside a full-window `#040814` overlay backdrop (no white OS title bar, no `overrideredirect(True)` hiding/freezing issues, no `grab_set()` deadlock; closes via `Close`, `Escape`, or clicking outside).
+
 ### Added / Improved (ZIP full backup, Windows fullscreen expansion, dummy QR tiles, simplified Keyboard editor & About moved to Settings)
 - **Android full ZIP backup & restore** ([BackupRestorePreference.kt](app/src/main/java/helium314/keyboard/settings/preferences/BackupRestorePreference.kt), [CrossBackupActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossBackupActivity.kt)): Upgraded **Backup & Restore** to export/import HeliBoard's complete `.zip` format (`preferences.json`, `protected_preferences.json`, `clipboard/`, `dicts/`, `unprotected/`, `UserHistoryDictionary.*`, `heliboard.db`) via the system file picker, while keeping device encryption keys excluded from export and preserved during restore.
 - **Windows Settings solid dark edges & fullscreen expansion** ([windows/crossclip.py](windows/crossclip.py)): Added `solid_bg="#040814"` to `W.Page` for **Settings** so left/right edges match seamlessly when maximized. Enabled `maxw=9999` on **File transfer** and **Devices** with fixed-weight left control columns so only **Transferring** and **Saved Devices** expand to fill fullscreen width.

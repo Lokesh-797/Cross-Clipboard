@@ -3495,17 +3495,51 @@ def main():
                 pass
 
     def make_modal(parent=root):
-        """Creates a dark borderless rounded popup dialog without OS white title bar or grab deadlock."""
+        """Creates a rock-solid in-window centered dark rounded modal overlay (no OS white title bar, no overrideredirect bugs, no grab deadlock)."""
         close_modal()
-        dlg = tk.Toplevel(parent)
-        active_modal["win"] = dlg
-        dlg.overrideredirect(True)
-        dlg.configure(bg="#2d5190")
-        dlg.transient(parent)
-        dlg.attributes("-topmost", True)
-        dlg.bind("<Escape>", lambda _e: close_modal())
-        dlg.after(30, lambda: _round_window(dlg))
-        return dlg
+        backdrop = tk.Frame(root, bg="#040814")
+        backdrop.place(x=0, y=0, relwidth=1.0, relheight=1.0)
+        backdrop.lift()
+        card_wrap = W.Card(backdrop, pad=4, fill=CARD, outline="#3460a8", radius=18)
+        card_wrap.place(relx=0.5, rely=0.5, anchor="center")
+
+        class _ModalHandle(tk.Frame):
+            def __init__(self, master):
+                tk.Frame.__init__(self, master, bg=CARD)
+                tk.Frame.pack(self, fill="both", expand=True)
+                self._on_close = None
+                self._closed = False
+                self._esc_id = root.bind("<Escape>", lambda _e: self.destroy(), add="+")
+                backdrop.bind("<Button-1>", lambda e: self.destroy() if e.widget is backdrop else None)
+
+            def protocol(self, name, func):
+                if name == "WM_DELETE_WINDOW":
+                    self._on_close = func
+
+            def geometry(self, *_a, **_kw):
+                return ""
+
+            def destroy(self):
+                if self._closed:
+                    return
+                self._closed = True
+                if active_modal.get("win") is self:
+                    active_modal["win"] = None
+                cb = self._on_close
+                self._on_close = None
+                try:
+                    backdrop.destroy()
+                except Exception:
+                    pass
+                if cb:
+                    try:
+                        cb()
+                    except Exception:
+                        pass
+
+        handle = _ModalHandle(card_wrap.body)
+        active_modal["win"] = handle
+        return handle
     root.configure(bg=BG1)
     try:
         from PIL import ImageTk as _ImageTk

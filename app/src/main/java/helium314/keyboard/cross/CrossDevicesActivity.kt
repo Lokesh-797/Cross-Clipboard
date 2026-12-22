@@ -457,24 +457,25 @@ class CrossDevicesActivity : CrossScreen() {
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4) })
             addSpaced(buttons, 10)
             val qrTile = android.widget.FrameLayout(context).apply {
-                background = glassDrawable(12, 0xFF0A1633.toInt(), 0xFF2D5190.toInt())
+                background = glassDrawable(14, 0xFF0A1633.toInt(), 0xFF2D5190.toInt())
                 isClickable = true
                 setOnClickListener { showQrDialog(pin) }
-                val dummyBmp = QrCode.bitmap("crossclip://preview/$pin", dp(96))
+                val dummyBmp = QrCode.bitmap("crossclip://preview/$pin", dp(160))
                 if (dummyBmp != null) {
                     addView(android.widget.ImageView(context).apply {
                         setImageBitmap(dummyBmp)
-                        scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-                        alpha = 0.20f
-                    }, android.widget.FrameLayout.LayoutParams(-1, -1))
+                        scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                        setPadding(dp(8), dp(8), dp(8), dp(8))
+                        alpha = 0.24f
+                    }, android.widget.FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
                 }
-                addView(label("Show QR", 13f, TEXT).apply {
+                addView(label("Show QR", 14f, TEXT).apply {
                     setTypeface(typeface, Typeface.BOLD)
                     gravity = Gravity.CENTER
-                    setBackgroundColor(0x55081228)
+                    setBackgroundColor(0x44081228)
                 }, android.widget.FrameLayout.LayoutParams(-1, -1))
             }
-            addView(qrTile, LinearLayout.LayoutParams(-1, dp(78)).apply { topMargin = dp(10) })
+            addView(qrTile, LinearLayout.LayoutParams(-1, dp(148)).apply { topMargin = dp(10) })
         }
         val joinCard = makeCard().apply {
             val head = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -512,6 +513,7 @@ class CrossDevicesActivity : CrossScreen() {
                     }
                 }
             }, 16)
+            addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
             addSpaced(smallButton("Scan QR code", textSizeSp = 11.5f, padH = 8) { launchQrScanner() }, 8)
         }
         if (sideBySide) {
