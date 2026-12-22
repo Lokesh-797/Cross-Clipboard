@@ -366,6 +366,9 @@ class CrossDevicesActivity : CrossScreen() {
         }
         addDivider()
         addToggleRow("Clipboard sync", clipSync) { on ->
+            if (on && !CrossSync.isKeyboardReady(this@CrossDevicesActivity)) {
+                promptKeyboardSetup("Clipboard sync")
+            }
             CrossSync.setClipSyncEnabled(this, device, on)
             toast(if (on) "Clipboard sync on for ${device.name}" else "Clipboard sync off for ${device.name}")
             fillDevices()

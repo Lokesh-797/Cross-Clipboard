@@ -218,6 +218,8 @@ object CrossSync {
         /** Location of a completed received file for quick Open / Share actions. */
         @Volatile var savedUri: Uri? = null
         @Volatile var savedPath: String? = null
+        /** Original content URI of an outgoing file so failed transfers can be retried. */
+        @Volatile var sourceUri: Uri? = null
         /** Still going to be transferred or being transferred now. */
         val active get() = (state == 0 && !cancelled) || state == 1
     }
@@ -1468,6 +1470,14 @@ object CrossSync {
         }
     }
 
+    fun isKeyboardReady(context: Context): Boolean {
+        return try {
+            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
+            helium314.keyboard.latin.utils.UncachedInputMethodManagerUtils.isThisImeEnabled(context, imm) &&
+                helium314.keyboard.latin.utils.UncachedInputMethodManagerUtils.isThisImeCurrent(context, imm)
+        } catch (_: Exception) { true }
+    }
+
     private fun readItemInfo(app: Context, uri: Uri, relOverride: String? = null): QueueItem {
         var name = uri.lastPathSegment ?: "file"
         var size = -1L
@@ -1481,7 +1491,7 @@ object CrossSync {
             if (size < 0) size = app.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
         } catch (e: Exception) { Log.w(TAG, "cannot read file info", e) }
         val clean = if (!relOverride.isNullOrBlank()) SyncCore.cleanRelPath(relOverride) else SyncCore.cleanName(name)
-        return QueueItem(clean, size.coerceAtLeast(0), true, clean)
+        return QueueItem(clean, size.coerceAtLeast(0), true, clean).also { it.sourceUri = uri }
     }
 
     /** Appends files (optionally with relative folder paths) to the currently running send transfer. */

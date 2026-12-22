@@ -314,6 +314,9 @@ class CrossSyncActivity : CrossScreen() {
             }
             head.addView(titleArea, LinearLayout.LayoutParams(0, -2, 1f))
             head.addView(styledSwitch(syncOn) { on ->
+                if (on && !CrossSync.isKeyboardReady(this@CrossSyncActivity)) {
+                    promptKeyboardSetup("Clipboard Sync")
+                }
                 prefs.edit().putBoolean(CrossSync.PREF_ENABLED, on).apply()
                 requestNetworkPermission()
                 CrossSync.restart(this@CrossSyncActivity)

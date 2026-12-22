@@ -64,6 +64,19 @@ abstract class CrossScreen : Activity() {
     /** Header of a tab screen; the default is just the title. */
     protected open fun tabHeader(): View? = null
 
+    protected fun promptKeyboardSetup(featureName: String, onSkip: (() -> Unit)? = null): Boolean {
+        if (CrossSync.isKeyboardReady(this)) return true
+        AlertDialog.Builder(this)
+            .setTitle("Enable Cross Keyboard?")
+            .setMessage("To use $featureName, Cross Keyboard needs to be enabled and set as your default keyboard.")
+            .setPositiveButton("Set up") { _, _ ->
+                startActivity(Intent(this, helium314.keyboard.settings.SettingsActivity::class.java))
+            }
+            .setNegativeButton("Not now") { _, _ -> onSkip?.invoke() }
+            .show()
+        return false
+    }
+
     protected fun applyRecentsPreference() {
         if (android.os.Build.VERSION.SDK_INT >= 21) {
             val keep = prefs().getBoolean(CrossSync.PREF_KEEP_IN_RECENTS, true)
@@ -92,6 +105,10 @@ abstract class CrossScreen : Activity() {
                 isClickable = true
                 setOnClickListener {
                     if (!chosen) {
+                        if (index == 2 && !CrossSync.isKeyboardReady(this@CrossScreen)) {
+                            promptKeyboardSetup("Keyboard settings")
+                            return@setOnClickListener
+                        }
                         startActivity(Intent(this@CrossScreen, target).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
                         finish()
                         overridePendingTransition(0, 0)

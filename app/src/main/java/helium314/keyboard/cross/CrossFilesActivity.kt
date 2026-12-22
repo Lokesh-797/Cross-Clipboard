@@ -540,7 +540,7 @@ class CrossFilesActivity : CrossScreen() {
                 menu.show()
             }
             top.addView(dots)
-        } else if (row.state == 3 && !row.cancelled && sending && row.item?.uri != null) {
+        } else if (row.state == 3 && !row.cancelled && sending && row.item?.sourceUri != null) {
             val retryBtn = pill("Retry", 0xFF6CB8FF.toInt(), 0x223A82F7, 12f).apply {
                 setPadding(dp(12), dp(5), dp(12), dp(5))
                 background = glassDrawable(12, 0x2A3A82F7, 0xFF5EB8FF.toInt())
@@ -553,7 +553,8 @@ class CrossFilesActivity : CrossScreen() {
                         return@setOnClickListener
                     }
                     val item = row.item
-                    CrossSync.sendFilesWithPaths(this@CrossFilesActivity, target, listOf(item.uri!! to item.relPath)) { msg ->
+                    val srcUri = item.sourceUri ?: return@setOnClickListener
+                    CrossSync.sendFilesWithPaths(this@CrossFilesActivity, target, listOf(srcUri to item.relPath)) { msg ->
                         Toast.makeText(this@CrossFilesActivity, msg, Toast.LENGTH_LONG).show()
                         if (!isFinishing) refresh()
                     }

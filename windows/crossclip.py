@@ -3455,12 +3455,40 @@ def main():
     host_name = socket.gethostname()
     root = tk.Tk()
     dpi = root.winfo_fpixels("1i")
-    ui_scale = max(1.08, min(2.5, (dpi / 96.0) * 1.06))
+    ui_scale = max(1.0, min(2.0, dpi / 96.0))
     W = make_widgets(tk, ttk, ui_scale)
     S = W.sc
     root.title("Cross Clipboard")
-    root.geometry(f"{S(1020)}x{S(710)}")
-    root.minsize(S(800), S(600))
+    _sw, _sh = root.winfo_screenwidth(), root.winfo_screenheight()
+    _rw = min(S(980), max(S(740), int(_sw * 0.88)))
+    _rh = min(S(670), max(S(520), int(_sh * 0.84)))
+    _rx = max(0, (_sw - _rw) // 2)
+    _ry = max(S(8), (_sh - _rh) // 2 - S(12))
+    root.geometry(f"{_rw}x{_rh}+{_rx}+{_ry}")
+    root.minsize(min(S(760), _rw), min(S(540), _rh))
+    def _round_window(win):
+        """Applies native Windows 11 rounded corners (DWMWCP_ROUND) to any Toplevel popup."""
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            win.update_idletasks()
+            hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+            val = ctypes.c_int(2)  # DWMWCP_ROUND
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(val), ctypes.sizeof(val))
+        except Exception:
+            pass
+
+    def make_modal(parent=root):
+        """Creates a dark borderless rounded popup dialog without the white OS title bar."""
+        dlg = tk.Toplevel(parent)
+        dlg.overrideredirect(True)
+        dlg.configure(bg="#2d5190")
+        dlg.transient(parent)
+        dlg.attributes("-topmost", True)
+        dlg.bind("<Escape>", lambda _e: dlg.destroy())
+        dlg.after(10, lambda: _round_window(dlg))
+        return dlg
     root.configure(bg=BG1)
     try:
         from PIL import ImageTk as _ImageTk
@@ -3793,13 +3821,16 @@ def main():
         toast("Code copied")
 
     join_gen = {"n": 0, "done": True}
+    join_err_var = tk.StringVar(value="")
 
     def do_join():
         pin = "".join(c for c in join_var.get() if c.isdigit())
         if len(pin) != 6:
+            join_err_var.set("Enter the 6-digit code first.")
             status.set("Enter the 6 digit code")
             toast("Enter the 6 digit code")
             return
+        join_err_var.set("")
         join_gen["n"] += 1
         join_gen["done"] = False
         gen = join_gen["n"]
@@ -3811,6 +3842,7 @@ def main():
             if g == join_gen["n"] and not join_gen["done"]:
                 join_gen["done"] = True
                 join_var.set("")
+                join_err_var.set("No device responded in 5s. Check code & WiFi.")
                 status.set("Pairing timed out")
                 toast("Pairing timed out — no device responded. Check code & WiFi.")
         root.after(5000, on_timeout)
@@ -4360,6 +4392,7 @@ def main():
         x = min(event.x_root - mw - S(6), sw - mw - S(8))
         y = min(event.y_root - mh // 2, sh - mh - S(8))
         win.geometry(f"+{max(S(8), x)}+{max(S(8), y)}")
+        win.after(10, lambda: _round_window(win))
         win.bind("<FocusOut>", close_menu)
         win.bind("<Escape>", close_menu)
         win.focus_force()
@@ -4582,6 +4615,7 @@ def main():
             ax = min(dd_btn.winfo_rootx(), sw - mw - S(8))
             ay = min(dd_btn.winfo_rooty() + dd_btn.winfo_height() + S(4), sh - mh - S(8))
             win.geometry(f"+{max(S(8), ax)}+{max(S(8), ay)}")
+            win.after(10, lambda: _round_window(win))
             win.bind("<FocusOut>", close_menu)
             win.bind("<Escape>", close_menu)
             win.focus_force()
@@ -4799,14 +4833,10 @@ def main():
 
     # ---------------------------------------------------------- dialog helpers (used by Devices & Settings)
     def show_troubleshoot_dialog():
-        dlg = tk.Toplevel(root)
-        dlg.title("Troubleshoot / Connect via IP")
-        dlg.configure(bg=BG)
-        dlg.transient(root)
+        dlg = make_modal(root)
         dlg.grab_set()
-        dlg.resizable(False, False)
-        body = tk.Frame(dlg, bg=CARD, padx=S(18), pady=S(16), highlightthickness=1, highlightbackground=BORDER)
-        body.pack(fill="both", expand=True, padx=S(12), pady=S(12))
+        body = tk.Frame(dlg, bg=CARD, padx=S(18), pady=S(16))
+        body.pack(fill="both", expand=True, padx=1, pady=1)
         lab(body, "Troubleshoot / Connect via IP", 13, FG, True, bg=CARD).pack(anchor="w")
         lab(body, f"This PC's IP: {my_ip()}", 10, ACCENT, True, bg=CARD).pack(anchor="w", pady=(S(10), S(2)))
         lab(body, "Other device's IP (separate several with spaces)", 8, DIM, bg=CARD).pack(anchor="w", pady=(0, S(4)))
@@ -4854,13 +4884,10 @@ def main():
 
     def show_history_dialog():
         hist = [h for h in config.get("clip_history", []) if isinstance(h, dict) and h.get("t")]
-        dlg = tk.Toplevel(root)
-        dlg.title("Clipboard History")
-        dlg.configure(bg=BG)
-        dlg.transient(root)
+        dlg = make_modal(root)
         dlg.grab_set()
-        body = tk.Frame(dlg, bg=CARD, padx=S(16), pady=S(14), highlightthickness=1, highlightbackground=BORDER)
-        body.pack(fill="both", expand=True, padx=S(10), pady=S(10))
+        body = tk.Frame(dlg, bg=CARD, padx=S(16), pady=S(14))
+        body.pack(fill="both", expand=True, padx=1, pady=1)
         hdr = tk.Frame(body, bg=CARD)
         hdr.pack(fill="x", pady=(0, S(10)))
         lab(hdr, f"Clipboard History ({len(hist)})", 13, FG, True, bg=CARD).pack(side="left")
@@ -4923,13 +4950,10 @@ def main():
         dlg.geometry(f"{dw}x{dh}+{max(0, root.winfo_x() + (root.winfo_width() - dw) // 2)}+{max(0, root.winfo_y() + (root.winfo_height() - dh) // 2)}")
 
     def show_restore_snippets_dialog(parent_dlg, hidden_list):
-        rdlg = tk.Toplevel(parent_dlg)
-        rdlg.title("Restore snippet")
-        rdlg.configure(bg=BG)
-        rdlg.transient(parent_dlg)
+        rdlg = make_modal(parent_dlg)
         rdlg.grab_set()
-        rbody = tk.Frame(rdlg, bg=CARD, padx=S(16), pady=S(14), highlightthickness=1, highlightbackground=BORDER)
-        rbody.pack(fill="both", expand=True, padx=S(10), pady=S(10))
+        rbody = tk.Frame(rdlg, bg=CARD, padx=S(16), pady=S(14))
+        rbody.pack(fill="both", expand=True, padx=1, pady=1)
         lab(rbody, "Select one snippet to restore", 12, FG, True, bg=CARD).pack(anchor="w", pady=(0, S(8)))
         rlb = tk.Listbox(rbody, bg="#0b1d42", fg=FG, selectbackground="#2453a6", selectforeground="#ffffff",
                          relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER,
@@ -4966,13 +4990,10 @@ def main():
         hidden = set(config.get("hidden_snippets", []))
         builtins = [s for s in (DEFAULT_KAOMOJI + DEFAULT_EMOJIS) if s not in hidden]
         combined = [(s, True) for s in custom] + [(s, False) for s in builtins]
-        dlg = tk.Toplevel(root)
-        dlg.title("Emoji, Kaomoji & Snippets")
-        dlg.configure(bg=BG)
-        dlg.transient(root)
+        dlg = make_modal(root)
         dlg.grab_set()
-        body = tk.Frame(dlg, bg=CARD, padx=S(16), pady=S(14), highlightthickness=1, highlightbackground=BORDER)
-        body.pack(fill="both", expand=True, padx=S(10), pady=S(10))
+        body = tk.Frame(dlg, bg=CARD, padx=S(16), pady=S(14))
+        body.pack(fill="both", expand=True, padx=1, pady=1)
         lab(body, "Emoji, Kaomoji & Snippets", 13, FG, True, bg=CARD).pack(anchor="w", pady=(0, S(8)))
         lb = tk.Listbox(body, bg="#0b1d42", fg=FG, selectbackground="#2453a6", selectforeground="#ffffff",
                         relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER,
@@ -5114,6 +5135,7 @@ def main():
         ax = min(anchor.winfo_rootx() + anchor.winfo_width() - mw, sw - mw - S(8))
         ay = min(anchor.winfo_rooty() + anchor.winfo_height() + S(4), sh - mh - S(8))
         win.geometry(f"+{max(S(8), ax)}+{max(S(8), ay)}")
+        win.after(10, lambda: _round_window(win))
         win.bind("<FocusOut>", close_menu)
         win.bind("<Escape>", close_menu)
         win.focus_force()
@@ -5147,14 +5169,10 @@ def main():
         ip = my_ip()
         link = f"crossclip://pair?ip={quote(ip if ip != 'unknown' else '')}&port={PAIR_PORT}&pin={pin}&n={quote(host_name[:20])}"
         img = qr_image(link, S(240))
-        dlg = tk.Toplevel(root)
-        dlg.title("QR Code Pairing")
-        dlg.configure(bg=BG)
-        dlg.transient(root)
+        dlg = make_modal(root)
         dlg.grab_set()
-        dlg.resizable(False, False)
-        body = tk.Frame(dlg, bg=CARD, padx=S(22), pady=S(18), highlightthickness=1, highlightbackground=BORDER)
-        body.pack(fill="both", expand=True, padx=S(12), pady=S(12))
+        body = tk.Frame(dlg, bg=CARD, padx=S(22), pady=S(18))
+        body.pack(fill="both", expand=True, padx=1, pady=1)
         lab(body, "Scan to pair securely (SPAKE2)", 13, FG, True, bg=CARD, anchor="center").pack(fill="x", pady=(0, S(12)))
         if img is not None:
             from PIL import ImageTk as _ImageTk
@@ -5208,6 +5226,8 @@ def main():
     join_entry.bind("<Return>", lambda e: do_join())
     draw_digits()
     W.Btn(join_card.body, "Join Device", do_join, kind="grad", height=38, size=10, radius=19, icon="arrow_right").pack(fill="x", pady=(S(12), 0))
+    tk.Label(join_card.body, textvariable=join_err_var, bg=CARD, fg="#ff6b6b", font=font(8, True),
+             anchor="center", wraplength=S(320)).pack(fill="x", pady=(S(6), 0))
 
     saved_card = W.Card(bd, pad=14, fill_height=True)
     saved_card.grid(row=1, column=1, sticky="nsew", padx=(S(6), 0), pady=S(4))
@@ -5225,40 +5245,49 @@ def main():
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg="#2d5190")
-        body = tk.Frame(win, bg="#122347", padx=S(4), pady=S(4))
+        body = tk.Frame(win, bg="#101d3b", padx=S(6), pady=S(6))
         body.pack(fill="both", expand=True, padx=1, pady=1)
 
-        def add_action_row(label_text, action, danger=False, toggle_val=None):
-            iw, ih = S(186), S(32)
-            row = tk.Frame(body, bg="#122347", width=iw, height=ih, cursor="hand2")
+        def add_action_row(label_text, action, color=FG, bold=False, toggle_val=None):
+            iw, ih = S(204), S(36)
+            row = tk.Frame(body, bg="#101d3b", width=iw, height=ih, cursor="hand2")
             row.pack_propagate(False)
             row.pack(fill="x", pady=1)
-            lbl = tk.Label(row, text=label_text, bg="#122347",
-                           fg="#ff7b89" if danger else FG, font=font(9, danger), anchor="w")
+            lbl = tk.Label(row, text=label_text, bg="#101d3b",
+                           fg=color, font=font(9, bold), anchor="w")
             lbl.pack(side="left", padx=(S(10), 0))
             tog = None
             if toggle_val is not None:
-                sw_cv = tk.Canvas(row, width=S(34), height=S(18), bg="#122347", highlightthickness=0, bd=0)
-                sw_cv.pack(side="right", padx=(0, S(8)))
-                bg_c = "#2ed6f5" if toggle_val else "#2b3d63"
-                sw_cv.create_oval(S(1), S(1), S(17), S(17), fill=bg_c, outline="")
-                sw_cv.create_oval(S(17), S(1), S(33), S(17), fill=bg_c, outline="")
-                sw_cv.create_rectangle(S(9), S(1), S(25), S(17), fill=bg_c, outline="")
-                tx = S(24) if toggle_val else S(9)
-                sw_cv.create_oval(tx - S(6), S(3), tx + S(6), S(15), fill="#ffffff", outline="")
-                tog = sw_cv
+                from PIL import Image as _Img, ImageDraw as _IDraw, ImageTk as _ITk
+                aa = 3
+                tw, th = S(40), S(20)
+                im = _Img.new("RGBA", (tw * aa, th * aa), (0, 0, 0, 0))
+                dr = _IDraw.Draw(im)
+                pill_fill = (46, 214, 245, 255) if toggle_val else (45, 62, 98, 255)
+                pill_out = (94, 234, 255, 255) if toggle_val else (82, 108, 152, 255)
+                dr.rounded_rectangle((1 * aa, 1 * aa, tw * aa - 2 * aa, th * aa - 2 * aa),
+                                     radius=(th * aa) // 2, fill=pill_fill, outline=pill_out, width=aa)
+                r = (th - 6) * aa // 2
+                cx = (tw - th // 2) * aa if toggle_val else (th // 2) * aa
+                cy = (th * aa) // 2
+                dr.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255, 255))
+                photo = _ITk.PhotoImage(im.resize((tw, th), _Img.LANCZOS))
+                sw_lbl = tk.Label(row, image=photo, bg="#101d3b", bd=0, cursor="hand2")
+                sw_lbl._img = photo
+                sw_lbl.pack(side="right", padx=(0, S(8)))
+                tog = sw_lbl
 
             def on_enter(_e):
-                row.configure(bg="#1f3b70")
-                lbl.configure(bg="#1f3b70")
+                row.configure(bg="#1c3464")
+                lbl.configure(bg="#1c3464")
                 if tog:
-                    tog.configure(bg="#1f3b70")
+                    tog.configure(bg="#1c3464")
 
             def on_leave(_e):
-                row.configure(bg="#122347")
-                lbl.configure(bg="#122347")
+                row.configure(bg="#101d3b")
+                lbl.configure(bg="#101d3b")
                 if tog:
-                    tog.configure(bg="#122347")
+                    tog.configure(bg="#101d3b")
 
             def on_click(_e):
                 close_menu()
@@ -5273,20 +5302,27 @@ def main():
         auto_on = bool(d.get("auto_save", False))
         clip_on = bool(d.get("clip_sync", False))
         if is_on:
-            add_action_row("Disconnect", lambda d=d: disconnect_device(d))
+            add_action_row("Disconnect", lambda d=d: disconnect_device(d), color="#5eb8ff", bold=True)
         else:
-            add_action_row("Connect", lambda d=d: connect_device(d))
+            add_action_row("Connect", lambda d=d: connect_device(d), color="#5eb8ff", bold=True)
         add_action_row("Set default", lambda d=d: _set_default_device(d), toggle_val=is_def)
         add_action_row("Auto-save", lambda d=d, v=(not auto_on): _set_auto_save(d, v), toggle_val=auto_on)
         add_action_row("Clipboard sync", lambda d=d, v=(not clip_on): _set_clip_sync(d, v), toggle_val=clip_on)
-        add_action_row("Forget", lambda d=d: forget_device(d), danger=True)
+        add_action_row("Forget", lambda d=d: forget_device(d), color="#ff6b6b", bold=True)
         win.update_idletasks()
-        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         mw, mh = win.winfo_reqwidth(), win.winfo_reqheight()
-        # Keep popup compact and anchored tightly over/beside that device row
-        ax = min(anchor.winfo_rootx() + anchor.winfo_width() - mw, sw - mw - S(8))
-        ay = max(S(8), min(anchor.winfo_rooty() - mh + anchor.winfo_height() // 2, sh - mh - S(8)))
-        win.geometry(f"+{max(S(8), ax)}+{ay}")
+        # Clamp strictly INSIDE the main application window (never overflow above/outside)
+        r_left = root.winfo_rootx() + S(8)
+        r_top = root.winfo_rooty() + S(8)
+        r_right = root.winfo_rootx() + root.winfo_width() - mw - S(8)
+        r_bot = root.winfo_rooty() + root.winfo_height() - mh - S(8)
+        ax = max(r_left, min(anchor.winfo_rootx() + anchor.winfo_width() - mw, r_right))
+        ay = anchor.winfo_rooty() + anchor.winfo_height() + S(4)
+        if ay > r_bot:
+            ay = anchor.winfo_rooty() - mh - S(4)
+        ay = max(r_top, min(ay, r_bot))
+        win.geometry(f"+{ax}+{ay}")
+        win.after(10, lambda: _round_window(win))
         win.bind("<FocusOut>", close_menu)
         win.bind("<Escape>", close_menu)
         win.focus_force()
@@ -5802,14 +5838,10 @@ def main():
         elif kind == "ask_approve":
             _, dev_id, sender, ip, fname, fsize, ev, decision = event
             show()
-            dlg = tk.Toplevel(root)
-            dlg.title("Incoming file transfer")
-            dlg.configure(bg=BG)
-            dlg.transient(root)
+            dlg = make_modal(root)
             dlg.grab_set()
-            dlg.resizable(False, False)
-            body = tk.Frame(dlg, bg=CARD, padx=S(18), pady=S(16), highlightthickness=1, highlightbackground=BORDER)
-            body.pack(fill="both", expand=True, padx=S(12), pady=S(12))
+            body = tk.Frame(dlg, bg=CARD, padx=S(18), pady=S(16))
+            body.pack(fill="both", expand=True, padx=1, pady=1)
             lab(body, f"{sender} wants to send a file", 13, FG, True, bg=CARD).pack(anchor="w")
             lab(body, f"{fname}  ({format_size(fsize)})", 10, ACCENT, bg=CARD, wraplength=S(360)).pack(anchor="w", pady=(S(8), S(10)))
             always_var = tk.BooleanVar(value=False)
@@ -5975,6 +6007,7 @@ def main():
             join_gen["done"] = True
             if event[1] and (len(event[1]) > 3 and event[1][3] == config["id"]):
                 join_var.set("")
+                join_err_var.set("That's this PC's own code — enter the phone's code.")
                 toast("This is this device's own code - enter the code shown on the other device")
             elif event[1]:
                 res = event[1]
@@ -6006,6 +6039,7 @@ def main():
                         toast(f"Connected with {res[1]} (warning: Windows DPAPI could not save key)")
             else:
                 join_var.set("")
+                join_err_var.set("No device found with this code. Check code & WiFi.")
                 toast("No device found with this code")
         elif kind == "probe":
             toast(f"{event[1]} connected" if event[2] else f"{event[1]} is offline")
