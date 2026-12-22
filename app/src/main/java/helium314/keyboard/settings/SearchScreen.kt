@@ -145,6 +145,12 @@ fun <T: Any?> SearchScreen(
                     TopAppBar(
                         title = title,
                         windowInsets = WindowInsets(0),
+                        colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface,
+                            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                            actionIconContentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
                         navigationIcon = {
                             BackButton {
                                 if (showSearch) setShowSearch(false)

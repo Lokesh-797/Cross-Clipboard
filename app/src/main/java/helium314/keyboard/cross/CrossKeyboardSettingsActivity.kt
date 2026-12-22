@@ -29,18 +29,13 @@ class CrossKeyboardSettingsActivity : CrossScreen() {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(4), dp(10), 0, dp(8))
         addView(label("Keyboard settings", 26f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(icon(R.drawable.ic_cross_settings, TEXT, 24).apply {
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
-            setOnClickListener { openSettings(null) } // everything, as in HeliBoard
-        })
         addView(icon(R.drawable.ic_cross_help, TEXT, 24).apply {
             setPadding(dp(8), dp(8), dp(8), dp(8))
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
             setOnClickListener {
                 AlertDialog.Builder(this@CrossKeyboardSettingsActivity).setTitle("Keyboard settings")
                     .setMessage("Open the keyboard editor to change keys, colours and sizes right on the keyboard. " +
-                            "The gear opens the complete list of settings.")
+                            "Use the categories below to customize languages, appearance, typing and more.")
                     .setPositiveButton("OK", null).show()
             }
         })

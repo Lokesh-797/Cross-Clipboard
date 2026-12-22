@@ -525,8 +525,8 @@ class CrossFilesActivity : CrossScreen() {
         }
         val canOpen = row.state == 2 && row.item != null && (row.item.savedUri != null || row.item.savedPath != null)
         if (!row.cancelled && row.state <= 1 && (row.item != null || row.waiting != null)) {
-            val dots = icon(R.drawable.ic_cross_more, SECONDARY, 20)
-            dots.setPadding(dp(8), dp(4), dp(2), dp(4))
+            val dots = icon(R.drawable.ic_cross_more, SECONDARY, 28)
+            dots.setPadding(dp(8), dp(6), dp(2), dp(6))
             dots.setOnClickListener { anchor ->
                 val menu = PopupMenu(this, anchor)
                 menu.menu.add(0, 1, 0, if (row.item != null) "Cancel" else "Remove")
@@ -541,8 +541,8 @@ class CrossFilesActivity : CrossScreen() {
             }
             top.addView(dots)
         } else if (canOpen) {
-            val dots = icon(R.drawable.ic_cross_more, SECONDARY, 20)
-            dots.setPadding(dp(8), dp(4), dp(2), dp(4))
+            val dots = icon(R.drawable.ic_cross_more, SECONDARY, 28)
+            dots.setPadding(dp(8), dp(6), dp(2), dp(6))
             dots.setOnClickListener { anchor ->
                 val menu = PopupMenu(this, anchor)
                 menu.menu.add(0, 1, 0, "Open")

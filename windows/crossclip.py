@@ -3117,6 +3117,12 @@ def make_widgets(tk, ttk, scale=1.0):
             self.win = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
             self.canvas.bind("<Configure>", self._fit)
             self.inner.bind("<Configure>", self._region)
+            self._smooth_target = 0.0
+            self._smooth_cur = 0.0
+            self._smooth_job = None
+
+        def _max_scroll(self):
+            return max(0.0, float(self.inner.winfo_reqheight() - self.canvas.winfo_height()))
 
         def _yview(self, first, last):
             self.scroll.set(first, last)
@@ -3127,6 +3133,10 @@ def make_widgets(tk, ttk, scale=1.0):
                     self.scroll.pack(side="right", fill="y", padx=(sc(4), 0))
                 else:
                     self.scroll.pack_forget()
+            if self._smooth_job is None:
+                ih = max(float(self.inner.winfo_reqheight()), 1.0)
+                self._smooth_cur = float(first) * ih
+                self._smooth_target = self._smooth_cur
 
         def _fit(self, e):
             self.canvas.itemconfigure(self.win, width=e.width)
@@ -3136,13 +3146,42 @@ def make_widgets(tk, ttk, scale=1.0):
             ch = max(self.canvas.winfo_height(), 1)
             ih = self.inner.winfo_reqheight()
             self.canvas.configure(scrollregion=(0, 0, max(self.canvas.winfo_width(), 1), ih))
+            ms = max(0.0, float(ih - ch))
+            if self._smooth_target > ms:
+                self._smooth_target = ms
+            if self._smooth_cur > ms:
+                self._smooth_cur = ms
             if ih <= ch and self._scroll_shown:
                 self._scroll_shown = False
                 self.scroll.pack_forget()
 
+        def _smooth_step(self):
+            self._smooth_job = None
+            ih = float(self.inner.winfo_reqheight())
+            ms = self._max_scroll()
+            if ih <= 0 or ms <= 0:
+                return
+            diff = self._smooth_target - self._smooth_cur
+            if abs(diff) < 0.75:
+                self._smooth_cur = self._smooth_target
+            else:
+                self._smooth_cur += diff * 0.28
+                self._smooth_job = self.canvas.after(12, self._smooth_step)
+            self.canvas.yview_moveto(max(0.0, min(1.0, self._smooth_cur / ih)))
+
         def wheel(self, delta):
-            if self.inner.winfo_reqheight() > self.canvas.winfo_height():
-                self.canvas.yview_scroll(int(-delta / 120) or (-1 if delta > 0 else 1), "units")
+            ms = self._max_scroll()
+            if ms <= 0:
+                return
+            if self._smooth_job is None:
+                ih = max(float(self.inner.winfo_reqheight()), 1.0)
+                self._smooth_cur = float(self.canvas.yview()[0]) * ih
+                self._smooth_target = self._smooth_cur
+            # Smooth pixel step (~56px per standard 120-unit wheel notch)
+            step = (-delta / 120.0) * sc(56)
+            self._smooth_target = max(0.0, min(ms, self._smooth_target + step))
+            if self._smooth_job is None:
+                self._smooth_step()
 
     return SimpleNamespace(Card=Card, Chip=Chip, Btn=Btn, Toggle=Toggle, Bar=Bar, Ring=Ring, Wave=Wave,
                            NavBar=NavBar, DigitBoxes=DigitBoxes, Page=Page, Scroller=Scroller,
@@ -3485,10 +3524,19 @@ def main():
 
     def save_device(dev_id, dev_name, ip, update_last_ip=False):
         clean_name = "".join(" " if c in "\t\r\n" else c for c in str(dev_name)).strip() or "Device"
+        prev_auto = False
+        for d in config["devices"]:
+            if (dev_id and d.get("id") == dev_id) or (ip and d.get("ip") == ip):
+                prev_auto = bool(d.get("auto_save", False))
+                break
         config["devices"] = [d for d in config["devices"] if d["id"] != dev_id and d["ip"] != ip]
-        config["devices"].append({"id": dev_id, "name": clean_name, "ip": ip, "seen": time.time()})
+        config["devices"].append({"id": dev_id, "name": clean_name, "ip": ip, "seen": time.time(), "auto_save": prev_auto})
         if update_last_ip and ip:
             config["last_ip"] = ip
+        if not config.get("default_device") and dev_id:
+            config["default_device"] = dev_id
+            if state["core"]:
+                state["core"].set_default_peer_id(dev_id)
         save()
         if state["core"]:
             state["core"].hosts = hosts()
@@ -3499,8 +3547,8 @@ def main():
     def _is_auto_save(dev_id, ip):
         for d in config["devices"]:
             if (dev_id and d.get("id") == dev_id) or (ip and d.get("ip") == ip):
-                return bool(d.get("auto_save", True))
-        return True
+                return bool(d.get("auto_save", False))
+        return False
 
     def _set_auto_save(device, value):
         device["auto_save"] = bool(value)
@@ -5137,7 +5185,7 @@ def main():
                 w.bind("<ButtonRelease-1>", on_click)
 
         is_def = bool(config.get("default_device", "") and d.get("id") == config.get("default_device", ""))
-        auto_on = bool(d.get("auto_save", True))
+        auto_on = bool(d.get("auto_save", False))
         if is_on:
             add_action_row("Disconnect", lambda d=d: disconnect_device(d))
         else:
@@ -5159,7 +5207,7 @@ def main():
     def render_saved(online):
         devs = sorted(config["devices"], key=lambda d: d["name"].lower())
         def_id = config.get("default_device", "")
-        sig = tuple((d["id"], d["ip"], d["name"], d["ip"] in online, bool(d.get("auto_save", True)), d.get("id") == def_id) for d in devs)
+        sig = tuple((d["id"], d["ip"], d["name"], d["ip"] in online, bool(d.get("auto_save", False)), d.get("id") == def_id) for d in devs)
         if sig == saved_sig["v"]:
             return
         saved_sig["v"] = sig
@@ -5299,7 +5347,7 @@ def main():
             "hosts": config.get("hosts", ""),
             "snippets": config.get("snippets", []),
             "devices": [{"id": d.get("id", ""), "name": d.get("name", ""), "ip": d.get("ip", ""),
-                         "auto_save": bool(d.get("auto_save", True))} for d in config.get("devices", [])],
+                         "auto_save": bool(d.get("auto_save", False))} for d in config.get("devices", [])],
         }
         try:
             with open(p, "w", encoding="utf-8") as f:

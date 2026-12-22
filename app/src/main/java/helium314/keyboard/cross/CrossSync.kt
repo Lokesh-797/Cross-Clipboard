@@ -417,9 +417,9 @@ object CrossSync {
 
     fun isAutoSave(context: Context, deviceId: String, ip: String = ""): Boolean {
         val prefs = context.prefs()
-        if (deviceId.isNotEmpty() && prefs.contains(autoSaveKey(deviceId))) return prefs.getBoolean(autoSaveKey(deviceId), true)
-        if (ip.isNotEmpty() && prefs.contains(autoSaveKey(ip))) return prefs.getBoolean(autoSaveKey(ip), true)
-        return true
+        if (deviceId.isNotEmpty() && prefs.contains(autoSaveKey(deviceId))) return prefs.getBoolean(autoSaveKey(deviceId), false)
+        if (ip.isNotEmpty() && prefs.contains(autoSaveKey(ip))) return prefs.getBoolean(autoSaveKey(ip), false)
+        return false
     }
 
     fun setAutoSave(context: Context, device: Saved, autoSave: Boolean) {
@@ -667,6 +667,9 @@ object CrossSync {
             val list = current.filter { it.id != cid && it.ip != cip } + Saved(cid, cname, cip)
             writeSaved(context, list.sortedBy { it.name })
             if (updateLastIp) markLastIp(context, cip)
+            if (defaultDeviceId(context).isEmpty() && cid.isNotEmpty()) {
+                setDefaultDevice(context, cid)
+            }
         }
         updateDirectShareShortcuts(context)
         core?.setHosts(hosts(context))

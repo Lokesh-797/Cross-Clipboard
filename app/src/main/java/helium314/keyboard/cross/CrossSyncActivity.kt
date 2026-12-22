@@ -599,8 +599,8 @@ class CrossSyncActivity : CrossScreen() {
             }
             info.addView(sub)
             line.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-            val moreBtn = icon(R.drawable.ic_cross_more, SECONDARY, 24).apply {
-                setPadding(dp(10), dp(8), dp(6), dp(8))
+            val moreBtn = icon(R.drawable.ic_cross_more, SECONDARY, 30).apply {
+                setPadding(dp(8), dp(8), dp(4), dp(8))
                 isClickable = true
                 setOnClickListener { anchor -> showDeviceMenu(anchor, device, isOn) }
             }
