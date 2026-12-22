@@ -17,7 +17,7 @@ import helium314.keyboard.settings.SettingsDestination
 /** Keyboard settings tab: the keyboard editor and shortcuts to the other settings screens. */
 class CrossKeyboardSettingsActivity : CrossScreen() {
     override val heading = "Keyboard settings"
-    override val tab get() = 2
+    override val tab get() = 3
 
     private fun openSettings(route: String?) {
         val intent = Intent(this, SettingsActivity::class.java)

@@ -3673,7 +3673,7 @@ def main():
 
     def new_pairing():
         stop_pairing()
-        if not state["visible"] or state["page"] != "sync":
+        if not state["visible"] or state["page"] != "devices":
             return
         gen = state["pair_gen"]
         pin = new_pin()
@@ -3689,7 +3689,7 @@ def main():
                                 on_paired_id=lambda i: events.put(("unrevoke", i)),
                                 on_locked=lambda g=gen: events.put(("locked", g)),
                                 on_paired_key=lambda cid, n, ip, pk, g=gen: events.put(("paired_key", cid, n, ip, pk, g)))
-                if gen != state["pair_gen"] or not state["visible"] or state["page"] != "sync":
+                if gen != state["pair_gen"] or not state["visible"] or state["page"] != "devices":
                     return
                 host.start()
                 if gen != state["pair_gen"]:
@@ -4572,10 +4572,11 @@ def main():
     holder.grid(row=0, column=0, sticky="nsew")
     holder.rowconfigure(0, weight=1)
     holder.columnconfigure(0, weight=1)
-    pages = {key: W.Page(holder) for key in ("files", "sync", "settings")}
+    pages = {key: W.Page(holder) for key in ("files", "sync", "devices", "settings")}
     for page in pages.values():
         page.grid(row=0, column=0, sticky="nsew")
-    nav = W.NavBar(root, [("files", "swap", "File transfer"), ("sync", "clipboard", "Clipboard sync"), ("settings", "settings", "Settings")],
+    nav = W.NavBar(root, [("files", "swap", "File transfer"), ("sync", "clipboard", "Clipboard sync"),
+                          ("devices", "phone", "Devices"), ("settings", "settings", "Settings")],
                    lambda key: go(key))
     nav.grid(row=1, column=0, sticky="ew")
 
@@ -4585,8 +4586,8 @@ def main():
         # Page subclasses tk.Canvas, where .tkraise() is aliased to tag_raise()
         tk.Misc.tkraise(pages[page_name])
         nav.set_active(page_name)
-        # Pairing mode is active ONLY while the Clipboard sync screen is open & visible
-        if page_name == "sync" and state["visible"]:
+        # Pairing mode is active ONLY while the Devices screen is open & visible
+        if page_name == "devices" and state["visible"]:
             new_pairing()
         else:
             stop_pairing()
@@ -4981,10 +4982,8 @@ def main():
             cv.bind("<ButtonRelease-1>", lambda e: (close_menu(), action()))
             draw()
 
-        add_item("Troubleshoot / Connect via IP", "link", show_troubleshoot_dialog)
         add_item("Clipboard History", "clipboard", show_history_dialog)
         add_item("Emoji / Kaomoji / Snippets", "plus", show_snippets_dialog)
-        add_item("New pairing code", "refresh", new_pairing)
         win.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         mw, mh = win.winfo_reqwidth(), win.winfo_reqheight()
@@ -5039,8 +5038,71 @@ def main():
     option(0, "link", "Sync Text & Links", "", "sync_text")
     option(1, "screenshot", "Auto-Sync Screenshots", "Shares new screenshots instantly", "sync_images")
 
-    pair_row = tk.Frame(b, bg=BG)
-    pair_row.grid(row=2, column=0, sticky="ew", pady=S(4))
+    tools_card = W.Card(b, pad=14)
+    tools_card.grid(row=2, column=0, sticky="ew", pady=(S(8), S(4)))
+    lab(tools_card.body, "Clipboard Tools", 12, FG, True, bg=CARD).pack(anchor="w", pady=(0, S(8)))
+    trow = tk.Frame(tools_card.body, bg=CARD)
+    trow.pack(fill="x")
+    trow.columnconfigure(0, weight=1, uniform="ct")
+    trow.columnconfigure(1, weight=1, uniform="ct")
+    W.Btn(trow, "Clipboard History", show_history_dialog, kind="ghost", height=36, size=9, radius=18, icon="clipboard").grid(row=0, column=0, sticky="ew", padx=(0, S(6)))
+    W.Btn(trow, "Emoji, Kaomoji & Snippets", show_snippets_dialog, kind="ghost", height=36, size=9, radius=18, icon="plus").grid(row=0, column=1, sticky="ew", padx=(S(6), 0))
+
+    # ---------------------------------------------------------- page 3: Devices (pairing + saved devices)
+    bd = pages["devices"].body
+    bd.columnconfigure(0, weight=1)
+    bd.rowconfigure(2, weight=1)
+
+    def devices_menu(anchor):
+        close_menu()
+        win = tk.Toplevel(root)
+        active_menu["win"] = win
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg="#2d5190")
+        body = tk.Frame(win, bg="#122347", padx=S(3), pady=S(3))
+        body.pack(fill="both", expand=True, padx=1, pady=1)
+
+        def add_item(label_text, icon_name, action):
+            iw, ih = S(218), S(30)
+            cv = tk.Canvas(body, width=iw, height=ih, bg="#122347", highlightthickness=0, bd=0, cursor="hand2")
+            cv.pack(fill="x")
+            cv._icon = W.make_icon(icon_name, 14, FG, bg=None)
+            cv._hover = False
+
+            def draw():
+                cv.delete("all")
+                if cv._hover:
+                    cv.create_rectangle(0, 0, iw, ih, fill="#1f3b70", outline="")
+                cv.create_image(S(14), ih // 2, image=cv._icon)
+                cv.create_text(S(30), ih // 2, text=label_text, fill=FG, font=font(9, False), anchor="w")
+
+            cv.bind("<Enter>", lambda e: (setattr(cv, "_hover", True), draw()))
+            cv.bind("<Leave>", lambda e: (setattr(cv, "_hover", False), draw()))
+            cv.bind("<ButtonRelease-1>", lambda e: (close_menu(), action()))
+            draw()
+
+        add_item("Troubleshoot / Connect via IP", "link", show_troubleshoot_dialog)
+        add_item("New pairing code", "refresh", new_pairing)
+        win.update_idletasks()
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        mw, mh = win.winfo_reqwidth(), win.winfo_reqheight()
+        ax = min(anchor.winfo_rootx() + anchor.winfo_width() - mw, sw - mw - S(8))
+        ay = min(anchor.winfo_rooty() + anchor.winfo_height() + S(4), sh - mh - S(8))
+        win.geometry(f"+{max(S(8), ax)}+{max(S(8), ay)}")
+        win.bind("<FocusOut>", close_menu)
+        win.bind("<Escape>", close_menu)
+        win.focus_force()
+
+    dhead = tk.Frame(bd, bg=BG)
+    dhead.grid(row=0, column=0, sticky="ew", pady=(S(4), S(6)))
+    lab(dhead, "Devices", 23, FG, True).pack(side="left")
+    dev_more_btn = W.Btn(dhead, "", lambda: devices_menu(dev_more_btn), kind="ghost", height=34, width=36, size=12, radius=17, icon="dots")
+    dev_more_btn.pack(side="right", padx=(S(6), 0))
+    W.Btn(dhead, "", retry, kind="ghost", height=34, width=36, size=12, radius=17, icon="refresh").pack(side="right")
+
+    pair_row = tk.Frame(bd, bg=BG)
+    pair_row.grid(row=1, column=0, sticky="ew", pady=S(4))
     pair_row.columnconfigure(0, weight=1, uniform="p")
     pair_row.columnconfigure(1, weight=1, uniform="p")
 
@@ -5124,11 +5186,11 @@ def main():
     draw_digits()
     W.Btn(join_card.body, "Join Device", do_join, kind="grad", height=38, size=10, radius=19, icon="arrow_right").pack(fill="x", pady=(S(12), 0))
 
-    saved_card = W.Card(b, pad=14, fill_height=True)
-    saved_card.grid(row=3, column=0, sticky="nsew", pady=S(4))
+    saved_card = W.Card(bd, pad=14, fill_height=True)
+    saved_card.grid(row=2, column=0, sticky="nsew", pady=S(4))
     lab(saved_card.body, size=12, color=FG, bold=True, var=saved_title, bg=CARD).pack(fill="x", pady=(0, S(6)))
     saved_scroller = W.Scroller(saved_card.body)
-    saved_scroller.pages = ("sync",)
+    saved_scroller.pages = ("devices",)
     scrollers.append(saved_scroller)
     saved_scroller.pack(fill="both", expand=True)
     saved_list = saved_scroller.inner
@@ -5416,7 +5478,7 @@ def main():
         root.deiconify()
         root.lift()
         state["visible"] = True
-        if state["page"] == "sync":
+        if state["page"] == "devices":
             new_pairing()
 
     def hide():
@@ -5464,7 +5526,7 @@ def main():
     def _on_map(e):
         if e.widget is root and root.state() in ("normal", "zoomed") and not state["visible"]:
             state["visible"] = True
-            if state["page"] == "sync":
+            if state["page"] == "devices":
                 new_pairing()
 
     root.bind("<Unmap>", _on_unmap)
@@ -5765,7 +5827,7 @@ def main():
         elif kind == "locked":
             if len(event) > 1 and event[1] != state["pair_gen"]:
                 return False
-            if state["visible"] and state["page"] == "sync":
+            if state["visible"] and state["page"] == "devices":
                 toast("Too many wrong codes, new code created")
                 new_pairing()
         elif kind == "joined":

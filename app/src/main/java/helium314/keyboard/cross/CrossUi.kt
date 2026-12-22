@@ -45,7 +45,7 @@ abstract class CrossScreen : Activity() {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
             background = when {
-                tab == 2 -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                tab == 3 -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     intArrayOf(0xFF04060D.toInt(), 0xFF070C1F.toInt(), 0xFF050812.toInt()))
                 glass -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                     intArrayOf(0xFF070B16.toInt(), 0xFF0B1330.toInt(), 0xFF0A0E1E.toInt()))
@@ -58,7 +58,7 @@ abstract class CrossScreen : Activity() {
         rebuild()
     }
 
-    /** 0 File transfer, 1 Clipboard sync, 2 Keyboard settings; -1 for the plain sub screens. */
+    /** 0 File transfer, 1 Clipboard sync, 2 Devices, 3 Keyboard settings; -1 for the plain sub screens. */
     protected open val tab: Int get() = -1
     protected val glass: Boolean get() = tab >= 0
     /** Header of a tab screen; the default is just the title. */
@@ -68,10 +68,11 @@ abstract class CrossScreen : Activity() {
         val tabs = listOf(
             Triple("File transfer", helium314.keyboard.latin.R.drawable.ic_cross_transfer, CrossFilesActivity::class.java),
             Triple("Clipboard sync", helium314.keyboard.latin.R.drawable.ic_cross_clipboard, CrossSyncActivity::class.java),
-            Triple("Keyboard setting", helium314.keyboard.latin.R.drawable.ic_cross_keyboard, CrossKeyboardSettingsActivity::class.java))
+            Triple("Devices", helium314.keyboard.latin.R.drawable.ic_cross_phone, CrossDevicesActivity::class.java),
+            Triple("Keyboard", helium314.keyboard.latin.R.drawable.ic_cross_keyboard, CrossKeyboardSettingsActivity::class.java))
         val bar = LinearLayout(this).apply {
-            setBackgroundColor(if (tab == 2) 0xFF060912.toInt() else 0xFF0A101F.toInt())
-            setPadding(dp(8), dp(6), dp(8), dp(8))
+            setBackgroundColor(if (tab == 3) 0xFF060912.toInt() else 0xFF0A101F.toInt())
+            setPadding(dp(4), dp(6), dp(4), dp(8))
         }
         tabs.forEachIndexed { index, (name, iconRes, target) ->
             val chosen = index == tab
@@ -91,10 +92,10 @@ abstract class CrossScreen : Activity() {
                 gravity = Gravity.CENTER
                 if (chosen) background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
                     intArrayOf(0xFF2F57D8.toInt(), 0xFF2E86E6.toInt())).apply { cornerRadius = dp(18).toFloat(); setStroke(dp(1), 0xFF5AA2FF.toInt()) }
-                addView(icon(iconRes, if (chosen) 0xFFBFE0FF.toInt() else SECONDARY, 24))
+                addView(icon(iconRes, if (chosen) 0xFFBFE0FF.toInt() else SECONDARY, 22))
             }
-            item.addView(holder, LinearLayout.LayoutParams(dp(64), dp(34)))
-            item.addView(label(name, 12f, if (chosen) TEXT else SECONDARY).apply { gravity = Gravity.CENTER; maxLines = 1 },
+            item.addView(holder, LinearLayout.LayoutParams(dp(56), dp(32)))
+            item.addView(label(name, 10.5f, if (chosen) TEXT else SECONDARY).apply { gravity = Gravity.CENTER; maxLines = 1 },
                 LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(3) })
             bar.addView(item, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }

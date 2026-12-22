@@ -18,7 +18,8 @@ class CrossHomeActivity : Activity() {
         val target = if (!ready) SettingsActivity::class.java // shows the welcome wizard
         else when (prefs().getInt(CrossScreen.LAST_TAB, 1)) {
             0 -> CrossFilesActivity::class.java
-            2 -> CrossKeyboardSettingsActivity::class.java
+            2 -> CrossDevicesActivity::class.java
+            3 -> CrossKeyboardSettingsActivity::class.java
             else -> CrossSyncActivity::class.java
         }
         startActivity(Intent(this, target))
