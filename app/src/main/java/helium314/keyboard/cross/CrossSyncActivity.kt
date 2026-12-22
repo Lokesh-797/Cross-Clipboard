@@ -446,7 +446,7 @@ class CrossSyncActivity : CrossScreen() {
             addView(row)
         }, 12)
 
-        // 4. Diagnostics & Backup (moved from Keyboard settings)
+        // 4. Diagnostics
         list.addSpaced(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             background = glassDrawable(20)
@@ -455,8 +455,23 @@ class CrossSyncActivity : CrossScreen() {
             setOnClickListener { startActivity(Intent(this@CrossSyncActivity, CrossDiagnosticsActivity::class.java)) }
             addView(iconTile(R.drawable.ic_cross_settings, size = 42, round = false))
             val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
-            txt.addView(label("Diagnostics & Backup", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
-            txt.addView(label("Network status, export/import settings, reset", 12.5f, SECONDARY))
+            txt.addView(label("Diagnostics", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+            txt.addView(label("Network status, keys & sync report", 12.5f, SECONDARY))
+            addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
+        }, 12)
+
+        // 5. Full Backup & Restore (app + keyboard customization via file wizard)
+        list.addSpaced(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = glassDrawable(20)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            isClickable = true
+            setOnClickListener { startActivity(Intent(this@CrossSyncActivity, CrossBackupActivity::class.java)) }
+            addView(iconTile(R.drawable.ic_cross_folder, size = 42, round = false))
+            val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
+            txt.addView(label("Backup & Restore", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+            txt.addView(label("Save or restore full app & keyboard settings", 12.5f, SECONDARY))
             addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
             addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
         }, 12)

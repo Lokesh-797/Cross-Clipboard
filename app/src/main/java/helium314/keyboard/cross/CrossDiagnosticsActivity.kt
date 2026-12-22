@@ -20,7 +20,7 @@ import org.json.JSONObject
 
 /** Diagnostics, Settings Backup (non-secret JSON export/import), and Reset screen. */
 class CrossDiagnosticsActivity : CrossScreen() {
-    override val heading = "Diagnostics & Backup"
+    override val heading = "Diagnostics"
     override val tab get() = 3
 
     private fun buildReport(): String {
@@ -103,7 +103,7 @@ class CrossDiagnosticsActivity : CrossScreen() {
     override fun tabHeader(): View = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(4), dp(10), 0, dp(8))
-        addView(label("Diagnostics & Backup", 24f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(label("Diagnostics", 24f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
     }
 
     override fun content() {
@@ -118,38 +118,6 @@ class CrossDiagnosticsActivity : CrossScreen() {
                 cm.setPrimaryClip(ClipData.newPlainText("Cross Clipboard Diagnostics", buildReport()))
                 Toast.makeText(this@CrossDiagnosticsActivity, "Diagnostics copied", Toast.LENGTH_SHORT).show()
             }, 12)
-        }
-
-        // Backup & Restore card
-        card {
-            addView(label("Settings Backup", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
-            addSpaced(label("Exports non-secret sync settings, snippets, and auto-save preferences as JSON (encryption keys are never exported).", 12f, SECONDARY), 6)
-            addSpaced(fancyButton("Copy backup JSON") {
-                val json = exportBackupJson()
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("Cross Clipboard Backup", json))
-                Toast.makeText(this@CrossDiagnosticsActivity, "Backup JSON copied", Toast.LENGTH_SHORT).show()
-            }, 10)
-            addSpaced(fancyButton("Import backup JSON") {
-                val input = EditText(this@CrossDiagnosticsActivity).apply {
-                    hint = "Paste backup JSON here"
-                    inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                    minLines = 4
-                    setTextColor(TEXT); setHintTextColor(SECONDARY)
-                    background = glassDrawable(12, 0x22000000, 0x44FFFFFF)
-                    setPadding(dp(12), dp(10), dp(12), dp(10))
-                }
-                AlertDialog.Builder(this@CrossDiagnosticsActivity)
-                    .setTitle("Import settings backup")
-                    .setView(input)
-                    .setPositiveButton("Import") { _, _ ->
-                        val ok = importBackupJson(input.text.toString().trim())
-                        Toast.makeText(this@CrossDiagnosticsActivity, if (ok) "Backup imported" else "Invalid backup JSON", Toast.LENGTH_SHORT).show()
-                        if (ok) rebuild()
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
-            }, 8)
         }
 
         // Reset card

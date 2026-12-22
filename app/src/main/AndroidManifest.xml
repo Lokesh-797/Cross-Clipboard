@@ -100,6 +100,9 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
         <activity android:name="helium314.keyboard.cross.CrossDiagnosticsActivity"
                 android:windowSoftInputMode="adjustResize"
                 android:exported="false" />
+        <activity android:name="helium314.keyboard.cross.CrossBackupActivity"
+                android:windowSoftInputMode="adjustResize"
+                android:exported="false" />
         <activity android:name="helium314.keyboard.cross.CrossKeyboardSettingsActivity"
                 android:windowSoftInputMode="adjustResize"
                 android:exported="false" />

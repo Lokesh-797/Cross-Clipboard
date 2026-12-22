@@ -3466,28 +3466,44 @@ def main():
     _ry = max(S(8), (_sh - _rh) // 2 - S(12))
     root.geometry(f"{_rw}x{_rh}+{_rx}+{_ry}")
     root.minsize(min(S(760), _rw), min(S(540), _rh))
+    active_modal = {"win": None}
+
     def _round_window(win):
-        """Applies native Windows 11 rounded corners (DWMWCP_ROUND) to any Toplevel popup."""
+        """Applies native Windows 11 rounded corners (DWMWCP_ROUND) safely to any Toplevel popup."""
         if os.name != "nt":
             return
         try:
+            if not win.winfo_exists():
+                return
             import ctypes
-            win.update_idletasks()
-            hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+            hwnd = ctypes.windll.user32.GetParent(win.winfo_id())
+            if not hwnd:
+                return
             val = ctypes.c_int(2)  # DWMWCP_ROUND
             ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(val), ctypes.sizeof(val))
         except Exception:
             pass
 
+    def close_modal():
+        old = active_modal.get("win")
+        active_modal["win"] = None
+        if old is not None:
+            try:
+                old.destroy()
+            except Exception:
+                pass
+
     def make_modal(parent=root):
-        """Creates a dark borderless rounded popup dialog without the white OS title bar."""
+        """Creates a dark borderless rounded popup dialog without OS white title bar or grab deadlock."""
+        close_modal()
         dlg = tk.Toplevel(parent)
+        active_modal["win"] = dlg
         dlg.overrideredirect(True)
         dlg.configure(bg="#2d5190")
         dlg.transient(parent)
         dlg.attributes("-topmost", True)
-        dlg.bind("<Escape>", lambda _e: dlg.destroy())
-        dlg.after(10, lambda: _round_window(dlg))
+        dlg.bind("<Escape>", lambda _e: close_modal())
+        dlg.after(30, lambda: _round_window(dlg))
         return dlg
     root.configure(bg=BG1)
     try:
@@ -4698,7 +4714,11 @@ def main():
     holder.grid(row=0, column=0, sticky="nsew")
     holder.rowconfigure(0, weight=1)
     holder.columnconfigure(0, weight=1)
-    pages = {key: W.Page(holder) for key in ("files", "devices", "settings")}
+    pages = {
+        "files": W.Page(holder),
+        "devices": W.Page(holder),
+        "settings": W.Page(holder, maxw=9999),
+    }
     for page in pages.values():
         page.grid(row=0, column=0, sticky="nsew")
     nav = W.NavBar(root, [("files", "swap", "File transfer"), ("devices", "phone", "Devices"),
@@ -4834,7 +4854,6 @@ def main():
     # ---------------------------------------------------------- dialog helpers (used by Devices & Settings)
     def show_troubleshoot_dialog():
         dlg = make_modal(root)
-        dlg.grab_set()
         body = tk.Frame(dlg, bg=CARD, padx=S(18), pady=S(16))
         body.pack(fill="both", expand=True, padx=1, pady=1)
         lab(body, "Troubleshoot / Connect via IP", 13, FG, True, bg=CARD).pack(anchor="w")
@@ -4885,7 +4904,6 @@ def main():
     def show_history_dialog():
         hist = [h for h in config.get("clip_history", []) if isinstance(h, dict) and h.get("t")]
         dlg = make_modal(root)
-        dlg.grab_set()
         body = tk.Frame(dlg, bg=CARD, padx=S(16), pady=S(14))
         body.pack(fill="both", expand=True, padx=1, pady=1)
         hdr = tk.Frame(body, bg=CARD)
@@ -4951,7 +4969,6 @@ def main():
 
     def show_restore_snippets_dialog(parent_dlg, hidden_list):
         rdlg = make_modal(parent_dlg)
-        rdlg.grab_set()
         rbody = tk.Frame(rdlg, bg=CARD, padx=S(16), pady=S(14))
         rbody.pack(fill="both", expand=True, padx=1, pady=1)
         lab(rbody, "Select one snippet to restore", 12, FG, True, bg=CARD).pack(anchor="w", pady=(0, S(8)))
@@ -4991,7 +5008,6 @@ def main():
         builtins = [s for s in (DEFAULT_KAOMOJI + DEFAULT_EMOJIS) if s not in hidden]
         combined = [(s, True) for s in custom] + [(s, False) for s in builtins]
         dlg = make_modal(root)
-        dlg.grab_set()
         body = tk.Frame(dlg, bg=CARD, padx=S(16), pady=S(14))
         body.pack(fill="both", expand=True, padx=1, pady=1)
         lab(body, "Emoji, Kaomoji & Snippets", 13, FG, True, bg=CARD).pack(anchor="w", pady=(0, S(8)))
@@ -5170,7 +5186,6 @@ def main():
         link = f"crossclip://pair?ip={quote(ip if ip != 'unknown' else '')}&port={PAIR_PORT}&pin={pin}&n={quote(host_name[:20])}"
         img = qr_image(link, S(240))
         dlg = make_modal(root)
-        dlg.grab_set()
         body = tk.Frame(dlg, bg=CARD, padx=S(22), pady=S(18))
         body.pack(fill="both", expand=True, padx=1, pady=1)
         lab(body, "Scan to pair securely (SPAKE2)", 13, FG, True, bg=CARD, anchor="center").pack(fill="x", pady=(0, S(12)))
@@ -5607,16 +5622,26 @@ def main():
     diag_var = tk.StringVar(value=build_diagnostics_text())
     diag_card = W.Card(b, pad=12)
     diag_card.pack(fill="x", pady=S(4))
-    lab(diag_card.body, "Diagnostics & Backup", 11, ACCENT, True, bg=CARD).pack(fill="x")
-    lab(diag_card.body, size=8, color=DIM, var=diag_var, bg=CARD, wraplength=S(640)).pack(fill="x", pady=(S(3), S(6)))
+    lab(diag_card.body, "Diagnostics", 11, ACCENT, True, bg=CARD).pack(fill="x")
+    lab(diag_card.body, size=8, color=DIM, var=diag_var, bg=CARD, wraplength=S(900)).pack(fill="x", pady=(S(3), S(6)))
     db_btns = tk.Frame(diag_card.body, bg=CARD)
     db_btns.pack(fill="x")
-    for i in range(4):
-        db_btns.columnconfigure(i, weight=1, uniform="db")
-    W.Btn(db_btns, "Diagnostics", copy_diagnostics, kind="ghost", height=32, size=8, radius=16).grid(row=0, column=0, sticky="ew", padx=(0, S(3)))
-    W.Btn(db_btns, "Export JSON", export_backup, kind="ghost", height=32, size=8, radius=16).grid(row=0, column=1, sticky="ew", padx=S(3))
-    W.Btn(db_btns, "Import JSON", import_backup, kind="ghost", height=32, size=8, radius=16).grid(row=0, column=2, sticky="ew", padx=S(3))
-    W.Btn(db_btns, "Reset", reset_settings, kind="danger", height=32, size=8, radius=16).grid(row=0, column=3, sticky="ew", padx=(S(3), 0))
+    db_btns.columnconfigure(0, weight=1, uniform="db")
+    db_btns.columnconfigure(1, weight=1, uniform="db")
+    W.Btn(db_btns, "Copy diagnostics", copy_diagnostics, kind="ghost", height=32, size=8, radius=16).grid(row=0, column=0, sticky="ew", padx=(0, S(4)))
+    W.Btn(db_btns, "Reset", reset_settings, kind="danger", height=32, size=8, radius=16).grid(row=0, column=1, sticky="ew", padx=(S(4), 0))
+
+    backup_card = W.Card(b, pad=12)
+    backup_card.pack(fill="x", pady=S(4))
+    lab(backup_card.body, "Backup & Restore", 11, ACCENT, True, bg=CARD).pack(fill="x")
+    lab(backup_card.body, "Save or restore all app settings, snippets, and per-device preferences using a file dialog (keys are never exported).",
+        8, DIM, bg=CARD, wraplength=S(900)).pack(fill="x", pady=(S(3), S(6)))
+    bk_btns = tk.Frame(backup_card.body, bg=CARD)
+    bk_btns.pack(fill="x")
+    bk_btns.columnconfigure(0, weight=1, uniform="bk")
+    bk_btns.columnconfigure(1, weight=1, uniform="bk")
+    W.Btn(bk_btns, "Export Backup...", export_backup, kind="grad", height=34, size=9, radius=17).grid(row=0, column=0, sticky="ew", padx=(0, S(4)))
+    W.Btn(bk_btns, "Import Backup...", import_backup, kind="ghost", height=34, size=9, radius=17).grid(row=0, column=1, sticky="ew", padx=(S(4), 0))
 
     about_card = W.Card(b, pad=14)
     about_card.pack(fill="x", pady=S(5))
@@ -5839,7 +5864,6 @@ def main():
             _, dev_id, sender, ip, fname, fsize, ev, decision = event
             show()
             dlg = make_modal(root)
-            dlg.grab_set()
             body = tk.Frame(dlg, bg=CARD, padx=S(18), pady=S(16))
             body.pack(fill="both", expand=True, padx=1, pady=1)
             lab(body, f"{sender} wants to send a file", 13, FG, True, bg=CARD).pack(anchor="w")
