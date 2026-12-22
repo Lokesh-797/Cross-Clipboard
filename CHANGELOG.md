@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-22
+
+### Added
+- **Agent workflow instructions** ([AGENTS.md](AGENTS.md)): Added repo-level agent instructions so every new task starts with `git status` + `git pull` (stopping on conflicts/errors), ends with a `CHANGELOG.md` update, commit and push. Also set repo-local git author identity to `Lokesh <Lokesh-797@users.noreply.github.com>`.
+
 ## 2026-12-21 (night)
 
 ### Fixed
