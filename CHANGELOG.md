@@ -2,7 +2,17 @@
 
 ## 2026-12-22
 
+### Fixed
+- **Number shortcuts typed a space instead of the expansion**: `RichInputConnection.replaceTextAtCursor` committed the *old* text when the text to replace was no longer found; it now commits the new text ([RichInputConnection.java](app/src/main/java/helium314/keyboard/latin/RichInputConnection.java)).
+- **Phone crash when receiving files/folders**: `CrossTransferService` now calls `startForeground` in `onCreate`, so a quickly stopped service no longer raises "did not call startForeground" ([CrossTransferService.kt](app/src/main/java/helium314/keyboard/cross/CrossTransferService.kt)).
+- **One-direction connection**: the Windows installer firewall rules covered only Private/Domain networks, so on a Public WiFi/hotspot the PC could not receive phone connections (phone -> PC pairing, QR/IP, clipboard, files). Rules now use `profile=any` ([installer.iss](windows/installer.iss)). Reinstall the Windows app.
+- **Own code adds own device**: entering this device's own code (or a join attempt hitting its own host) is rejected on Android and Windows.
+- **Small debug text above suggestions**: the "show suggestion infos" debug setting is reset once on startup.
+- **Explorer "Send to phone"**: the right-click entry is registered automatically on first start, the installer also adds a classic *Send to > Phone (Cross Clipboard)* entry, and `--send` accepts several files.
+
 ### Added
+- Long-press a custom snippet to delete it (with confirmation).
+- README rewritten for the current features.
 - **Agent workflow instructions** ([AGENTS.md](AGENTS.md)): Added repo-level agent instructions so every new task starts with `git status` + `git pull` (stopping on conflicts/errors), ends with a `CHANGELOG.md` update, commit and push. Also set repo-local git author identity to `Lokesh <Lokesh-797@users.noreply.github.com>`.
 
 ## 2026-12-21 (night)

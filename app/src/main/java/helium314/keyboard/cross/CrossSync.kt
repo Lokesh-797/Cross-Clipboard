@@ -760,9 +760,11 @@ object CrossSync {
         val app = context.applicationContext
         Thread {
             try {
+                var legacyPeerId = ""
                 val host = SyncCore.PairHost(currentPin, key(app), deviceId(app), Build.MODEL, SyncCore.PORT, SyncCore.PAIR_PORT,
                     object : SyncCore.PairListener {
                         override fun onPaired(name: String, ip: String) {
+                            if (legacyPeerId.isNotEmpty() && legacyPeerId == deviceId(app)) { legacyPeerId = ""; return } // our own join attempt
                             saveDevice(app, "pair:$ip", name, ip, updateLastIp = true)
                             synchronized(pairLock) {
                                 if (gen == pairingGen) {
@@ -773,8 +775,12 @@ object CrossSync {
                             main.post { status = "$name joined"; done() }
                         }
                         override fun supportsPerDeviceKey() = true
-                        override fun onLegacyPeerId(deviceId: String) = allowDevice(app, deviceId)
+                        override fun onLegacyPeerId(deviceId: String) {
+                            legacyPeerId = deviceId
+                            if (deviceId != deviceId(app)) allowDevice(app, deviceId)
+                        }
                         override fun onPairedWithKey(deviceId: String, name: String, ip: String, peerKey: ByteArray) {
+                            if (deviceId.isNotEmpty() && deviceId == deviceId(app)) return // our own join attempt
                             val id = deviceId.ifEmpty { "pair:$ip" }
                             savePeerKey(app, id, peerKey)
                             saveDevice(app, id, name, ip, updateLastIp = true)
@@ -833,6 +839,11 @@ object CrossSync {
         Thread {
             try {
                 val joined = SyncCore.join(code, deviceId(app), Build.MODEL, hosts(app), SyncCore.PAIR_PORT, 12000)
+                if (joined != null && joined.deviceId.isNotEmpty() && joined.deviceId == deviceId(app)) {
+                    // entered this device's own code: never add ourselves as a peer
+                    main.post { result(null) }
+                    return@Thread
+                }
                 if (joined != null) {
                     if (joined.perDevice && joined.deviceId.isNotEmpty()) {
                         savePeerKey(app, joined.deviceId, joined.key)

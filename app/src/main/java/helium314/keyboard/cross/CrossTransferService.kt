@@ -26,6 +26,20 @@ class CrossTransferService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        // startForegroundService() requires startForeground() quickly, even if we are stopped right after
+        try {
+            ensureChannel(this)
+            val notif = buildNotification(this, "Transferring files", "Keep WiFi connected", -1)
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else startForeground(NOTIF_ID, notif)
+        } catch (e: Exception) {
+            Log.w(TAG, "could not start foreground in onCreate", e)
+            stopSelf()
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CANCEL -> {

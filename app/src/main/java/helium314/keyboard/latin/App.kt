@@ -28,6 +28,13 @@ class App : Application() {
         val ctx: Context = this
         DebugFlags.init(this) // needed by several other inits, so do it first
 
+        // the small debug text above suggestions must stay off (one-time reset of an old debug setting)
+        ctx.prefs().let {
+            if (!it.getBoolean("cross_debug_infos_reset", false)) {
+                it.edit().putBoolean("show_suggestion_infos", false).putBoolean("cross_debug_infos_reset", true).apply()
+            }
+        }
+
         val scope = CoroutineScope(Dispatchers.Default)
         // other inits can be in parallel, except what depends on SubtypeSettings
         val jobs = listOf(

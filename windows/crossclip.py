@@ -1890,9 +1890,12 @@ def _parse_send_args(argv):
     paths = []
     i = 1
     while i < len(argv):
-        if argv[i] == "--send" and i + 1 < len(argv):
-            paths.append(argv[i + 1])
-            i += 2
+        if argv[i] == "--send":
+            # "Send to" passes every selected file after --send; the context menu passes one
+            i += 1
+            while i < len(argv) and not argv[i].startswith("--"):
+                paths.append(argv[i])
+                i += 1
         else:
             i += 1
     return paths
@@ -3157,6 +3160,14 @@ def main():
     config.setdefault("clip_history", [])    # recent non-sensitive text clips
     config.setdefault("snippets", [])        # custom snippet shortcuts
     SAVE_DIR["path"] = config["save_dir"]
+    if os.name == "nt" and not config.get("ctx_menu_init"):
+        # first run of this version: make sure the Explorer "Send to Phone" entry exists (can be switched off in Settings)
+        config["ctx_menu_init"] = True
+        try:
+            if not context_menu_enabled():
+                set_context_menu(True)
+        except Exception:
+            pass
 
     DEFAULT_KAOMOJI = [
         "¯\\_(ツ)_/¯", "(╯°□°)╯︵ ┻━┻", "ಠ_ಠ", "(づ｡◕‿‿◕｡)づ",
@@ -5288,10 +5299,14 @@ def main():
             if len(event) > 1 and event[1] == state["pair_gen"]:
                 pin_var.set("··· ···")
         elif kind == "unrevoke":
-            _allow_device(event[1])
+            state["legacy_peer_id"] = event[1]
+            if event[1] != config["id"]:
+                _allow_device(event[1])
         elif kind == "paired":
             if len(event) > 3 and event[3] != state["pair_gen"]:
                 return False
+            if state.pop("legacy_peer_id", "") == config["id"]:
+                return False  # our own join attempt
             save_device("pair:" + event[2], event[1], event[2], update_last_ip=True)
             toast(f"{event[1]} joined")
             new_pairing()
@@ -5299,6 +5314,8 @@ def main():
             _, cid, cname, cip, pkey, pgen = event
             if pgen != state["pair_gen"]:
                 return False
+            if cid and cid == config["id"]:
+                return False  # entered our own code
             dev_id = cid or ("pair:" + cip)
             _save_peer_key(dev_id, pkey)
             save_device(dev_id, cname, cip, update_last_ip=True)
@@ -5311,7 +5328,9 @@ def main():
                 toast("Too many wrong codes, new code created")
                 new_pairing()
         elif kind == "joined":
-            if event[1]:
+            if event[1] and (len(event[1]) > 3 and event[1][3] == config["id"]):
+                toast("This is this device's own code - enter the code shown on the other device")
+            elif event[1]:
                 res = event[1]
                 if len(res) >= 5 and res[4]:
                     pkey, hname, hip, hid, _ = res

@@ -29,6 +29,7 @@ Source: "..\dist\CrossClipboard\*"; DestDir: "{app}"; Flags: recursesubdirs igno
 [Icons]
 Name: "{group}\Cross Clipboard"; Filename: "{app}\CrossClipboard.exe"
 Name: "{autodesktop}\Cross Clipboard"; Filename: "{app}\CrossClipboard.exe"; Tasks: desktopicon
+Name: "{userappdata}\Microsoft\Windows\SendTo\Phone (Cross Clipboard)"; Filename: "{app}\CrossClipboard.exe"; Parameters: "--send"; Tasks: contextmenu
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "CrossClipboard"; ValueData: """{app}\CrossClipboard.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
@@ -41,8 +42,8 @@ Root: HKCU; Subkey: "Software\Classes\Directory\shell\CrossClipboardSend\command
 
 [Run]
 Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Cross Clipboard"""; Flags: runhidden
-Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Cross Clipboard"" dir=in action=allow program=""{app}\CrossClipboard.exe"" protocol=TCP localport=47821 profile=private,domain"; Flags: runhidden
-Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Cross Clipboard"" dir=in action=allow program=""{app}\CrossClipboard.exe"" protocol=UDP localport=47821-47822 profile=private,domain"; Flags: runhidden
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Cross Clipboard"" dir=in action=allow program=""{app}\CrossClipboard.exe"" protocol=TCP localport=47821 profile=any"; Flags: runhidden
+Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Cross Clipboard"" dir=in action=allow program=""{app}\CrossClipboard.exe"" protocol=UDP localport=47821-47822 profile=any"; Flags: runhidden
 Filename: "{app}\CrossClipboard.exe"; Description: "Start Cross Clipboard"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]

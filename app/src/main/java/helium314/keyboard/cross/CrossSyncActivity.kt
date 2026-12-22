@@ -308,7 +308,7 @@ class CrossSyncActivity : CrossScreen() {
         combined.addAll(custom)
         combined.addAll(CrossSync.DEFAULT_KAOMOJI)
         combined.addAll(CrossSync.DEFAULT_EMOJIS)
-        AlertDialog.Builder(this)
+        val snippetDialog = AlertDialog.Builder(this)
             .setTitle("Emoji, Kaomoji & Snippets")
             .setItems(combined.toTypedArray()) { _, which ->
                 val text = combined[which]
@@ -340,7 +340,27 @@ class CrossSyncActivity : CrossScreen() {
                     .show()
             }
             .setNegativeButton("Close", null)
-            .show()
+            .create()
+        snippetDialog.setOnShowListener {
+            snippetDialog.listView.setOnItemLongClickListener { _, _, pos, _ ->
+                if (pos < custom.size) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Delete snippet?")
+                        .setMessage(custom[pos])
+                        .setPositiveButton("Delete") { _, _ ->
+                            custom.removeAt(pos)
+                            CrossSync.saveSnippets(this, custom)
+                            snippetDialog.dismiss()
+                            toast("Snippet deleted")
+                            showSnippetsDialog()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } else toast("Built-in items can't be deleted")
+                true
+            }
+        }
+        snippetDialog.show()
     }
 
     private fun menu(anchor: View) {

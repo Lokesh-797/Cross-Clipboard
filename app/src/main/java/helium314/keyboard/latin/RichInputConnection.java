@@ -328,7 +328,7 @@ public final class RichInputConnection implements PrivateCommandPerformer {
      */
     public void replaceTextAtCursor(String textToReplace, CharSequence textToCommit, int newCursorPosition) {
         if (mComposingText.toString().equals(textToReplace)) {
-            commitText(textToReplace, newCursorPosition);
+            commitText(textToCommit, newCursorPosition);
             return;
         }
         // find length to delete before / after cursor, at start assume cursor is after the word
@@ -338,13 +338,13 @@ public final class RichInputConnection implements PrivateCommandPerformer {
         if (!TextUtils.equals(before, textToReplace)) { // not actually after the word
             CharSequence after = getTextAfterCursor(textToReplace.length(), 0);
             if (before == null || after == null) {
-                commitText(textToReplace, newCursorPosition);
+                commitText(textToCommit, newCursorPosition);
                 return;
             }
             String both = before.toString() + after;
             int startIndex = both.indexOf(textToReplace);
             if (startIndex == -1) {
-                commitText(textToReplace, newCursorPosition);
+                commitText(textToCommit, newCursorPosition);
                 return;
             }
             lengthBefore = textToReplace.length() - startIndex;
