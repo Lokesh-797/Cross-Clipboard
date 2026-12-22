@@ -404,9 +404,10 @@ class CrossFilesActivity : CrossScreen() {
             rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             addSpaced(rows!!, 8)
         }
+        // the history box reaches down to the note below it, and grows (page scrolls) with a long history
+        fillRemaining(list.getChildAt(list.childCount - 1))
 
         list.note("Files are encrypted and sent directly over WiFi. Incoming files ask before saving unless Auto-save is enabled for that device in Devices → ⋮.")
-        list.addView(View(this), LinearLayout.LayoutParams(1, dp(48)))
         refresh()
     }
 

@@ -3000,19 +3000,18 @@ def make_widgets(tk, ttk, scale=1.0):
                 self.coords(self._wave_item, x0, 0)
 
     class NavBar(tk.Canvas):
-        """HD floating pill dock with gradient highlight and vector icons."""
+        """Full-width bottom tab bar; the gradient highlight covers the whole tab (icon and text)."""
         def __init__(self, parent, items, command):
             self.pbg = BG1
             self.items, self.command, self.active = items, command, items[0][0]
-            self.w, self.h = sc(680), sc(54)
+            self.w, self.h = sc(680), sc(56)
             self._img = None
             tk.Canvas.__init__(self, parent, height=self.h, bg=self.pbg, highlightthickness=0, bd=0, cursor="hand2")
             self.bind("<Configure>", self._on_size)
             self.bind("<ButtonRelease-1>", self._click)
 
         def _geometry(self):
-            width = min(self.w - sc(28), sc(680))
-            return (self.w - width) / 2, width
+            return 0, max(self.w, sc(240))
 
         def _on_size(self, e):
             self.w = max(e.width, sc(240))
@@ -3036,25 +3035,20 @@ def make_widgets(tk, ttk, scale=1.0):
             def build():
                 aa = 2
                 W_, H_ = w * aa, h * aa
-                L_, D_ = int(left * aa), int(width * aa)
                 y0, y1 = 4 * aa, H_ - 5 * aa
-                r = (y1 - y0) // 2
-                img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
+                img = Image.new("RGBA", (W_, H_), _hex_rgba(NAVBG))
                 d = ImageDraw.Draw(img)
-                # Outer dock pill
-                d.rounded_rectangle((L_, y0, L_ + D_, y1), r, fill=_hex_rgba(NAVBG, 250),
-                                    outline=_hex_rgba("#294a86"), width=aa)
-                seg = D_ / len(self.items)
+                d.line([(0, 0), (W_, 0)], fill=_hex_rgba("#294a86"), width=aa * 2)
+                seg = W_ / len(self.items)
                 for i, (item_key, icon_name, label) in enumerate(self.items):
-                    x0 = L_ + seg * i
+                    x0 = seg * i
                     cx = x0 + seg / 2
                     on = item_key == self.active
                     if on:
-                        px0, py0, px1, py1 = int(x0 + 5 * aa), y0 + 4 * aa, int(x0 + seg - 5 * aa), y1 - 4 * aa
-                        pr = (py1 - py0) // 2
+                        px0, py0, px1, py1 = int(x0 + 6 * aa), y0 + aa, int(x0 + seg - 6 * aa), y1 + aa
                         grad = _hgrad_rgba(px1 - px0, py1 - py0, "#5047ea", "#229ce8")
                         mask = Image.new("L", (px1 - px0, py1 - py0), 0)
-                        ImageDraw.Draw(mask).rounded_rectangle((0, 0, px1 - px0 - 1, py1 - py0 - 1), pr, fill=255)
+                        ImageDraw.Draw(mask).rounded_rectangle((0, 0, px1 - px0 - 1, py1 - py0 - 1), int(sc(14) * aa), fill=255)
                         img.paste(grad, (px0, py0), mask)
                     _draw_vector_icon(d, icon_name, cx, y0 + (y1 - y0) * 0.34, 17 * aa * scale,
                                       "#ffffff" if on else "#8ea6cc", stroke=max(2, int(1.8 * aa * scale)))
@@ -3517,29 +3511,9 @@ def main():
                 pass
 
     def make_modal(parent=root):
-        """Creates an in-window centered dark rounded modal over a blurred snapshot of the app behind it."""
+        """Creates a centered rounded dialog right on the current screen; a local grab keeps it modal."""
         close_modal()
-        blur_photo = None
-        try:
-            from PIL import Image as _BImg, ImageFilter as _BFilter, ImageGrab as _BGrab, ImageTk as _BITk
-            root.update_idletasks()
-            rx, ry = root.winfo_rootx(), root.winfo_rooty()
-            rw, rh = max(1, root.winfo_width()), max(1, root.winfo_height())
-            snap = _BGrab.grab(bbox=(rx, ry, rx + rw, ry + rh)).convert("RGBA")
-            blurred = snap.filter(_BFilter.GaussianBlur(radius=9))
-            tint = _BImg.new("RGBA", blurred.size, (6, 12, 28, 110))
-            composed = _BImg.alpha_composite(blurred, tint).convert("RGB")
-            blur_photo = _BITk.PhotoImage(composed)
-        except Exception:
-            blur_photo = None
-
-        backdrop = tk.Canvas(root, bg="#081126", highlightthickness=0, bd=0)
-        backdrop.place(x=0, y=0, relwidth=1.0, relheight=1.0)
-        if blur_photo is not None:
-            backdrop._blur_img = blur_photo
-            backdrop.create_image(0, 0, image=blur_photo, anchor="nw")
-        backdrop.lift()
-        card_wrap = W.Card(backdrop, pad=4, fill=CARD, outline="#3460a8", radius=18)
+        card_wrap = W.Card(root, pad=4, fill=CARD, outline="#4a8be0", radius=6)
         card_wrap.place(relx=0.5, rely=0.5, anchor="center")
 
         class _ModalHandle(tk.Frame):
@@ -3548,15 +3522,41 @@ def main():
                 tk.Frame.pack(self, fill="both", expand=True)
                 self._on_close = None
                 self._closed = False
-                self._esc_id = root.bind("<Escape>", lambda _e: self.destroy(), add="+")
-                backdrop.bind("<Button-1>", lambda e: self.destroy() if e.widget is backdrop else None)
+                root.bind("<Escape>", lambda _e: self.destroy(), add="+")
 
             def protocol(self, name, func):
                 if name == "WM_DELETE_WINDOW":
                     self._on_close = func
 
-            def geometry(self, *_a, **_kw):
+            def geometry(self, spec="", *_a, **_kw):
+                # callers pass "WxH+X+Y" as for a window; only the size matters, the card stays centered
+                try:
+                    w, h = (int(v) for v in spec.split("+")[0].split("x"))
+                    self._fit(w, h)
+                except ValueError:
+                    pass
                 return ""
+
+            def _fit(self, w=0, h=0):
+                if self._closed:
+                    return
+                edge = 2 * card_wrap.pad
+                w = max(w, self.winfo_reqwidth()) + edge
+                h = max(h, self.winfo_reqheight()) + edge
+                card_wrap.configure(width=min(w, root.winfo_width() - S(16)),
+                                    height=min(h, root.winfo_height() - S(16)))
+
+            def show(self):
+                if self._closed:
+                    return
+                self.update_idletasks()
+                self._fit()
+                # Canvas.lift() is tag_raise(), so raise the widget through Misc
+                tk.Misc.tkraise(card_wrap)
+                try:
+                    card_wrap.grab_set()
+                except tk.TclError:
+                    root.after(60, self.show)  # not on screen yet
 
             def destroy(self):
                 if self._closed:
@@ -3568,7 +3568,7 @@ def main():
                 cb = self._on_close
                 self._on_close = None
                 try:
-                    backdrop.destroy()
+                    card_wrap.destroy()
                 except Exception:
                     pass
                 if cb:
@@ -3579,6 +3579,7 @@ def main():
 
         handle = _ModalHandle(card_wrap.body)
         active_modal["win"] = handle
+        root.after_idle(handle.show)
         return handle
     root.after(40, lambda: _apply_dark_titlebar(root))
     root.configure(bg=BG1)
@@ -4813,6 +4814,8 @@ def main():
                 diag_var.set(build_diagnostics_text())
             except Exception:
                 pass
+        if page_name == "devices":
+            ts_ip_label.configure(text=f"This PC's IP: {my_ip()}")
         # Pairing mode is active ONLY while the Devices screen is open & visible
         if page_name == "devices" and state["visible"]:
             new_pairing()
@@ -4830,10 +4833,13 @@ def main():
                 except Exception:
                     pass
             return "break"
-        for s in scrollers:
+        shown = [s for s in scrollers if s.winfo_ismapped() and state["page"] in s.pages]
+        if len(shown) > 1:
+            under = str(root.winfo_containing(e.x_root, e.y_root) or "")
+            shown = [s for s in shown if under == str(s) or under.startswith(str(s) + ".")]
+        for s in shown:
             try:
-                if s.winfo_ismapped() and state["page"] in s.pages:
-                    s.wheel(e.delta)
+                s.wheel(e.delta)
             except Exception:
                 pass
 
@@ -4945,55 +4951,6 @@ def main():
     pages["files"].resized = layout_files
 
     # ---------------------------------------------------------- dialog helpers (used by Devices & Settings)
-    def show_troubleshoot_dialog():
-        dlg = make_modal(root)
-        body = tk.Frame(dlg, bg=CARD, padx=S(18), pady=S(16))
-        body.pack(fill="both", expand=True, padx=1, pady=1)
-        lab(body, "Troubleshoot / Connect via IP", 13, FG, True, bg=CARD).pack(anchor="w")
-        lab(body, f"This PC's IP: {my_ip()}", 10, ACCENT, True, bg=CARD).pack(anchor="w", pady=(S(10), S(2)))
-        lab(body, "Other device's IP (separate several with spaces)", 8, DIM, bg=CARD).pack(anchor="w", pady=(0, S(4)))
-        draft_hosts = tk.StringVar(value=hosts_var.get())
-        ip_entry = entry_box(body, draft_hosts)
-        ip_entry.pack(fill="x", ipady=S(6), ipadx=S(6))
-        ip_entry.focus_set()
-        lab(body, "6-digit code (optional, to pair a new device directly via IP)", 8, DIM, bg=CARD).pack(anchor="w", pady=(S(10), S(4)))
-        draft_pin = tk.StringVar()
-        pin_entry = entry_box(body, draft_pin)
-        pin_entry.pack(fill="x", ipady=S(6), ipadx=S(6))
-        btn_row = tk.Frame(body, bg=CARD)
-        btn_row.pack(fill="x", pady=(S(14), 0))
-        btn_row.columnconfigure(0, weight=1, uniform="td")
-        btn_row.columnconfigure(1, weight=1, uniform="td")
-        btn_row.columnconfigure(2, weight=1, uniform="td")
-
-        def do_connect():
-            ip_val = draft_hosts.get().strip()
-            pin_val = "".join(c for c in draft_pin.get() if c.isdigit())
-            if len(pin_val) == 6 and ip_val:
-                pair_via_ip(ip_val, pin_val)
-            else:
-                hosts_var.set(ip_val)
-                save_ip_and_connect()
-            dlg.destroy()
-
-        def do_pair():
-            ip_val = draft_hosts.get().strip()
-            pin_val = "".join(c for c in draft_pin.get() if c.isdigit())
-            if not ip_val or len(pin_val) != 6:
-                status.set("Enter both IP address and 6-digit code")
-                return
-            pair_via_ip(ip_val, pin_val)
-            dlg.destroy()
-
-        W.Btn(btn_row, "Close", dlg.destroy, kind="ghost", height=34, size=9, radius=17).grid(row=0, column=0, sticky="ew", padx=(0, S(3)))
-        W.Btn(btn_row, "Pair via IP", do_pair, kind="ghost", height=34, size=9, radius=17).grid(row=0, column=1, sticky="ew", padx=S(3))
-        W.Btn(btn_row, "Connect", do_connect, kind="grad", height=34, size=9, radius=17).grid(row=0, column=2, sticky="ew", padx=(S(3), 0))
-        dlg.update_idletasks()
-        dw, dh = max(S(410), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
-        rx = root.winfo_x() + (root.winfo_width() - dw) // 2
-        ry = root.winfo_y() + (root.winfo_height() - dh) // 2
-        dlg.geometry(f"{dw}x{dh}+{max(0, rx)}+{max(0, ry)}")
-
     def show_history_dialog():
         hist = [h for h in config.get("clip_history", []) if isinstance(h, dict) and h.get("t")]
         dlg = make_modal(root)
@@ -5262,7 +5219,6 @@ def main():
             cv.bind("<ButtonRelease-1>", lambda e: (close_menu(), action()))
             draw()
 
-        add_item("Troubleshoot / Connect via IP", "link", show_troubleshoot_dialog)
         add_item("Forget all devices", "cancel", forget_all_devices)
         win.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
@@ -5283,8 +5239,13 @@ def main():
     W.Btn(dhead, "?", show_devices_help, kind="ghost", height=34, width=36, size=12, radius=17).pack(side="right", padx=(S(6), 0))
     W.Btn(dhead, "", retry, kind="ghost", height=34, width=36, size=12, radius=17, icon="refresh").pack(side="right")
 
-    left_col = tk.Frame(bd, bg=BG)
-    left_col.grid(row=1, column=0, sticky="nsew", padx=(0, S(6)), pady=S(4))
+    # the left column scrolls when the window is too low for all three cards
+    left_scroller = W.Scroller(bd)
+    left_scroller.grid(row=1, column=0, sticky="nsew", padx=(0, S(6)), pady=S(4))
+    left_scroller.canvas.configure(width=S(414))
+    left_scroller.pages = ("devices",)
+    scrollers.append(left_scroller)
+    left_col = left_scroller.inner
 
     pair_card = W.Card(left_col, pad=14)
     pair_card.pack(fill="x", pady=(0, S(8)))
@@ -5384,6 +5345,54 @@ def main():
     W.Btn(join_card.body, "Join Device", do_join, kind="grad", height=38, size=10, radius=19, icon="arrow_right").pack(fill="x", pady=(S(12), 0))
     tk.Label(join_card.body, textvariable=join_err_var, bg=CARD, fg="#ff6b6b", font=font(8, True),
              anchor="center", wraplength=S(320)).pack(fill="x", pady=(S(6), 0))
+
+    ts_card = W.Card(left_col, pad=14)
+    ts_card.pack(fill="x", pady=(S(8), 0))
+    ts_head = tk.Frame(ts_card.body, bg=CARD)
+    ts_head.pack(fill="x")
+    lab(ts_head, "Troubleshoot / Connect via IP", 11, FG, True, bg=CARD).pack(side="left")
+    W.icon_widget(ts_head, "link", size=18, color=DIM, bg=CARD).pack(side="right")
+    ts_ip_label = lab(ts_card.body, f"This PC's IP: {my_ip()}", 9, ACCENT, True, bg=CARD)
+    ts_ip_label.pack(fill="x", pady=(S(3), S(6)))
+    ts_fields = tk.Frame(ts_card.body, bg=CARD)
+    ts_fields.pack(fill="x")
+    ts_fields.columnconfigure(0, weight=3, uniform="tsf")
+    ts_fields.columnconfigure(1, weight=2, uniform="tsf")
+    ts_ip = tk.StringVar(value=hosts_var.get())
+    ts_pin = tk.StringVar()
+    lab(ts_fields, "Other device's IP", 8, DIM, bg=CARD).grid(row=0, column=0, sticky="w")
+    lab(ts_fields, "Code (to pair new)", 8, DIM, bg=CARD).grid(row=0, column=1, sticky="w", padx=(S(8), 0))
+    entry_box(ts_fields, ts_ip, width=1).grid(row=1, column=0, sticky="ew", ipady=S(5))
+    entry_box(ts_fields, ts_pin, width=1).grid(row=1, column=1, sticky="ew", ipady=S(5), padx=(S(8), 0))
+    ts_msg = tk.StringVar()
+    ts_watch = {"until": 0.0}
+
+    def _ts_status(*_):
+        if time.time() < ts_watch["until"]:
+            ts_msg.set(status.get())
+    status.trace_add("write", _ts_status)
+
+    def ts_connect():
+        ts_watch["until"] = time.time() + 20
+        ip_val = ts_ip.get().strip()
+        if len("".join(c for c in ts_pin.get() if c.isdigit())) == 6 and ip_val:
+            pair_via_ip(ip_val, ts_pin.get())
+        else:
+            hosts_var.set(ip_val)
+            save_ip_and_connect()
+
+    def ts_pair():
+        ts_watch["until"] = time.time() + 20
+        pair_via_ip(ts_ip.get().strip(), ts_pin.get())
+
+    ts_btns = tk.Frame(ts_card.body, bg=CARD)
+    ts_btns.pack(fill="x", pady=(S(10), 0))
+    ts_btns.columnconfigure(0, weight=1, uniform="tsb")
+    ts_btns.columnconfigure(1, weight=1, uniform="tsb")
+    W.Btn(ts_btns, "Pair via IP", ts_pair, kind="ghost", height=34, size=9, radius=17).grid(row=0, column=0, sticky="ew", padx=(0, S(3)))
+    W.Btn(ts_btns, "Connect", ts_connect, kind="grad", height=34, size=9, radius=17).grid(row=0, column=1, sticky="ew", padx=(S(3), 0))
+    tk.Label(ts_card.body, textvariable=ts_msg, bg=CARD, fg=DIM, font=font(8),
+             anchor="center", wraplength=S(360)).pack(fill="x", pady=(S(6), 0))
 
     saved_card = W.Card(bd, pad=14, fill_height=True)
     saved_card.grid(row=1, column=1, sticky="nsew", padx=(S(6), 0), pady=S(4))

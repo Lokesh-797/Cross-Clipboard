@@ -39,7 +39,7 @@ abstract class CrossScreen : Activity() {
         window.decorView.setBackgroundColor(BACKGROUND)
         CrossPrefs.load(this)
         CrossPrefs.loadLearned(this)
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(32)) }
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(8), dp(16), dp(if (tab >= 0) 10 else 32)) }
         scroll = ScrollView(this).apply { isFillViewport = true; addView(list) }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -102,6 +102,9 @@ abstract class CrossScreen : Activity() {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, dp(6))
+                if (chosen) background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(0xFF2F57D8.toInt(), 0xFF2E86E6.toInt())).apply { cornerRadius = dp(18).toFloat(); setStroke(dp(1), 0xFF5AA2FF.toInt()) }
                 isClickable = true
                 setOnClickListener {
                     if (!chosen) {
@@ -117,14 +120,12 @@ abstract class CrossScreen : Activity() {
             }
             val holder = LinearLayout(this).apply {
                 gravity = Gravity.CENTER
-                if (chosen) background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(0xFF2F57D8.toInt(), 0xFF2E86E6.toInt())).apply { cornerRadius = dp(18).toFloat(); setStroke(dp(1), 0xFF5AA2FF.toInt()) }
                 addView(icon(iconRes, if (chosen) 0xFFBFE0FF.toInt() else SECONDARY, 22))
             }
-            item.addView(holder, LinearLayout.LayoutParams(dp(56), dp(32)))
-            item.addView(label(name, 10.5f, if (chosen) TEXT else SECONDARY).apply { gravity = Gravity.CENTER; maxLines = 1 },
-                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(3) })
-            bar.addView(item, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            item.addView(holder, LinearLayout.LayoutParams(dp(56), dp(26)))
+            item.addView(label(name, 10.5f, if (chosen) Color.WHITE else SECONDARY).apply { gravity = Gravity.CENTER; maxLines = 1 },
+                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(1) })
+            bar.addView(item, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         }
         return bar
     }
@@ -255,6 +256,11 @@ abstract class CrossScreen : Activity() {
             build()
         }
         list.addSpaced(card, if (title != null) 6 else 12)
+    }
+
+    /** Lets [view] (a direct child of [list]) take the free height of the screen; it still grows with its content. */
+    protected fun fillRemaining(view: View) {
+        (view.layoutParams as LinearLayout.LayoutParams).weight = 1f
     }
 
     protected fun LinearLayout.note(text: String) = label(text, 13f, SECONDARY).also { addSpaced(it, 6) }

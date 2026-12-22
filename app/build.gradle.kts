@@ -142,6 +142,9 @@ dependencies {
     implementation("sh.calvin.reorderable:reorderable:3.1.0") // for easier re-ordering
     implementation("com.github.skydoves:colorpicker-compose:1.1.3") // for user-defined colors, newer requires minSdk 23
 
+    // QR code reading for the in-app pairing scanner (pure Java, 3.3.x still runs on minSdk 21)
+    implementation("com.google.zxing:core:3.3.3")
+
     // test
     testImplementation(kotlin("test"))
     testImplementation("junit:junit:4.13.2")

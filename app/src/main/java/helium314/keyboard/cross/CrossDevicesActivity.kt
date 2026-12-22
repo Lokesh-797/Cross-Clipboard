@@ -105,7 +105,7 @@ class CrossDevicesActivity : CrossScreen() {
         requestNetworkPermission()
         CrossSync.join(this, pin) { name ->
             if (isFinishing || isDestroyed) return@join
-            if (name == null) toast("Could not pair via QR code")
+            if (name == null) toast("Connection failed — check that both devices are on the same WiFi")
             else { toast("Connected with $name"); if (resumed) rebuild() }
         }
     }
@@ -148,15 +148,8 @@ class CrossDevicesActivity : CrossScreen() {
     }
 
     private fun launchQrScanner() {
-        val scanIntent = Intent("com.google.zxing.client.android.SCAN").apply {
-            putExtra("SCAN_MODE", "QR_CODE_MODE")
-        }
-        try {
-            @Suppress("DEPRECATION")
-            startActivityForResult(scanIntent, 21)
-        } catch (_: Exception) {
-            toast("Scan the QR code with your Camera app to pair automatically")
-        }
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(this, CrossScanActivity::class.java), 21)
     }
 
     @Deprecated("Deprecated in Java")
@@ -165,7 +158,11 @@ class CrossDevicesActivity : CrossScreen() {
         if (requestCode == 21 && resultCode == RESULT_OK) {
             val content = data?.getStringExtra("SCAN_RESULT") ?: return
             val uri = try { android.net.Uri.parse(content) } catch (_: Exception) { return }
-            handlePairingDeepLink(Intent(Intent.ACTION_VIEW, uri))
+            if (uri.scheme != "crossclip" || uri.host != "pair" || uri.getQueryParameter("pin")?.count { it.isDigit() } != 6) {
+                toast("Connection failed: not a Cross Clipboard QR code")
+                return
+            }
+            setIntent(Intent(Intent.ACTION_VIEW, uri)) // onResume, which follows, pairs with it
         }
     }
 
@@ -518,7 +515,7 @@ class CrossDevicesActivity : CrossScreen() {
         if (sideBySide) {
             list.addSpaced(LinearLayout(this).apply {
                 addView(pairCard, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
-                addView(joinCard, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
+                addView(joinCard, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = dp(6) }) // same height as the pairing card
             }, 14)
         } else {
             list.addSpaced(pairCard, 14)
@@ -532,6 +529,7 @@ class CrossDevicesActivity : CrossScreen() {
         devicesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         saved.addSpaced(devicesBox!!, 4)
         list.addSpaced(saved, 14)
+        fillRemaining(saved)
         fillDevices()
     }
 }

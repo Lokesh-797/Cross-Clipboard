@@ -2,6 +2,14 @@
 
 ## 2026-12-22
 
+### Added / Fixed (In-app QR scanner, Windows popups, full-width tabs, Troubleshoot card)
+- **Fixed Windows popups not opening** ([windows/crossclip.py](windows/crossclip.py)): `backdrop.lift()` on a Canvas is `tag_raise()` and raised an error, leaving only the blurred screen. The blur/dark backdrop is removed; dialogs now open directly on the current screen and stay modal. They close with their buttons or `Escape` (no longer by clicking outside).
+- **In-app QR scanner (Android)** ([CrossScanActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossScanActivity.kt), [CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt), [AndroidManifest.xml](app/src/main/AndroidManifest.xml), [build.gradle.kts](app/build.gradle.kts)): **Scan QR code** opens the camera inside the app, closes it after reading and shows a connected / failed toast. Adds the `CAMERA` permission and `com.google.zxing:core:3.3.3`.
+- **History and Saved Devices boxes fill the screen (Android)** ([CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt), [CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt)): **Transferring** reaches down to the note below it, **Saved Devices** to the tabs; both grow with their content and the page scrolls.
+- **Equal pairing cards (Android):** **Join Another Device** is now as tall as **Your Pairing Code**.
+- **Tabs:** the Windows bar spans the full window width; the Android highlight covers icon and text.
+- **Troubleshoot / Connect via IP (Windows)** is now a card under **Join Another Device** instead of a `⋮` menu item; the left column scrolls on small windows.
+
 ### Improved / Fixed (Compact Android pairing cards, blurred Windows modal backdrops, dark OS title bar, smooth History/Snippets scroll & Smart Switch-style Settings)
 - **Compact Android pairing cards & QR fit** ([CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt)): Removed the extra `weight = 1f` spacer and switched side-by-side cards back to wrap-content height (`qrTile` `122 dp` `FIT_CENTER`), so both pairing cards stay compact and **Saved Devices** stays visible immediately below them.
 - **Blurred backdrop behind Windows modal popups** ([windows/crossclip.py](windows/crossclip.py)): `make_modal()` now captures a snapshot of the app window behind the dialog and applies a smooth Gaussian blur + subtle tint instead of a solid dark screen (falls back safely if capture is unavailable).
