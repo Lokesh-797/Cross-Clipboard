@@ -44,8 +44,13 @@ abstract class CrossScreen : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
-            background = if (glass) GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0xFF070B16.toInt(), 0xFF0B1330.toInt(), 0xFF0A0E1E.toInt())) else rounded(BACKGROUND, 0)
+            background = when {
+                tab == 2 -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(0xFF04060D.toInt(), 0xFF070C1F.toInt(), 0xFF050812.toInt()))
+                glass -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(0xFF070B16.toInt(), 0xFF0B1330.toInt(), 0xFF0A0E1E.toInt()))
+                else -> rounded(BACKGROUND, 0)
+            }
         }
         root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         if (tab >= 0) root.addView(bottomBar())
@@ -65,7 +70,7 @@ abstract class CrossScreen : Activity() {
             Triple("Clipboard sync", helium314.keyboard.latin.R.drawable.ic_cross_clipboard, CrossSyncActivity::class.java),
             Triple("Keyboard setting", helium314.keyboard.latin.R.drawable.ic_cross_keyboard, CrossKeyboardSettingsActivity::class.java))
         val bar = LinearLayout(this).apply {
-            setBackgroundColor(0xFF0A101F.toInt())
+            setBackgroundColor(if (tab == 2) 0xFF060912.toInt() else 0xFF0A101F.toInt())
             setPadding(dp(8), dp(6), dp(8), dp(8))
         }
         tabs.forEachIndexed { index, (name, iconRes, target) ->

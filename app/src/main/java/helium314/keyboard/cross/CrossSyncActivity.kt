@@ -519,6 +519,8 @@ class CrossSyncActivity : CrossScreen() {
             })
             info.addView(sub)
             val autoSave = CrossSync.isAutoSave(this, device.id, device.ip)
+            val isDefault = CrossSync.defaultDeviceId(this) == device.id
+            val pillsRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
             val autoChip = pill(if (autoSave) "Auto-save: ON" else "Ask before saving",
                 if (autoSave) 0xFF5EB8FF.toInt() else 0xFFFFB74D.toInt(),
                 if (autoSave) 0x223A82F7 else 0x22FF9800, 10.5f).apply {
@@ -528,7 +530,20 @@ class CrossSyncActivity : CrossScreen() {
                     fillDevices()
                 }
             }
-            info.addView(autoChip, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
+            val defChip = pill(if (isDefault) "★ Default" else "Set default",
+                if (isDefault) 0xFF4CD27A.toInt() else SECONDARY,
+                if (isDefault) 0x3322AA55 else 0x22FFFFFF, 10.5f).apply {
+                isClickable = true
+                setOnClickListener {
+                    val next = if (isDefault) "" else device.id
+                    CrossSync.setDefaultDevice(this@CrossSyncActivity, next)
+                    toast(if (next.isEmpty()) "Default device cleared (syncs to all)" else "${device.name} set as default")
+                    fillDevices()
+                }
+            }
+            pillsRow.addView(autoChip)
+            pillsRow.addView(defChip, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+            info.addView(pillsRow, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
             line.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
             val connectButton = smallButton(if (isOn) "Connected" else "Connect", textSizeSp = 12f, padH = 8) { if (!isOn) connect(device) }
             if (isOn) { connectButton.alpha = 0.4f; connectButton.isEnabled = false; connectButton.isClickable = false }

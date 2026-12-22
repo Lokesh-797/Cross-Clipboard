@@ -304,29 +304,50 @@ class CrossFilesActivity : CrossScreen() {
         val devices = CrossSync.saved(this)
         val online = CrossSync.onlineIps()
         if (selected == null || devices.none { it.ip == selected }) {
+            val defId = CrossSync.defaultDeviceId(this)
             val last = CrossSync.lastConnectedIp(this)
-            selected = devices.firstOrNull { it.ip == last && it.ip in online }?.ip
+            selected = devices.firstOrNull { defId.isNotEmpty() && it.id == defId }?.ip
+                ?: devices.firstOrNull { it.ip == last && it.ip in online }?.ip
                 ?: devices.firstOrNull { it.ip in online }?.ip
                 ?: devices.firstOrNull { it.ip == last }?.ip
                 ?: devices.firstOrNull()?.ip
         }
         shownSending = CrossSync.queueSending
 
-        // who gets the files
+        // who gets the files (defaults to Default device; dropdown picks any device for this transfer only)
         if (devices.isEmpty()) card { note(if (CrossSync.running) "No saved devices yet. Pair a device in Clipboard sync." else "Clipboard sync is off. Switch it on in Clipboard sync first.") }
         else {
-            val strip = LinearLayout(this)
-            devices.forEach { device ->
-                val isOn = device.ip in online
-                val chosen = selected == device.ip
-                strip.addView(label("${if (isOn) "●" else "○"}  ${device.name}", 14f, if (chosen) TEXT else SECONDARY).apply {
-                    setPadding(dp(14), dp(8), dp(14), dp(8))
-                    background = if (chosen) glassDrawable(18, 0x553A82F7, 0xFF3A82F7.toInt()) else glassDrawable(18)
-                    isClickable = true
-                    setOnClickListener { selected = device.ip; rebuild() }
-                }, LinearLayout.LayoutParams(WRAP_CONTENT_, WRAP_CONTENT_).apply { rightMargin = dp(8) })
+            val defId = CrossSync.defaultDeviceId(this)
+            val cur = devices.firstOrNull { it.ip == selected } ?: devices.first()
+            val curOn = cur.ip in online
+            val curDef = defId.isNotEmpty() && cur.id == defId
+            val selector = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = glassDrawable(18, 0x221F4B8A, 0x663A82F7)
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                isClickable = true
+                addView(label("Send to", 12.5f, 0xFF5EB8FF.toInt()).apply { setTypeface(typeface, Typeface.BOLD) })
+                addView(label("  ${if (curOn) "●" else "○"}  ${cur.name}${if (curDef) "  ★" else ""}", 14f, TEXT).apply {
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f))
+                addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 18))
+                setOnClickListener { anchor ->
+                    val pm = PopupMenu(this@CrossFilesActivity, anchor)
+                    devices.forEachIndexed { idx, d ->
+                        val isOn = d.ip in online
+                        val isDef = defId.isNotEmpty() && d.id == defId
+                        pm.menu.add(0, idx, idx, "${if (isOn) "●" else "○"}  ${d.name}${if (isDef) " (Default)" else ""}")
+                    }
+                    pm.setOnMenuItemClickListener { mi ->
+                        selected = devices[mi.itemId].ip
+                        rebuild()
+                        true
+                    }
+                    pm.show()
+                }
             }
-            list.addSpaced(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(strip) }, 4)
+            list.addSpaced(selector, 4)
         }
 
         // compact progress ring

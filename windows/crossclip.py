@@ -788,6 +788,7 @@ class SyncCore:
         self.peer_keys = {}
         self.known_ips = {}
         self.revoked_ids = set()
+        self.default_peer_id = ""
         self.on_clip, self.on_image, self.on_peer, self.on_status = on_clip, on_image, on_peer, on_status
         self.peers = {}  # device id -> (name, ip, port, last seen)
         self.seen = {}
@@ -940,16 +941,6 @@ class SyncCore:
     def peer_names(self):
         return sorted(f"{n} ({ip})" for _, n, ip in self.online())
 
-    def probe(self, ip, timeout=3.0):
-        """Says hello to one address and waits for the answer."""
-        end = time.time() + timeout
-        while self.running and time.time() < end:
-            if any(p[2] == ip for p in self.online()):
-                return True
-            self._hello(ip)
-            time.sleep(0.4)
-        return any(p[2] == ip for p in self.online())
-
     def send(self, text):
         if text and len(text) <= 500_000:
             self._broadcast(CLIP, text, b"")
@@ -958,12 +949,27 @@ class SyncCore:
         if data and len(data) <= MAX_DATA:
             self._broadcast(IMAGE, mime, data)
 
+    def set_default_peer_id(self, peer_id):
+        self.default_peer_id = (peer_id or "").strip()
+
     def _broadcast(self, kind, text, data):
         if not self.running:
             return
-        targets = {(ip, port) for _, ip, port, seen in list(self.peers.values()) if time.time() - seen < PEER_TTL}
-        known = {ip for ip, _ in targets}
-        targets |= {(h, self.port) for h in self.hosts if h not in known}
+        targets = set()
+        def_id = self.default_peer_id
+        if def_id:
+            entry = self.peers.get(def_id)
+            if entry and time.time() - entry[3] < PEER_TTL:
+                targets.add((entry[1], entry[2]))
+            else:
+                for kip, kid in list(self.known_ips.items()):
+                    if kid == def_id:
+                        targets.add((kip, self.port))
+                        break
+        else:
+            targets = {(ip, port) for _, ip, port, seen in list(self.peers.values()) if time.time() - seen < PEER_TTL}
+            known = {ip for ip, _ in targets}
+            targets |= {(h, self.port) for h in self.hosts if h not in known}
         for target in targets:
             threading.Thread(target=self._send_one, args=(target, kind, text, data), daemon=True).start()
 
@@ -1452,17 +1458,33 @@ class SyncCore:
                 self._hello(addr[0])
                 self.on_status(f"Connected: {msg[4]}")
 
-    def _hello(self, ip):
+    def _hello(self, ip, try_all=False):
         try:
             k = self._key_for_ip(ip)
             self.udp.sendto(seal(k, HELLO, self.id, self.name, self.port), (ip, self.port))
-            if k is self.key:
-                # address unknown (broadcast / first contact): also hello under every paired device's own key,
+            if k is self.key or try_all:
+                # address unknown or probe: also hello under every paired device's own key,
                 # each device can only open the one made for it
+                sent_keys = {id(k)}
+                if id(self.key) not in sent_keys:
+                    self.udp.sendto(seal(self.key, HELLO, self.id, self.name, self.port), (ip, self.port))
+                    sent_keys.add(id(self.key))
                 for pk in list(self.peer_keys.values()):
-                    self.udp.sendto(seal(pk, HELLO, self.id, self.name, self.port), (ip, self.port))
+                    if id(pk) not in sent_keys:
+                        self.udp.sendto(seal(pk, HELLO, self.id, self.name, self.port), (ip, self.port))
+                        sent_keys.add(id(pk))
         except OSError:
             pass
+
+    def probe(self, ip, timeout=3.0):
+        """Says hello to one address and waits for the answer."""
+        end = time.time() + timeout
+        while self.running and time.time() < end:
+            if any(p[2] == ip for p in self.online()):
+                return True
+            self._hello(ip, try_all=True)
+            time.sleep(0.4)
+        return any(p[2] == ip for p in self.online())
 
     def _announce_loop(self):
         while self.running:
@@ -3149,6 +3171,7 @@ def main():
     config.setdefault("id", uuid.uuid4().hex)
     config.setdefault("hosts", "")
     config.setdefault("devices", [])  # saved devices: {id, name, ip, seen}
+    config.setdefault("default_device", "")  # optional default peer id for clipboard & files
     config.setdefault("peer_keys", {})  # per-device keys: device_id -> dpapi:...
     config.setdefault("revoked_ids", [])  # forgotten device IDs (blocked immediately)
     config.setdefault("last_ip", "")
@@ -3277,6 +3300,7 @@ def main():
                 core_obj.set_peer_key(pid, dec)
         for d in list(config.get("devices", [])):
             core_obj.remember_address(d.get("id", ""), d.get("ip", ""))
+        core_obj.set_default_peer_id(config.get("default_device", ""))
 
     group_key = {"raw": _load_group_key()}
 
@@ -3650,6 +3674,10 @@ def main():
             state["target"] = None
         if config.get("last_ip") == device["ip"]:
             config["last_ip"] = ""
+        if dev_id and config.get("default_device") == dev_id:
+            config["default_device"] = ""
+            if state["core"]:
+                state["core"].set_default_peer_id("")
         save()
         if state["core"]:
             if dev_id:
@@ -3688,11 +3716,17 @@ def main():
         toast(f"Looking for {', '.join(raw_ips)}...")
 
         def probe_work():
+            # Wait briefly if start_core() just bound the sockets
             core = state["core"]
+            for _ in range(10):
+                if core and getattr(core, "running", False):
+                    break
+                time.sleep(0.15)
+                core = state["core"]
             found = False
             for ip in raw_ips:
                 try:
-                    if core and core.probe(ip, 4.0):
+                    if core and core.probe(ip, 6.0):
                         events.put(("probe", ip, True))
                         found = True
                 except Exception:
@@ -4279,15 +4313,33 @@ def main():
                 r["check"].pack_forget()
                 r["pct"].configure(text="")
 
+    def _set_default_device(device):
+        dev_id = device.get("id", "")
+        cur = config.get("default_device", "")
+        next_id = "" if (cur and cur == dev_id) else dev_id
+        config["default_device"] = next_id
+        save()
+        if state["core"]:
+            state["core"].set_default_peer_id(next_id)
+        if next_id:
+            state["target"] = device.get("ip")
+        saved_sig["v"] = target_sig["v"] = None
+        toast(f"{device['name']} set as default" if next_id else "Default device cleared (syncs to all)")
+
     def render_targets():
         core = state["core"]
         online = {ip for _, _, ip in core.online()} if core else set()
         devs = sorted(config["devices"], key=lambda d: d["name"].lower())
+        def_id = config.get("default_device", "")
         if state["target"] not in [d["ip"] for d in devs]:
             state["target"] = None
+        if state["target"] is None and def_id:
+            def_dev = next((d for d in devs if d.get("id") == def_id), None)
+            if def_dev:
+                state["target"] = def_dev["ip"]
         if state["target"] is None and len(online) == 1:
             state["target"] = next(iter(online))
-        sig = (tuple((d["ip"], d["name"], d["ip"] in online) for d in devs), state["target"])
+        sig = (tuple((d["ip"], d["name"], d["ip"] in online, d.get("id") == def_id) for d in devs), state["target"])
         if sig == target_sig["v"]:
             return
         target_sig["v"] = sig
@@ -4295,14 +4347,53 @@ def main():
             child.destroy()
         if not devs:
             lab(targets_frame, "No saved devices yet. Pair one on the Clipboard sync page.", 9, DIM, bg=CARD).pack(fill="x")
-        for d in devs:
-            def pick(d=d):
-                state["target"] = d["ip"]
-                target_sig["v"] = None
-                render_targets()
-            label = f"{'●' if d['ip'] in online else '○'}  {d['name']}"
-            W.Btn(targets_frame, label, pick, kind="pill_on" if d["ip"] == state["target"] else "pill",
-                  height=30, width=max(len(label) * 8 + 26, 92), size=9, radius=15).pack(side="left", padx=(0, S(6)))
+            return
+        cur = next((d for d in devs if d["ip"] == state["target"]), devs[0])
+        is_on = cur["ip"] in online
+        is_def = bool(def_id and cur.get("id") == def_id)
+        cur_label = f"{'●' if is_on else '○'}  {cur['name']}{'  ★' if is_def else ''}   ▾"
+
+        def open_target_dropdown():
+            close_menu()
+            win = tk.Toplevel(root)
+            active_menu["win"] = win
+            win.overrideredirect(True)
+            win.attributes("-topmost", True)
+            win.configure(bg="#2d5190")
+            body = tk.Frame(win, bg="#122347", padx=S(3), pady=S(3))
+            body.pack(fill="both", expand=True, padx=1, pady=1)
+            for d in devs:
+                d_on = d["ip"] in online
+                d_def = bool(def_id and d.get("id") == def_id)
+                d_txt = f"{'●' if d_on else '○'}  {d['name']}{'  (Default)' if d_def else ''}"
+                iw, ih = S(230), S(30)
+                cv = tk.Canvas(body, width=iw, height=ih, bg="#122347", highlightthickness=0, bd=0, cursor="hand2")
+                cv.pack(fill="x")
+                cv._hover = False
+
+                def draw(cv=cv, t=d_txt, sel=(d["ip"] == state["target"])):
+                    cv.delete("all")
+                    if cv._hover or sel:
+                        cv.create_rectangle(0, 0, iw, ih, fill="#1f3b70" if cv._hover else "#17305c", outline="")
+                    cv.create_text(S(12), ih // 2, text=t, fill=FG, font=font(9, sel), anchor="w")
+
+                cv.bind("<Enter>", lambda e, cv=cv, dr=draw: (setattr(cv, "_hover", True), dr()))
+                cv.bind("<Leave>", lambda e, cv=cv, dr=draw: (setattr(cv, "_hover", False), dr()))
+                cv.bind("<ButtonRelease-1>", lambda e, ip=d["ip"]: (close_menu(), state.__setitem__("target", ip), target_sig.__setitem__("v", None), render_targets()))
+                draw()
+            win.update_idletasks()
+            sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+            mw, mh = win.winfo_reqwidth(), win.winfo_reqheight()
+            ax = min(dd_btn.winfo_rootx(), sw - mw - S(8))
+            ay = min(dd_btn.winfo_rooty() + dd_btn.winfo_height() + S(4), sh - mh - S(8))
+            win.geometry(f"+{max(S(8), ax)}+{max(S(8), ay)}")
+            win.bind("<FocusOut>", close_menu)
+            win.bind("<Escape>", close_menu)
+            win.focus_force()
+
+        dd_btn = W.Btn(targets_frame, cur_label, open_target_dropdown, kind="pill_on" if is_def else "pill",
+                       height=30, width=max(len(cur_label) * 8 + 30, 148), size=9, radius=15)
+        dd_btn.pack(side="left")
 
     # ------------------------------------------------------------------ screenshots from Pictures\Screenshots
     raw_shot_dirs = [os.path.join(os.path.expanduser("~"), "Pictures", "Screenshots")]
@@ -4890,7 +4981,8 @@ def main():
 
     def render_saved(online):
         devs = sorted(config["devices"], key=lambda d: d["name"].lower())
-        sig = tuple((d["id"], d["ip"], d["name"], d["ip"] in online, bool(d.get("auto_save", True))) for d in devs)
+        def_id = config.get("default_device", "")
+        sig = tuple((d["id"], d["ip"], d["name"], d["ip"] in online, bool(d.get("auto_save", True)), d.get("id") == def_id) for d in devs)
         if sig == saved_sig["v"]:
             return
         saved_sig["v"] = sig
@@ -4918,10 +5010,15 @@ def main():
             st_chip.fit_width()
             st_chip.pack(side="left", padx=S(8))
             auto_on = bool(d.get("auto_save", True))
+            is_def = bool(def_id and d.get("id") == def_id)
             auto_btn = W.Btn(line, "Auto-save" if auto_on else "Ask first",
                              lambda d=d, v=(not auto_on): _set_auto_save(d, v),
                              kind="pill_on" if auto_on else "pill", height=28, width=82, size=8, radius=14)
             auto_btn.pack(side="right", padx=(S(6), 0))
+            def_btn = W.Btn(line, "★ Default" if is_def else "Set default",
+                            lambda d=d: _set_default_device(d),
+                            kind="pill_on" if is_def else "pill", height=28, width=86, size=8, radius=14)
+            def_btn.pack(side="right", padx=(S(6), 0))
             W.Btn(line, "Forget", lambda d=d: forget_device(d), kind="pill", height=32, width=74, size=9, radius=16).pack(side="right", padx=(S(6), 0))
             connect = W.Btn(line, "Connected" if is_on else "Connect", lambda d=d: connect_device(d),
                             kind="pill", height=32, width=90, size=9, radius=16)
@@ -4942,9 +5039,10 @@ def main():
         else:
             set_chip(sync_chip, text, "off")
 
-    # ---------------------------------------------------------- page 3: Settings (scrollable)
+    # ---------------------------------------------------------- page 3: Settings (scrollable, slightly darker bg)
+    sbg = "#040814"
+    pages["settings"].body.configure(bg=sbg)
     settings_host = pages["settings"].body
-    sbg = settings_host["bg"]
     settings_scroller = W.Scroller(settings_host)
     settings_scroller.pages = ("settings",)
     settings_scroller.canvas.configure(bg=sbg)
@@ -5468,7 +5566,12 @@ def main():
         elif kind == "probe":
             toast(f"{event[1]} connected" if event[2] else f"{event[1]} is offline")
         elif kind == "probe_miss":
-            toast(f"No paired device at {event[1]} — enter its 6-digit code to pair")
+            raw_miss = event[1]
+            saved_match = next((d["name"] for d in config["devices"] if d.get("ip") in raw_miss), None)
+            if saved_match:
+                toast(f"{saved_match} ({raw_miss}) didn't answer — keep phone awake & check WiFi/firewall")
+            else:
+                toast(f"No response from {raw_miss} — if new, enter its 6-digit code to pair")
         elif kind == "ipc_send":
             entries = collect_paths_for_send(event[1])
             if not entries:
@@ -5545,6 +5648,11 @@ def main():
         if xf["mode"] == "send" and xf["state"] == "active" and xf.get("peer_ip"):
             return xf["peer_ip"]
         online = [ip for _, _, ip in core.online()] if core else []
+        def_id = config.get("default_device", "")
+        if def_id:
+            def_dev = next((d for d in config["devices"] if d.get("id") == def_id), None)
+            if def_dev and def_dev.get("ip") in online:
+                return def_dev["ip"]
         if state["target"] and state["target"] in online:
             return state["target"]
         last_ip = config.get("last_ip", "")

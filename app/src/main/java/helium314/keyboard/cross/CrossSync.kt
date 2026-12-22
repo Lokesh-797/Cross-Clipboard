@@ -40,6 +40,7 @@ object CrossSync {
     const val PREF_SYNC_TEXT = "cross_sync_text"
     fun syncText(context: Context) = context.prefs().getBoolean(PREF_SYNC_TEXT, true)
     private const val PREF_SAVED = "cross_sync_saved"
+    private const val PREF_DEFAULT_DEVICE = "cross_default_device"
     private const val PREF_PEER_KEYS = "cross_peer_keys"
     private const val PREF_REVOKED = "cross_revoked_ids"
     private const val PREF_LAST_IP = "cross_sync_last_ip"
@@ -620,6 +621,14 @@ object CrossSync {
 
     private fun cleanField(s: String) = s.replace(Regex("[\\t\\r\\n]+"), " ").trim()
 
+    fun defaultDeviceId(context: Context): String = context.prefs().getString(PREF_DEFAULT_DEVICE, "") ?: ""
+
+    fun setDefaultDevice(context: Context, deviceId: String) {
+        val clean = cleanField(deviceId)
+        context.prefs().edit().putString(PREF_DEFAULT_DEVICE, clean).apply()
+        core?.setDefaultPeerId(clean)
+    }
+
     fun saved(context: Context): List<Saved> = synchronized(savedLock) {
         (context.prefs().getString(PREF_SAVED, "") ?: "").lines().mapNotNull {
             val f = it.split('\t')
@@ -731,6 +740,7 @@ object CrossSync {
             }
             writeSaved(context, current.filter { it.id != device.id })
             if (lastConnectedIp(context) == device.ip) context.prefs().edit().remove(PREF_LAST_IP).apply()
+            if (defaultDeviceId(context) == device.id) context.prefs().edit().remove(PREF_DEFAULT_DEVICE).apply()
         }
         synchronized(keyLock) {
             val prefs = context.prefs()
@@ -958,6 +968,7 @@ object CrossSync {
                 })
                 loadPeerKeys(app).forEach { (pid, pk) -> started.setPeerKey(pid, pk) }
                 loadRevokedIds(app).forEach { rid -> started.revokeDevice(rid) }
+                started.setDefaultPeerId(defaultDeviceId(app))
                 saved(app).forEach { d -> started.rememberAddress(d.id, d.ip) }
                 started.start()
                 main.post { attach(app, started, gen) }
