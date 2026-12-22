@@ -53,7 +53,7 @@ public final class SyncCore {
     private static final long MAX_AGE_MS = 15 * 60 * 1000;
     private static final long PEER_TTL_MS = 60 * 1000;
     private static final byte HELLO = 1, CLIP = 2, PAIR_REQ = 3, PAIR_OK = 4, IMAGE = 5, FILE = 6, QUEUE = 7, CANCEL = 8, FILE_RESUME = 9;
-    private static final byte SPAKE_A = 10, SPAKE_B = 11, SPAKE_FIN = 12, SPAKE_OK = 13;
+    private static final byte SPAKE_A = 10, SPAKE_B = 11, SPAKE_FIN = 12, SPAKE_OK = 13, FORGET = 14;
     private static final int CHUNK = 1024 * 1024;
     static final int PIN_ITERATIONS = 300_000;
     private static final int MAX_CONNECTIONS = 24, MAX_CONNECTIONS_PER_IP = 6;
@@ -111,6 +111,8 @@ public final class SyncCore {
         default boolean fileDoneResumable(String fromName, String name, long size, long got, boolean ok, boolean cancelled, OutputStream stream) {
             return fileDoneAndConfirm(fromName, name, size, ok, stream);
         }
+        /** The other device pressed Forget on us; immediately mark it offline and drop its key. */
+        default void onForgotten(String fromId, String fromName, String fromIp) { }
     }
 
     private static final class ActiveTransfer {
@@ -208,6 +210,46 @@ public final class SyncCore {
 
     public void removePeerKey(String peerId) {
         if (peerId != null) peerKeys.remove(peerId);
+    }
+
+    public void disconnectPeer(String peerId) {
+        if (peerId == null || peerId.isEmpty()) return;
+        peers.remove(peerId);
+    }
+
+    /** Sends an authenticated FORGET packet to a peer before revoking it locally. */
+    public void sendForget(String peerId, String ip, Runnable after) {
+        if (!running || ip == null || ip.isEmpty()) {
+            if (after != null) after.run();
+            return;
+        }
+        byte[] k = (peerId != null && peerKeys.containsKey(peerId)) ? peerKeys.get(peerId) : keyForIp(ip);
+        int targetPort = port;
+        for (Peer p : peerList()) if (p.ip.equals(ip)) targetPort = p.port;
+        int finalPort = targetPort;
+        ExecutorService exec = workers;
+        if (exec == null || exec.isShutdown()) {
+            if (after != null) after.run();
+            return;
+        }
+        try {
+            exec.execute(() -> {
+                try (Socket socket = new Socket()) {
+                    socket.connect(new InetSocketAddress(ip, finalPort), 1800);
+                    socket.setSoTimeout(2000);
+                    byte[] packet = seal(k, FORGET, randomId(), deviceId, deviceName, port, "", new byte[0]);
+                    DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+                    out.writeInt(packet.length);
+                    out.write(packet);
+                    out.flush();
+                } catch (Exception ignored) {
+                } finally {
+                    if (after != null) after.run();
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            if (after != null) after.run();
+        }
     }
 
     public void revokeDevice(String peerId) {
@@ -984,6 +1026,7 @@ public final class SyncCore {
             else if (m.type == FILE_RESUME) { remember(m, s.getInetAddress()); receiveFileResumable(s, in, m, senderIp); }
             else if (m.type == QUEUE) { remember(m, s.getInetAddress()); receiveQueue(m, senderIp); }
             else if (m.type == CANCEL) { remember(m, s.getInetAddress()); receiveCancel(m, senderIp); }
+            else if (m.type == FORGET) { listener.onForgotten(m.device, m.name, senderIp); }
         } catch (IOException ignored) {
         }
     }

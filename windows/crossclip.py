@@ -10,7 +10,7 @@ MAX_DATA = 28 * 1024 * 1024
 MAX_AGE_MS = 15 * 60 * 1000
 PEER_TTL = 60
 HELLO, CLIP, PAIR_REQ, PAIR_OK, IMAGE, FILE, QUEUE, CANCEL, FILE_RESUME = 1, 2, 3, 4, 5, 6, 7, 8, 9
-SPAKE_A, SPAKE_B, SPAKE_FIN, SPAKE_OK = 10, 11, 12, 13
+SPAKE_A, SPAKE_B, SPAKE_FIN, SPAKE_OK, FORGET = 10, 11, 12, 13, 14
 CHUNK = 1024 * 1024
 
 
@@ -806,6 +806,37 @@ class SyncCore:
         self.revoked_ids.add(peer_id)
         self.peers.pop(peer_id, None)
 
+    def disconnect_peer(self, peer_id, ip=""):
+        """Drops a peer from the live online table without revoking its key."""
+        if peer_id:
+            self.peers.pop(peer_id, None)
+        if ip:
+            for pid, (_, pip, _, _) in list(self.peers.items()):
+                if pip == ip:
+                    self.peers.pop(pid, None)
+
+    def send_forget(self, peer_id, ip, key_override=None, after=None):
+        """Sends an authenticated encrypted FORGET notice so the remote device immediately marks us offline."""
+        if not ip:
+            if after:
+                after()
+            return
+        port = next((p[2] for pid, p in list(self.peers.items()) if pid == peer_id or p[1] == ip), self.port)
+        use_key = key_override or (self.peer_keys.get(peer_id) if peer_id else None) or self._key_for_ip(ip)
+
+        def work():
+            try:
+                packet = seal(use_key, FORGET, self.id, self.name, self.port, peer_id or "", b"")
+                with socket.create_connection((ip, port), timeout=2.5) as s:
+                    s.settimeout(2.5)
+                    s.sendall(struct.pack(">I", len(packet)) + packet)
+            except OSError:
+                pass
+            finally:
+                if after:
+                    after()
+        threading.Thread(target=work, daemon=True).start()
+
     def remember_address(self, peer_id, ip):
         if peer_id and ip:
             self.known_ips[ip] = peer_id
@@ -1408,6 +1439,10 @@ class SyncCore:
         except OSError:
             return
         if not msg:
+            return
+        if msg[0] == FORGET:
+            if getattr(self, "on_forgotten", None):
+                self.on_forgotten(msg[3], msg[4], ip)
             return
         self._remember(msg, ip)
         if msg[0] == CLIP:
@@ -3541,6 +3576,7 @@ def main():
         core.on_file_progress_ex = lambda f, n, got, size, speed, sink: events.put(("rprog", f, n, got, size, speed, sink))
         core.on_queue_ex = on_queue_incoming
         core.on_cancel_ex = lambda did, f, ip, n: events.put(("rcancel", did, f, ip, n))
+        core.on_forgotten = lambda did, name, ip: events.put(("forgotten", did, name, ip))
         core.on_file_done_resumable = lambda f, n, size, got, ok, cancelled, sink: events.put(("filedone", f, n, size, ok, sink.path, sink, got, cancelled))
         _apply_peer_keys(core)
         try:
@@ -3661,28 +3697,47 @@ def main():
             events.put(("probe", device["name"], ok))
         threading.Thread(target=work, daemon=True).start()
 
-    def forget_device(device):
-        # Remove per-device key and add to revoked list so it is cut off immediately without affecting other devices
+    def disconnect_device(device):
         dev_id = device.get("id", "")
+        ip = device.get("ip", "")
+        if state["core"]:
+            state["core"].disconnect_peer(dev_id, ip)
+        if state["target"] == ip:
+            state["target"] = None
+        saved_sig["v"] = target_sig["v"] = None
+        toast(f"Disconnected from {device['name']}")
+
+    def forget_device(device):
+        # Send encrypted FORGET notice using peer key before revoking locally
+        dev_id = device.get("id", "")
+        ip = device.get("ip", "")
+        core = state["core"]
+        key_copy = None
+        if core and dev_id and dev_id in core.peer_keys:
+            key_copy = core.peer_keys[dev_id]
         config["devices"] = [d for d in config["devices"] if d is not device]
         if dev_id:
             config.get("peer_keys", {}).pop(dev_id, None)
             rev = config.setdefault("revoked_ids", [])
             if dev_id not in rev:
                 rev.append(dev_id)
-        if state["target"] == device["ip"]:
+        if state["target"] == ip:
             state["target"] = None
-        if config.get("last_ip") == device["ip"]:
+        if config.get("last_ip") == ip:
             config["last_ip"] = ""
         if dev_id and config.get("default_device") == dev_id:
             config["default_device"] = ""
-            if state["core"]:
-                state["core"].set_default_peer_id("")
+            if core:
+                core.set_default_peer_id("")
         save()
-        if state["core"]:
+        if core:
+            if ip:
+                core.send_forget(dev_id, ip, key_override=key_copy)
             if dev_id:
-                state["core"].revoke_device(dev_id)
-            state["core"].hosts = hosts()
+                core.revoke_device(dev_id)
+            else:
+                core.disconnect_peer("", ip)
+            core.hosts = hosts()
         saved_sig["v"] = target_sig["v"] = None
         toast(f"{device['name']} forgotten")
 
@@ -4664,7 +4719,7 @@ def main():
         body = tk.Frame(dlg, bg=CARD, padx=S(16), pady=S(14), highlightthickness=1, highlightbackground=BORDER)
         body.pack(fill="both", expand=True, padx=S(10), pady=S(10))
         hdr = tk.Frame(body, bg=CARD)
-        hdr.pack(fill="x", pady=(0, S(8)))
+        hdr.pack(fill="x", pady=(0, S(10)))
         lab(hdr, f"Clipboard History ({len(hist)})", 13, FG, True, bg=CARD).pack(side="left")
 
         def clear_hist():
@@ -4674,41 +4729,92 @@ def main():
             toast("Clipboard history cleared")
 
         W.Btn(hdr, "Clear all", clear_hist, kind="danger", height=26, width=76, size=8, radius=13).pack(side="right")
+
+        def send_item(txt):
+            state["last"] = txt
+            root.clipboard_clear()
+            root.clipboard_append(txt)
+            root.update_idletasks()
+            state["sequence"] = clipboard.sequence()
+            if state["core"]:
+                state["core"].send(txt)
+            toast("Copied & sent")
+            dlg.destroy()
+
         if not hist:
-            lab(body, "No synced clipboard items yet.", 9, DIM, bg=CARD).pack(pady=S(16))
+            lab(body, "No synced clipboard items yet.", 9, DIM, bg=CARD).pack(pady=S(20))
         else:
-            sc_frame = tk.Frame(body, bg=CARD)
-            sc_frame.pack(fill="both", expand=True)
-            lb = tk.Listbox(sc_frame, bg="#0b1d42", fg=FG, selectbackground="#2453a6", selectforeground="#ffffff",
-                            relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER,
-                            font=font(9), height=min(12, max(4, len(hist))), width=48)
-            lb.pack(side="left", fill="both", expand=True)
+            sc = W.Scroller(body)
+            sc.canvas.configure(bg=CARD, height=min(S(380), max(S(160), len(hist) * S(68))))
+            sc.inner.configure(bg=CARD)
+            sc.configure(bg=CARD)
+            sc.pack(fill="both", expand=True)
             for h in hist:
-                prev = str(h["t"]).replace("\n", " ")[:60]
-                lb.insert("end", f"{prev}   [{h.get('f', 'Device')}]")
-
-            def copy_selected():
-                sel = lb.curselection()
-                if not sel:
-                    return
-                txt = hist[sel[0]]["t"]
-                state["last"] = txt
-                root.clipboard_clear()
-                root.clipboard_append(txt)
-                root.update_idletasks()
-                state["sequence"] = clipboard.sequence()
-                if state["core"]:
-                    state["core"].send(txt)
-                toast("Copied & sent")
-                dlg.destroy()
-
-            brow = tk.Frame(body, bg=CARD)
-            brow.pack(fill="x", pady=(S(10), 0))
-            W.Btn(brow, "Copy & Send", copy_selected, kind="grad", height=32, size=9, radius=16).pack(side="right")
-        W.Btn(body, "Close", dlg.destroy, kind="ghost", height=30, width=80, size=9, radius=15).pack(anchor="w", pady=(S(8), 0))
+                txt = str(h["t"])
+                src = str(h.get("f", "Device"))
+                prev = txt.replace("\r\n", " ").replace("\n", " ").strip()
+                if len(prev) > 120:
+                    prev = prev[:117] + "..."
+                row = tk.Frame(sc.inner, bg="#0d1f45", padx=S(12), pady=S(9),
+                               highlightthickness=1, highlightbackground="#254275")
+                row.pack(fill="x", pady=(0, S(8)), padx=(0, S(4)))
+                left = tk.Frame(row, bg="#0d1f45")
+                left.pack(side="left", fill="x", expand=True, padx=(0, S(10)))
+                lbl_txt = tk.Label(left, text=prev, bg="#0d1f45", fg=FG, font=font(9),
+                                   anchor="w", justify="left", wraplength=S(330))
+                lbl_txt.pack(fill="x", anchor="w")
+                badge_row = tk.Frame(left, bg="#0d1f45")
+                badge_row.pack(fill="x", pady=(S(4), 0))
+                is_pc = src == "This PC"
+                tk.Label(badge_row, text=src, bg="#1b3461" if not is_pc else "#182b4f",
+                         fg="#7cc4ff" if not is_pc else DIM, font=font(7, True),
+                         padx=S(7), pady=S(1)).pack(side="left")
+                W.Btn(row, "Copy", lambda t=txt: send_item(t),
+                      kind="grad", height=28, width=68, size=8, radius=14).pack(side="right", anchor="center")
+        W.Btn(body, "Close", dlg.destroy, kind="ghost", height=30, width=80, size=9, radius=15).pack(anchor="w", pady=(S(10), 0))
         dlg.update_idletasks()
-        dw, dh = max(S(440), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
+        dw = max(S(500), dlg.winfo_reqwidth())
+        dh = min(S(540), max(S(240), dlg.winfo_reqheight()))
         dlg.geometry(f"{dw}x{dh}+{max(0, root.winfo_x() + (root.winfo_width() - dw) // 2)}+{max(0, root.winfo_y() + (root.winfo_height() - dh) // 2)}")
+
+    def show_restore_snippets_dialog(parent_dlg, hidden_list):
+        rdlg = tk.Toplevel(parent_dlg)
+        rdlg.title("Restore snippet")
+        rdlg.configure(bg=BG)
+        rdlg.transient(parent_dlg)
+        rdlg.grab_set()
+        rbody = tk.Frame(rdlg, bg=CARD, padx=S(16), pady=S(14), highlightthickness=1, highlightbackground=BORDER)
+        rbody.pack(fill="both", expand=True, padx=S(10), pady=S(10))
+        lab(rbody, "Select one snippet to restore", 12, FG, True, bg=CARD).pack(anchor="w", pady=(0, S(8)))
+        rlb = tk.Listbox(rbody, bg="#0b1d42", fg=FG, selectbackground="#2453a6", selectforeground="#ffffff",
+                         relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER,
+                         font=(EMOJI, 10), height=min(10, max(4, len(hidden_list))), width=38)
+        rlb.pack(fill="both", expand=True)
+        for item in hidden_list:
+            rlb.insert("end", item)
+        if hidden_list:
+            rlb.selection_set(0)
+
+        def do_restore_one():
+            sel = rlb.curselection()
+            if not sel:
+                return
+            item = hidden_list[sel[0]]
+            cur_hidden = [x for x in config.get("hidden_snippets", []) if x != item]
+            config["hidden_snippets"] = sorted(cur_hidden)
+            save()
+            rdlg.destroy()
+            parent_dlg.destroy()
+            toast(f"Restored: {item}")
+            show_snippets_dialog()
+
+        rbrow = tk.Frame(rbody, bg=CARD)
+        rbrow.pack(fill="x", pady=(S(12), 0))
+        W.Btn(rbrow, "Cancel", rdlg.destroy, kind="ghost", height=30, width=78, size=9, radius=15).pack(side="left")
+        W.Btn(rbrow, "Restore", do_restore_one, kind="grad", height=32, width=96, size=9, radius=16).pack(side="right")
+        rdlg.update_idletasks()
+        dw, dh = max(S(360), rdlg.winfo_reqwidth()), rdlg.winfo_reqheight()
+        rdlg.geometry(f"{dw}x{dh}+{max(0, parent_dlg.winfo_x() + (parent_dlg.winfo_width() - dw) // 2)}+{max(0, parent_dlg.winfo_y() + (parent_dlg.winfo_height() - dh) // 2)}")
 
     def show_snippets_dialog():
         custom = [s for s in config.get("snippets", []) if isinstance(s, str) and s.strip()]
@@ -4725,14 +4831,14 @@ def main():
         lab(body, "Emoji, Kaomoji & Snippets", 13, FG, True, bg=CARD).pack(anchor="w", pady=(0, S(8)))
         lb = tk.Listbox(body, bg="#0b1d42", fg=FG, selectbackground="#2453a6", selectforeground="#ffffff",
                         relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER,
-                        font=(EMOJI, 10), height=10, width=42)
+                        font=(EMOJI, 10), height=10, width=46)
         lb.pack(fill="both", expand=True)
         for item, _ in combined:
             lb.insert("end", item)
         add_var = tk.StringVar()
         arow = tk.Frame(body, bg=CARD)
-        arow.pack(fill="x", pady=(S(8), 0))
-        entry_box(arow, add_var).pack(side="left", fill="x", expand=True, ipady=S(4), padx=(0, S(6)))
+        arow.pack(fill="x", pady=(S(10), 0))
+        entry_box(arow, add_var).pack(side="left", fill="x", expand=True, ipady=S(4), padx=(0, S(8)))
 
         def add_snip():
             txt = add_var.get().strip()
@@ -4763,12 +4869,12 @@ def main():
             lb.delete(idx)
             toast("Snippet deleted")
 
-        def restore_builtins():
-            config["hidden_snippets"] = []
-            save()
-            dlg.destroy()
-            toast("Built-in snippets restored")
-            show_snippets_dialog()
+        def restore_one():
+            hidden_list = sorted(hidden)
+            if not hidden_list:
+                toast("No deleted snippets to restore")
+                return
+            show_restore_snippets_dialog(dlg, hidden_list)
 
         def use_snip():
             sel = lb.curselection()
@@ -4786,16 +4892,16 @@ def main():
             dlg.destroy()
 
         lb.bind("<Delete>", delete_snip)
-        W.Btn(arow, "Add", add_snip, kind="ghost", height=30, width=64, size=9, radius=15).pack(side="right")
+        W.Btn(arow, "Add", add_snip, kind="ghost", height=30, width=68, size=9, radius=15).pack(side="right")
         brow = tk.Frame(body, bg=CARD)
-        brow.pack(fill="x", pady=(S(10), 0))
+        brow.pack(fill="x", pady=(S(12), 0))
         W.Btn(brow, "Close", dlg.destroy, kind="ghost", height=30, width=72, size=9, radius=15).pack(side="left")
-        W.Btn(brow, "Delete", delete_snip, kind="danger", height=30, width=76, size=9, radius=15).pack(side="left", padx=(S(6), 0))
+        W.Btn(brow, "Delete", delete_snip, kind="danger", height=30, width=76, size=9, radius=15).pack(side="left", padx=(S(10), 0))
         if hidden:
-            W.Btn(brow, "Restore", restore_builtins, kind="ghost", height=30, width=78, size=9, radius=15).pack(side="left", padx=(S(6), 0))
-        W.Btn(brow, "Copy & Send", use_snip, kind="grad", height=32, width=116, size=9, radius=16).pack(side="right")
+            W.Btn(brow, "Restore", restore_one, kind="ghost", height=30, width=78, size=9, radius=15).pack(side="left", padx=(S(10), 0))
+        W.Btn(brow, "Copy & Send", use_snip, kind="grad", height=32, width=118, size=9, radius=16).pack(side="right", padx=(S(12), 0))
         dlg.update_idletasks()
-        dw, dh = max(S(430), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
+        dw, dh = max(S(490), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
         dlg.geometry(f"{dw}x{dh}+{max(0, root.winfo_x() + (root.winfo_width() - dw) // 2)}+{max(0, root.winfo_y() + (root.winfo_height() - dh) // 2)}")
 
     def sync_menu(anchor):
@@ -4979,6 +5085,77 @@ def main():
     saved_scroller.pack(fill="both", expand=True)
     saved_list = saved_scroller.inner
 
+    def device_menu(anchor, d, is_on):
+        close_menu()
+        win = tk.Toplevel(root)
+        active_menu["win"] = win
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.configure(bg="#2d5190")
+        body = tk.Frame(win, bg="#122347", padx=S(4), pady=S(4))
+        body.pack(fill="both", expand=True, padx=1, pady=1)
+
+        def add_action_row(label_text, action, danger=False, toggle_val=None):
+            iw, ih = S(186), S(32)
+            row = tk.Frame(body, bg="#122347", width=iw, height=ih, cursor="hand2")
+            row.pack_propagate(False)
+            row.pack(fill="x", pady=1)
+            lbl = tk.Label(row, text=label_text, bg="#122347",
+                           fg="#ff7b89" if danger else FG, font=font(9, danger), anchor="w")
+            lbl.pack(side="left", padx=(S(10), 0))
+            tog = None
+            if toggle_val is not None:
+                sw_cv = tk.Canvas(row, width=S(34), height=S(18), bg="#122347", highlightthickness=0, bd=0)
+                sw_cv.pack(side="right", padx=(0, S(8)))
+                bg_c = "#2ed6f5" if toggle_val else "#2b3d63"
+                sw_cv.create_oval(S(1), S(1), S(17), S(17), fill=bg_c, outline="")
+                sw_cv.create_oval(S(17), S(1), S(33), S(17), fill=bg_c, outline="")
+                sw_cv.create_rectangle(S(9), S(1), S(25), S(17), fill=bg_c, outline="")
+                tx = S(24) if toggle_val else S(9)
+                sw_cv.create_oval(tx - S(6), S(3), tx + S(6), S(15), fill="#ffffff", outline="")
+                tog = sw_cv
+
+            def on_enter(_e):
+                row.configure(bg="#1f3b70")
+                lbl.configure(bg="#1f3b70")
+                if tog:
+                    tog.configure(bg="#1f3b70")
+
+            def on_leave(_e):
+                row.configure(bg="#122347")
+                lbl.configure(bg="#122347")
+                if tog:
+                    tog.configure(bg="#122347")
+
+            def on_click(_e):
+                close_menu()
+                action()
+
+            for w in (row, lbl) + ((tog,) if tog else ()):
+                w.bind("<Enter>", on_enter)
+                w.bind("<Leave>", on_leave)
+                w.bind("<ButtonRelease-1>", on_click)
+
+        is_def = bool(config.get("default_device", "") and d.get("id") == config.get("default_device", ""))
+        auto_on = bool(d.get("auto_save", True))
+        if is_on:
+            add_action_row("Disconnect", lambda d=d: disconnect_device(d))
+        else:
+            add_action_row("Connect", lambda d=d: connect_device(d))
+        add_action_row("Set default", lambda d=d: _set_default_device(d), toggle_val=is_def)
+        add_action_row("Auto-save", lambda d=d, v=(not auto_on): _set_auto_save(d, v), toggle_val=auto_on)
+        add_action_row("Forget", lambda d=d: forget_device(d), danger=True)
+        win.update_idletasks()
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        mw, mh = win.winfo_reqwidth(), win.winfo_reqheight()
+        # Keep popup compact and anchored tightly over/beside that device row
+        ax = min(anchor.winfo_rootx() + anchor.winfo_width() - mw, sw - mw - S(8))
+        ay = max(S(8), min(anchor.winfo_rooty() - mh + anchor.winfo_height() // 2, sh - mh - S(8)))
+        win.geometry(f"+{max(S(8), ax)}+{ay}")
+        win.bind("<FocusOut>", close_menu)
+        win.bind("<Escape>", close_menu)
+        win.focus_force()
+
     def render_saved(online):
         devs = sorted(config["devices"], key=lambda d: d["name"].lower())
         def_id = config.get("default_device", "")
@@ -5000,7 +5177,9 @@ def main():
                           tile_bg="#18356b", tile_border="#2c559a", round_tile=True, bg=CARD).pack(side="left", padx=(0, S(12)))
             text = tk.Frame(line, bg=CARD)
             text.pack(side="left", fill="x", expand=True)
-            lab(text, d["name"], 11, FG, True, bg=CARD).pack(fill="x")
+            is_def = bool(def_id and d.get("id") == def_id)
+            title_txt = f"{d['name']}  ★" if is_def else d["name"]
+            lab(text, title_txt, 11, FG, True, bg=CARD).pack(fill="x")
             info = tk.Frame(text, bg=CARD)
             info.pack(fill="x", pady=(S(2), 0))
             lab(info, d["ip"], 8, DIM, bg=CARD).pack(side="left")
@@ -5009,21 +5188,11 @@ def main():
             st_chip.set("Online" if is_on else "Offline", "ok" if is_on else "warn")
             st_chip.fit_width()
             st_chip.pack(side="left", padx=S(8))
-            auto_on = bool(d.get("auto_save", True))
-            is_def = bool(def_id and d.get("id") == def_id)
-            auto_btn = W.Btn(line, "Auto-save" if auto_on else "Ask first",
-                             lambda d=d, v=(not auto_on): _set_auto_save(d, v),
-                             kind="pill_on" if auto_on else "pill", height=28, width=82, size=8, radius=14)
-            auto_btn.pack(side="right", padx=(S(6), 0))
-            def_btn = W.Btn(line, "★ Default" if is_def else "Set default",
-                            lambda d=d: _set_default_device(d),
-                            kind="pill_on" if is_def else "pill", height=28, width=86, size=8, radius=14)
-            def_btn.pack(side="right", padx=(S(6), 0))
-            W.Btn(line, "Forget", lambda d=d: forget_device(d), kind="pill", height=32, width=74, size=9, radius=16).pack(side="right", padx=(S(6), 0))
-            connect = W.Btn(line, "Connected" if is_on else "Connect", lambda d=d: connect_device(d),
-                            kind="pill", height=32, width=90, size=9, radius=16)
-            connect.pack(side="right")
-            connect.set_enabled(not is_on)
+            btn_holder = [None]
+            more = W.Btn(line, "", lambda d=d, is_on=is_on, bh=btn_holder: device_menu(bh[0], d, is_on),
+                         kind="ghost", height=32, width=36, size=12, radius=16, icon="dots")
+            btn_holder[0] = more
+            more.pack(side="right", padx=(S(6), 0))
 
     def render_chip():
         text = status.get()
@@ -5491,6 +5660,27 @@ def main():
             is_cancelled = bool(event[3] or (any_cancelled and not run_completed))
             xf.update(state="cancelled" if is_cancelled else "done", paths=[], end=time.time(), speed=0.0)
             file_toast(f"Sent {event[1]} of {event[2]} file(s)" + (" (cancelled)" if is_cancelled else ""))
+        elif kind == "forgotten":
+            _, dev_id, fname, fip = event
+            if dev_id:
+                config.get("peer_keys", {}).pop(dev_id, None)
+                rev = config.setdefault("revoked_ids", [])
+                if dev_id not in rev:
+                    rev.append(dev_id)
+            if dev_id and config.get("default_device") == dev_id:
+                config["default_device"] = ""
+                if state["core"]:
+                    state["core"].set_default_peer_id("")
+            if state["target"] == fip:
+                state["target"] = None
+            save()
+            if state["core"]:
+                if dev_id:
+                    state["core"].revoke_device(dev_id)
+                else:
+                    state["core"].disconnect_peer("", fip)
+            saved_sig["v"] = target_sig["v"] = None
+            toast(f"{fname or 'Device'} removed this device — marked offline")
         elif kind == "peer":
             save_device(event[1], event[2], event[3], update_last_ip=False)
         elif kind == "status":

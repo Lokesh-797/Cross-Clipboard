@@ -156,6 +156,13 @@ object CrossSync {
         context.prefs().edit().putStringSet(PREF_HIDDEN_SNIPPETS, next).apply()
     }
 
+    fun unhideBuiltinSnippet(context: Context, item: String) {
+        val next = loadHiddenSnippets(context).toMutableSet()
+        if (next.remove(item)) {
+            context.prefs().edit().putStringSet(PREF_HIDDEN_SNIPPETS, next).apply()
+        }
+    }
+
     fun restoreBuiltinSnippets(context: Context) {
         context.prefs().edit().remove(PREF_HIDDEN_SNIPPETS).apply()
     }
@@ -732,30 +739,66 @@ object CrossSync {
     private fun loadRevokedIds(context: Context): Set<String> =
         context.prefs().getStringSet(PREF_REVOKED, emptySet()) ?: emptySet()
 
-    fun forget(context: Context, device: Saved) {
-        synchronized(savedLock) {
-            val current = (context.prefs().getString(PREF_SAVED, "") ?: "").lines().mapNotNull {
-                val f = it.split('\t')
-                if (f.size == 3) Saved(f[0], f[1], f[2]) else null
-            }
-            writeSaved(context, current.filter { it.id != device.id })
-            if (lastConnectedIp(context) == device.ip) context.prefs().edit().remove(PREF_LAST_IP).apply()
-            if (defaultDeviceId(context) == device.id) context.prefs().edit().remove(PREF_DEFAULT_DEVICE).apply()
-        }
+    fun disconnect(device: Saved) {
+        core?.disconnectPeer(device.id)
+        main.post { onChange?.invoke() }
+    }
+
+    private fun handleRemoteForget(context: Context, fromId: String, fromName: String, fromIp: String) {
+        val id = fromId.ifEmpty { "pair:$fromIp" }
         synchronized(keyLock) {
             val prefs = context.prefs()
             val lines = (prefs.getString(PREF_PEER_KEYS, "") ?: "").lines()
-                .filter { it.isNotBlank() && !it.startsWith("${device.id}\t") }
+                .filter { it.isNotBlank() && !it.startsWith("$id\t") }
             val rev = (prefs.getStringSet(PREF_REVOKED, emptySet()) ?: emptySet()).toMutableSet()
-            rev.add(device.id)
+            rev.add(id)
             prefs.edit()
                 .putString(PREF_PEER_KEYS, lines.joinToString("\n"))
                 .putStringSet(PREF_REVOKED, rev)
                 .apply()
         }
-        core?.revokeDevice(device.id)
-        updateDirectShareShortcuts(context)
-        core?.setHosts(hosts(context))
+        core?.revokeDevice(id)
+        if (defaultDeviceId(context) == id) setDefaultDevice(context, "")
+        main.post {
+            Toast.makeText(context, "$fromName unpaired — re-pair to reconnect", Toast.LENGTH_LONG).show()
+            onChange?.invoke()
+        }
+    }
+
+    fun forget(context: Context, device: Saved) {
+        val app = context.applicationContext
+        val runningCore = core
+        val finishLocal = {
+            synchronized(savedLock) {
+                val current = (app.prefs().getString(PREF_SAVED, "") ?: "").lines().mapNotNull {
+                    val f = it.split('\t')
+                    if (f.size == 3) Saved(f[0], f[1], f[2]) else null
+                }
+                writeSaved(app, current.filter { it.id != device.id })
+                if (lastConnectedIp(app) == device.ip) app.prefs().edit().remove(PREF_LAST_IP).apply()
+                if (defaultDeviceId(app) == device.id) app.prefs().edit().remove(PREF_DEFAULT_DEVICE).apply()
+            }
+            synchronized(keyLock) {
+                val prefs = app.prefs()
+                val lines = (prefs.getString(PREF_PEER_KEYS, "") ?: "").lines()
+                    .filter { it.isNotBlank() && !it.startsWith("${device.id}\t") }
+                val rev = (prefs.getStringSet(PREF_REVOKED, emptySet()) ?: emptySet()).toMutableSet()
+                rev.add(device.id)
+                prefs.edit()
+                    .putString(PREF_PEER_KEYS, lines.joinToString("\n"))
+                    .putStringSet(PREF_REVOKED, rev)
+                    .apply()
+            }
+            core?.revokeDevice(device.id)
+            updateDirectShareShortcuts(app)
+            core?.setHosts(hosts(app))
+            main.post { onChange?.invoke() }
+        }
+        if (runningCore != null && device.ip.isNotEmpty()) {
+            runningCore.sendForget(device.id, device.ip) { finishLocal() }
+        } else {
+            finishLocal()
+        }
     }
 
     /** Prioritizes the last connected device first for fast background auto-connect. */
@@ -939,6 +982,8 @@ object CrossSync {
                     override fun onCancel(fromName: String, name: String?) = handleRemoteCancel(fromName, name)
                     override fun onCancel(fromId: String, fromName: String, fromIp: String, name: String?) =
                         handleRemoteCancel(fromName, name, fromId, fromIp)
+                    override fun onForgotten(fromId: String, fromName: String, fromIp: String) =
+                        handleRemoteForget(app, fromId, fromName, fromIp)
                     override fun fileProgress(fromName: String, name: String, got: Long, size: Long, stream: OutputStream) {
                         val active = streamItems[stream] ?: return
                         synchronized(queueLock) {

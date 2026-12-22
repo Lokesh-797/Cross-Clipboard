@@ -339,6 +339,20 @@ class CrossSyncActivity : CrossScreen() {
             .show()
     }
 
+    private fun showRestoreSnippetsDialog(hidden: Set<String>) {
+        val list = hidden.sorted()
+        AlertDialog.Builder(this)
+            .setTitle("Restore snippet")
+            .setItems(list.toTypedArray()) { _, which ->
+                val item = list[which]
+                CrossSync.unhideBuiltinSnippet(this, item)
+                toast("Restored: $item")
+                showSnippetsDialog()
+            }
+            .setNegativeButton("Close") { _, _ -> showSnippetsDialog() }
+            .show()
+    }
+
     private fun showSnippetsDialog() {
         val custom = CrossSync.loadSnippets(this).toMutableList()
         val hidden = CrossSync.loadHiddenSnippets(this)
@@ -356,7 +370,7 @@ class CrossSyncActivity : CrossScreen() {
                 CrossSync.sendTextNow(text)
                 toast("Copied & sent: $text")
             }
-            .setPositiveButton("Add snippet") { _, _ ->
+            .setPositiveButton("Add") { _, _ ->
                 val input = EditText(this).apply {
                     hint = "Type custom snippet (e.g. email, address, reply)"
                     setTextColor(TEXT); setHintTextColor(SECONDARY)
@@ -364,7 +378,7 @@ class CrossSyncActivity : CrossScreen() {
                     setPadding(dp(12), dp(10), dp(12), dp(10))
                 }
                 AlertDialog.Builder(this)
-                    .setTitle("New snippet shortcut")
+                    .setTitle("New snippet")
                     .setView(input)
                     .setPositiveButton("Save") { _, _ ->
                         val s = input.text.toString().trim()
@@ -379,10 +393,8 @@ class CrossSyncActivity : CrossScreen() {
             }
             .setNegativeButton("Close", null)
         if (hidden.isNotEmpty()) {
-            builder.setNeutralButton("Restore built-ins") { _, _ ->
-                CrossSync.restoreBuiltinSnippets(this)
-                toast("Built-in snippets restored")
-                showSnippetsDialog()
+            builder.setNeutralButton("Restore") { _, _ ->
+                showRestoreSnippetsDialog(hidden)
             }
         }
         val snippetDialog = builder.create()
@@ -499,17 +511,80 @@ class CrossSyncActivity : CrossScreen() {
     private fun looksLikePhone(name: String) = Regex("^(SM-|Pixel|Galaxy|Redmi|POCO|CPH|RMX|moto|OnePlus|vivo|TECNO|Infinix)", RegexOption.IGNORE_CASE).containsMatchIn(name) ||
             Regex("^[A-Z]{1,3}\\d{2,}").containsMatchIn(name)
 
+    private fun showDeviceMenu(anchor: View, device: CrossSync.Saved, isOn: Boolean) {
+        val autoSave = CrossSync.isAutoSave(this, device.id, device.ip)
+        val isDefault = CrossSync.defaultDeviceId(this) == device.id
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = glassDrawable(14, 0xFF101D3B.toInt(), 0xFF2D5190.toInt())
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        val popup = android.widget.PopupWindow(container, dp(200), android.view.ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
+            elevation = dp(8).toFloat()
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            isOutsideTouchable = true
+        }
+        fun addActionRow(text: String, textColor: Int, onClick: () -> Unit) {
+            container.addView(label(text, 13.5f, textColor).apply {
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                isClickable = true
+                setOnClickListener { popup.dismiss(); onClick() }
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+        fun addToggleRow(text: String, checked: Boolean, onToggle: (Boolean) -> Unit) {
+            val r = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), dp(4), dp(2), dp(4))
+            }
+            r.addView(label(text, 13f, TEXT), LinearLayout.LayoutParams(0, -2, 1f))
+            r.addView(styledSwitch(checked) { onToggle(it) })
+            container.addView(r, LinearLayout.LayoutParams(-1, -2))
+        }
+        fun addDivider() {
+            container.addView(View(this).apply { setBackgroundColor(0x28FFFFFF) }, LinearLayout.LayoutParams(-1, 1))
+        }
+
+        addActionRow(if (isOn) "Disconnect" else "Connect", 0xFF5EB8FF.toInt()) {
+            if (isOn) { CrossSync.disconnect(device); toast("${device.name} disconnected"); fillDevices() }
+            else connect(device)
+        }
+        addDivider()
+        addToggleRow("Set default", isDefault) { on ->
+            CrossSync.setDefaultDevice(this, if (on) device.id else "")
+            toast(if (on) "${device.name} set as default" else "Default device cleared")
+            fillDevices()
+        }
+        addDivider()
+        addToggleRow("Auto-save", autoSave) { on ->
+            CrossSync.setAutoSave(this, device, on)
+            fillDevices()
+        }
+        addDivider()
+        addActionRow("Forget", 0xFFFF6B6B.toInt()) {
+            AlertDialog.Builder(this).setTitle("Forget ${device.name}?")
+                .setMessage("This device will be disconnected on both sides until re-paired.")
+                .setPositiveButton("Forget") { _, _ -> CrossSync.forget(this, device); rebuild() }
+                .setNegativeButton("Cancel", null).show()
+        }
+        container.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        val xOff = anchor.width - container.measuredWidth
+        val yOff = -(anchor.height + container.measuredHeight - dp(6))
+        popup.showAsDropDown(anchor, xOff, yOff)
+    }
+
     private fun fillDevices() {
         val box = devicesBox ?: return
         val devices = CrossSync.saved(this)
         val online = CrossSync.onlineIps()
-        devicesSignature = online.sorted().joinToString() + "|" + devices.joinToString { it.id + it.ip }
+        val defId = CrossSync.defaultDeviceId(this)
+        devicesSignature = online.sorted().joinToString() + "|" + defId + "|" + devices.joinToString { it.id + it.ip }
         box.removeAllViews()
         if (devices.isEmpty()) box.addView(label("Devices you connect with appear here.", 13f, SECONDARY).apply { setPadding(0, dp(8), 0, 0) })
         devices.forEachIndexed { index, device ->
             val isOn = device.ip in online
+            val isDefault = defId.isNotEmpty() && defId == device.id
             val line = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(10), 0, dp(10)) }
-            line.addView(iconTile(if (looksLikePhone(device.name)) R.drawable.ic_cross_phone else R.drawable.ic_cross_laptop, size = 48))
+            line.addView(iconTile(if (looksLikePhone(device.name)) R.drawable.ic_cross_phone else R.drawable.ic_cross_laptop, size = 46))
             val info = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(6), 0) }
             info.addView(label(device.name, 16f, TEXT).apply { setTypeface(typeface, Typeface.BOLD); maxLines = 1 })
             val sub = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -517,42 +592,19 @@ class CrossSyncActivity : CrossScreen() {
             sub.addView((if (isOn) pill("Online", 0xFF4CD27A.toInt(), 0x3322AA55, 11f) else pill("Offline", 0xFFFF6B6B.toInt(), 0x33B00020, 11f)).apply {
                 maxLines = 1; isSingleLine = true
             })
+            if (isDefault) {
+                sub.addView(pill("★ Default", 0xFF5EB8FF.toInt(), 0x223A82F7, 10.5f).apply {
+                    maxLines = 1; isSingleLine = true
+                }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
+            }
             info.addView(sub)
-            val autoSave = CrossSync.isAutoSave(this, device.id, device.ip)
-            val isDefault = CrossSync.defaultDeviceId(this) == device.id
-            val pillsRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-            val autoChip = pill(if (autoSave) "Auto-save: ON" else "Ask before saving",
-                if (autoSave) 0xFF5EB8FF.toInt() else 0xFFFFB74D.toInt(),
-                if (autoSave) 0x223A82F7 else 0x22FF9800, 10.5f).apply {
-                isClickable = true
-                setOnClickListener {
-                    CrossSync.setAutoSave(this@CrossSyncActivity, device, !autoSave)
-                    fillDevices()
-                }
-            }
-            val defChip = pill(if (isDefault) "★ Default" else "Set default",
-                if (isDefault) 0xFF4CD27A.toInt() else SECONDARY,
-                if (isDefault) 0x3322AA55 else 0x22FFFFFF, 10.5f).apply {
-                isClickable = true
-                setOnClickListener {
-                    val next = if (isDefault) "" else device.id
-                    CrossSync.setDefaultDevice(this@CrossSyncActivity, next)
-                    toast(if (next.isEmpty()) "Default device cleared (syncs to all)" else "${device.name} set as default")
-                    fillDevices()
-                }
-            }
-            pillsRow.addView(autoChip)
-            pillsRow.addView(defChip, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(6) })
-            info.addView(pillsRow, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
             line.addView(info, LinearLayout.LayoutParams(0, -2, 1f))
-            val connectButton = smallButton(if (isOn) "Connected" else "Connect", textSizeSp = 12f, padH = 8) { if (!isOn) connect(device) }
-            if (isOn) { connectButton.alpha = 0.4f; connectButton.isEnabled = false; connectButton.isClickable = false }
-            line.addView(connectButton, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(6) })
-            line.addView(smallButton("Forget", textSizeSp = 12f, padH = 8) {
-                AlertDialog.Builder(this).setTitle("Forget ${device.name}?")
-                    .setPositiveButton("Forget") { _, _ -> CrossSync.forget(this, device); rebuild() }
-                    .setNegativeButton("Cancel", null).show()
-            })
+            val moreBtn = icon(R.drawable.ic_cross_more, SECONDARY, 24).apply {
+                setPadding(dp(10), dp(8), dp(6), dp(8))
+                isClickable = true
+                setOnClickListener { anchor -> showDeviceMenu(anchor, device, isOn) }
+            }
+            line.addView(moreBtn)
             if (index > 0) box.addView(View(this).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1))
             box.addView(line)
         }
