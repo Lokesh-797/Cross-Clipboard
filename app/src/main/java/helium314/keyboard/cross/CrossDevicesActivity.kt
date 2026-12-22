@@ -135,9 +135,10 @@ class CrossDevicesActivity : CrossScreen() {
             setPadding(0, dp(12), 0, 0)
         })
         box.addView(label("PIN: ${pin.substring(0, 3)} ${pin.substring(3)}", 15f, 0xFF4FD8FF.toInt()).apply {
+            gravity = Gravity.CENTER
             typeface = Typeface.MONOSPACE
             setPadding(0, dp(8), 0, 0)
-        })
+        }, LinearLayout.LayoutParams(-1, -2))
         AlertDialog.Builder(this)
             .setTitle("QR Code Pairing")
             .setView(box)

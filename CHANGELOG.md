@@ -2,6 +2,17 @@
 
 ## 2026-12-22
 
+### Added / Fixed (Expand/collapse chevrons, synced per-device Clipboard sync + instant Offline, centered QR PIN, Windows Settings merge & Diagnostics update)
+- **Expand/collapse chevron indicators (`⌄` / `^`)** ([CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt), [windows/crossclip.py](windows/crossclip.py)): Added flipping chevron indicators on both **Clipboard Sync** and **Clipboard Tools** cards so it's clear they expand/collapse on tap.
+- **Two-way per-device `Clipboard sync` toggle + instant `Offline` status** ([SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java), [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt), [windows/crossclip.py](windows/crossclip.py)): Added encrypted `CLIP_SYNC = 15` and `BYE = 16` control packets. Toggling **Clipboard sync** on one device immediately syncs the toggle state to the other device; disconnecting, turning sync off, or quitting sends `BYE` so the remote device immediately marks the peer **Offline** instead of waiting for TTL expiry (and marks it **Online** again as soon as it reconnects).
+- **Centered PIN in Android QR Code Pairing dialog** ([CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt)): Center-aligned `PIN: xxx xxx` under the QR code to match Windows.
+- **Windows Settings restructure & cleanup** ([windows/crossclip.py](windows/crossclip.py)):
+  - Removed the separate **Clipboard sync** tab (now 3 tabs: **File transfer**, **Devices**, **Settings**).
+  - Moved collapsible **Clipboard Sync** (merging **Auto-Sync Screenshots** + **Win+PrtSc** into one toggle) and collapsible **Clipboard Tools** (copies locally only when sync is OFF) to the top of **Settings**, matching Android.
+  - Removed the duplicate **Received files / Save location** card from Settings (already on File transfer tab).
+  - Shrunk and center-aligned **Quit Cross Clipboard**.
+- **Updated Windows Diagnostics & Backup** ([windows/crossclip.py](windows/crossclip.py)): Diagnostics text now refreshes dynamically on opening Settings and shows default device, sync state, online/clip-sync/auto-save counts; backup export/import upgraded to `crossclip-backup-v2` including `default_device`, `clip_sync`, `auto_save`, and `hidden_snippets`.
+
 ### Added / Fixed (Android Settings tab, per-device Clipboard sync toggle, Devices menu cleanup & File Transfer note)
 - **Android Settings tab (4th) replacing Clipboard sync tab** ([CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt), [CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt), [CrossHomeActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossHomeActivity.kt), [CrossKeyboardSettingsActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossKeyboardSettingsActivity.kt)):
   - Reordered Android bottom navigation to: **File transfer**, **Devices**, **Keyboard**, **Settings**.

@@ -10,7 +10,7 @@ MAX_DATA = 28 * 1024 * 1024
 MAX_AGE_MS = 15 * 60 * 1000
 PEER_TTL = 60
 HELLO, CLIP, PAIR_REQ, PAIR_OK, IMAGE, FILE, QUEUE, CANCEL, FILE_RESUME = 1, 2, 3, 4, 5, 6, 7, 8, 9
-SPAKE_A, SPAKE_B, SPAKE_FIN, SPAKE_OK, FORGET = 10, 11, 12, 13, 14
+SPAKE_A, SPAKE_B, SPAKE_FIN, SPAKE_OK, FORGET, CLIP_SYNC, BYE = 10, 11, 12, 13, 14, 15, 16
 CHUNK = 1024 * 1024
 
 
@@ -808,13 +808,45 @@ class SyncCore:
         self.peers.pop(peer_id, None)
 
     def disconnect_peer(self, peer_id, ip=""):
-        """Drops a peer from the live online table without revoking its key."""
+        """Drops a peer from the live online table without revoking its key, sending BYE first."""
+        bye_target = None
         if peer_id:
-            self.peers.pop(peer_id, None)
+            entry = self.peers.pop(peer_id, None)
+            if entry:
+                bye_target = (peer_id, entry[1], entry[2])
         if ip:
-            for pid, (_, pip, _, _) in list(self.peers.items()):
+            for pid, (_, pip, pport, _) in list(self.peers.items()):
                 if pip == ip:
                     self.peers.pop(pid, None)
+                    if bye_target is None:
+                        bye_target = (pid, pip, pport)
+        if bye_target:
+            self._send_control_async(bye_target[0], bye_target[1], bye_target[2], BYE, "")
+
+    def send_clip_sync(self, peer_id, ip, enabled):
+        if not ip:
+            return
+        port = next((p[2] for pid, p in list(self.peers.items()) if pid == peer_id or p[1] == ip), self.port)
+        self._send_control_async(peer_id, ip, port, CLIP_SYNC, "1" if enabled else "0")
+
+    def send_bye_to_peers(self):
+        for pid, (_, pip, pport, _) in list(self.peers.items()):
+            self._send_control_sync(pid, pip, pport, BYE, "")
+
+    def _send_control_sync(self, peer_id, ip, target_port, kind, text):
+        if not ip:
+            return
+        use_key = (self.peer_keys.get(peer_id) if peer_id else None) or self._key_for_ip(ip)
+        try:
+            packet = seal(use_key, kind, self.id, self.name, self.port, text, b"")
+            with socket.create_connection((ip, target_port), timeout=1.0) as s:
+                s.settimeout(1.0)
+                s.sendall(struct.pack(">I", len(packet)) + packet)
+        except OSError:
+            pass
+
+    def _send_control_async(self, peer_id, ip, target_port, kind, text):
+        threading.Thread(target=self._send_control_sync, args=(peer_id, ip, target_port, kind, text), daemon=True).start()
 
     def send_forget(self, peer_id, ip, key_override=None, after=None):
         """Sends an authenticated encrypted FORGET notice so the remote device immediately marks us offline."""
@@ -1452,7 +1484,16 @@ class SyncCore:
             if getattr(self, "on_forgotten", None):
                 self.on_forgotten(msg[3], msg[4], ip)
             return
+        if msg[0] == BYE:
+            self.peers.pop(msg[3], None)
+            if getattr(self, "on_peer_offline", None):
+                self.on_peer_offline(msg[3], msg[4], ip)
+            return
         self._remember(msg, ip)
+        if msg[0] == CLIP_SYNC:
+            if getattr(self, "on_clip_sync", None):
+                self.on_clip_sync(msg[3], msg[4], ip, msg[6] == "1")
+            return
         if msg[0] == CLIP:
             self.on_clip(msg[4], msg[6])
         elif msg[0] == IMAGE:
@@ -3408,7 +3449,7 @@ def main():
     refuse_lock = threading.Lock()
     state = {"core": None, "host": None, "pin": "", "pair_gen": 0, "send_gen": 0,
              "sequence": clipboard.sequence(), "last": None, "last_img_hash": "", "skip_next_img": False,
-             "visible": True, "target": None, "cancel": False, "page": "sync", "skip": set(), "refuse_until": 0.0}
+             "visible": True, "target": None, "cancel": False, "page": "files", "skip": set(), "refuse_until": 0.0}
     refused = set()  # names of incoming files the user cancelled before they started
     enable_hidpi()
     host_name = socket.gethostname()
@@ -3557,12 +3598,14 @@ def main():
             allowed = {d.get("id", "") for d in config.get("devices", []) if d.get("id") and bool(d.get("clip_sync", False))}
             state["core"].set_clip_sync_allowed_ids(allowed)
 
-    def _set_clip_sync(device, value):
+    def _set_clip_sync(device, value, notify_peer=True):
         device["clip_sync"] = bool(value)
         save()
         if state["core"]:
             allowed = {d.get("id", "") for d in config.get("devices", []) if d.get("id") and bool(d.get("clip_sync", False))}
             state["core"].set_clip_sync_allowed_ids(allowed)
+            if notify_peer:
+                state["core"].send_clip_sync(device.get("id", ""), device.get("ip", ""), bool(value))
         saved_sig["v"] = None
         toast(f"Clipboard sync {'on' if value else 'off'} for {device['name']}")
 
@@ -3625,6 +3668,10 @@ def main():
     def start_core():
         if state["core"]:
             try:
+                state["core"].send_bye_to_peers()
+            except Exception:
+                pass
+            try:
                 state["core"].cancel_all()
             except Exception:
                 pass
@@ -3649,6 +3696,8 @@ def main():
         core.on_queue_ex = on_queue_incoming
         core.on_cancel_ex = lambda did, f, ip, n: events.put(("rcancel", did, f, ip, n))
         core.on_forgotten = lambda did, name, ip: events.put(("forgotten", did, name, ip))
+        core.on_clip_sync = lambda did, name, ip, en: events.put(("clip_sync_remote", did, name, ip, en))
+        core.on_peer_offline = lambda did, name, ip: events.put(("peer_offline", did, name, ip))
         core.on_file_done_resumable = lambda f, n, size, got, ok, cancelled, sink: events.put(("filedone", f, n, size, ok, sink.path, sink, got, cancelled))
         _apply_peer_keys(core)
         try:
@@ -3676,6 +3725,10 @@ def main():
                 pass
             state["mdns"] = None
         if state["core"]:
+            try:
+                state["core"].send_bye_to_peers()
+            except Exception:
+                pass
             try:
                 state["core"].cancel_all()
             except Exception:
@@ -4596,11 +4649,11 @@ def main():
     holder.grid(row=0, column=0, sticky="nsew")
     holder.rowconfigure(0, weight=1)
     holder.columnconfigure(0, weight=1)
-    pages = {key: W.Page(holder) for key in ("files", "sync", "devices", "settings")}
+    pages = {key: W.Page(holder) for key in ("files", "devices", "settings")}
     for page in pages.values():
         page.grid(row=0, column=0, sticky="nsew")
-    nav = W.NavBar(root, [("files", "swap", "File transfer"), ("sync", "clipboard", "Clipboard sync"),
-                          ("devices", "phone", "Devices"), ("settings", "settings", "Settings")],
+    nav = W.NavBar(root, [("files", "swap", "File transfer"), ("devices", "phone", "Devices"),
+                          ("settings", "settings", "Settings")],
                    lambda key: go(key))
     nav.grid(row=1, column=0, sticky="ew")
 
@@ -4610,6 +4663,11 @@ def main():
         # Page subclasses tk.Canvas, where .tkraise() is aliased to tag_raise()
         tk.Misc.tkraise(pages[page_name])
         nav.set_active(page_name)
+        if page_name == "settings":
+            try:
+                diag_var.set(build_diagnostics_text())
+            except Exception:
+                pass
         # Pairing mode is active ONLY while the Devices screen is open & visible
         if page_name == "devices" and state["visible"]:
             new_pairing()
@@ -4724,10 +4782,7 @@ def main():
                 wave.pack_forget()
     pages["files"].resized = layout_files
 
-    # ---------------------------------------------------------- page 2: Clipboard sync
-    b = pages["sync"].body
-    b.columnconfigure(0, weight=1)
-    b.rowconfigure(3, weight=1)
+    # ---------------------------------------------------------- dialog helpers (used by Devices & Settings)
     def show_troubleshoot_dialog():
         dlg = tk.Toplevel(root)
         dlg.title("Troubleshoot / Connect via IP")
@@ -4809,9 +4864,11 @@ def main():
             root.clipboard_append(txt)
             root.update_idletasks()
             state["sequence"] = clipboard.sequence()
-            if state["core"]:
+            if state["core"] and config.get("sync_on", False):
                 state["core"].send(txt)
-            toast("Copied & sent")
+                toast("Copied & sent")
+            else:
+                toast("Clipboard sync is off — copied locally only")
             dlg.destroy()
 
         if not hist:
@@ -4959,9 +5016,11 @@ def main():
             root.clipboard_append(txt)
             root.update_idletasks()
             state["sequence"] = clipboard.sequence()
-            if state["core"]:
+            if state["core"] and config.get("sync_on", False):
                 state["core"].send(txt)
-            toast(f"Copied & sent: {txt[:24]}")
+                toast(f"Copied & sent: {txt[:24]}")
+            else:
+                toast("Clipboard sync is off — copied locally only")
             dlg.destroy()
 
         lb.bind("<Delete>", delete_snip)
@@ -4977,102 +5036,7 @@ def main():
         dw, dh = max(S(490), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
         dlg.geometry(f"{dw}x{dh}+{max(0, root.winfo_x() + (root.winfo_width() - dw) // 2)}+{max(0, root.winfo_y() + (root.winfo_height() - dh) // 2)}")
 
-    def sync_menu(anchor):
-        close_menu()
-        win = tk.Toplevel(root)
-        active_menu["win"] = win
-        win.overrideredirect(True)
-        win.attributes("-topmost", True)
-        win.configure(bg="#2d5190")
-        body = tk.Frame(win, bg="#122347", padx=S(3), pady=S(3))
-        body.pack(fill="both", expand=True, padx=1, pady=1)
-
-        def add_item(label_text, icon_name, action):
-            iw, ih = S(218), S(30)
-            cv = tk.Canvas(body, width=iw, height=ih, bg="#122347", highlightthickness=0, bd=0, cursor="hand2")
-            cv.pack(fill="x")
-            cv._icon = W.make_icon(icon_name, 14, FG, bg=None)
-            cv._hover = False
-
-            def draw():
-                cv.delete("all")
-                if cv._hover:
-                    cv.create_rectangle(0, 0, iw, ih, fill="#1f3b70", outline="")
-                cv.create_image(S(14), ih // 2, image=cv._icon)
-                cv.create_text(S(30), ih // 2, text=label_text, fill=FG, font=font(9, False), anchor="w")
-
-            cv.bind("<Enter>", lambda e: (setattr(cv, "_hover", True), draw()))
-            cv.bind("<Leave>", lambda e: (setattr(cv, "_hover", False), draw()))
-            cv.bind("<ButtonRelease-1>", lambda e: (close_menu(), action()))
-            draw()
-
-        add_item("Clipboard History", "clipboard", show_history_dialog)
-        add_item("Emoji / Kaomoji / Snippets", "plus", show_snippets_dialog)
-        win.update_idletasks()
-        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
-        mw, mh = win.winfo_reqwidth(), win.winfo_reqheight()
-        ax = min(anchor.winfo_rootx() + anchor.winfo_width() - mw, sw - mw - S(8))
-        ay = min(anchor.winfo_rooty() + anchor.winfo_height() + S(4), sh - mh - S(8))
-        win.geometry(f"+{max(S(8), ax)}+{max(S(8), ay)}")
-        win.bind("<FocusOut>", close_menu)
-        win.bind("<Escape>", close_menu)
-        win.focus_force()
-
-    head = tk.Frame(b, bg=BG)
-    head.grid(row=0, column=0, sticky="ew", pady=(S(4), S(6)))
-    lab(head, "Clipboard sync", 23, FG, True).pack(side="left")
-    more_btn = W.Btn(head, "", lambda: sync_menu(more_btn), kind="ghost", height=34, width=36, size=12, radius=17, icon="dots")
-    more_btn.pack(side="right", padx=(S(6), 0))
-    W.Btn(head, "", retry, kind="ghost", height=34, width=36, size=12, radius=17, icon="refresh").pack(side="right")
-
-    master = W.Card(b, pad=14)
-    master.grid(row=1, column=0, sticky="ew", pady=S(4))
-    mrow = tk.Frame(master.body, bg=CARD)
-    mrow.pack(fill="x")
-    lab(mrow, "Clipboard Sync", 15, FG, True, bg=CARD).pack(side="left")
-
-    def on_master(value):
-        config["sync_on"] = value
-        save()
-        start_core() if value else stop_core()
-    W.Toggle(mrow, config["sync_on"], on_master).pack(side="right")
-    sync_chip = chip(master.body, pad_x=14, height=30, size=9, anchor="w")
-    sync_chip.pack(fill="x", pady=(S(10), S(10)))
-    sync_chip.configure(cursor="hand2")
-    sync_chip.bind("<Button-1>", lambda e: retry())
-    opts = tk.Frame(master.body, bg=CARD)
-    opts.pack(fill="x")
-    opts.columnconfigure(0, weight=1, uniform="o")
-    opts.columnconfigure(1, weight=1, uniform="o")
-
-    def option(col, icon_name, title, sub, key):
-        cell = tk.Frame(opts, bg=CARD)
-        cell.grid(row=0, column=col, sticky="nsew", padx=(0, S(10)) if col == 0 else (S(10), 0))
-        W.icon_widget(cell, icon_name, size=24, color="#9bb5dc", bg=CARD).pack(side="left", padx=(0, S(10)))
-        text = tk.Frame(cell, bg=CARD)
-        text.pack(side="left", fill="x", expand=True)
-        lab(text, title, 10, FG, True, bg=CARD, wraplength=S(190)).pack(fill="x")
-        if sub:
-            lab(text, sub, 8, DIM, bg=CARD, wraplength=S(190)).pack(fill="x")
-
-        def changed(value, key=key):
-            config[key] = value
-            save()
-        W.Toggle(cell, config[key], changed).pack(side="right")
-    option(0, "link", "Sync Text & Links", "", "sync_text")
-    option(1, "screenshot", "Auto-Sync Screenshots", "Shares new screenshots instantly", "sync_images")
-
-    tools_card = W.Card(b, pad=14)
-    tools_card.grid(row=2, column=0, sticky="ew", pady=(S(8), S(4)))
-    lab(tools_card.body, "Clipboard Tools", 12, FG, True, bg=CARD).pack(anchor="w", pady=(0, S(8)))
-    trow = tk.Frame(tools_card.body, bg=CARD)
-    trow.pack(fill="x")
-    trow.columnconfigure(0, weight=1, uniform="ct")
-    trow.columnconfigure(1, weight=1, uniform="ct")
-    W.Btn(trow, "Clipboard History", show_history_dialog, kind="ghost", height=36, size=9, radius=18, icon="clipboard").grid(row=0, column=0, sticky="ew", padx=(0, S(6)))
-    W.Btn(trow, "Emoji, Kaomoji & Snippets", show_snippets_dialog, kind="ghost", height=36, size=9, radius=18, icon="plus").grid(row=0, column=1, sticky="ew", padx=(S(6), 0))
-
-    # ---------------------------------------------------------- page 3: Devices (pairing + saved devices)
+    # ---------------------------------------------------------- page 2: Devices (pairing + saved devices)
     bd = pages["devices"].body
     bd.columnconfigure(0, weight=1)
     bd.rowconfigure(2, weight=1)
@@ -5371,6 +5335,94 @@ def main():
             lab(text, sub, 8, DIM, bg=CARD, wraplength=S(560)).pack(fill="x")
         return toggle
 
+    # 1. Collapsible Clipboard Sync card (at top of Settings, matching Android)
+    expand_state = {"sync": False, "tools": False}
+    master = W.Card(b, pad=14)
+    master.pack(fill="x", pady=S(5))
+    mrow = tk.Frame(master.body, bg=CARD)
+    mrow.pack(fill="x")
+    m_title_wrap = tk.Frame(mrow, bg=CARD, cursor="hand2")
+    m_title_wrap.pack(side="left", fill="x", expand=True)
+    m_title = lab(m_title_wrap, "Clipboard Sync", 13, FG, True, bg=CARD)
+    m_title.pack(side="left")
+    m_chev_var = tk.StringVar(value="▾")
+    m_chev = tk.Label(m_title_wrap, textvariable=m_chev_var, bg=CARD, fg=DIM, font=font(11, True), cursor="hand2")
+    m_chev.pack(side="left", padx=(S(8), 0))
+    sync_sub_frame = tk.Frame(master.body, bg=CARD)
+
+    def _toggle_sync_expand(_e=None):
+        if not config.get("sync_on", False):
+            toast("Turn on Clipboard Sync first")
+            return
+        expand_state["sync"] = not expand_state["sync"]
+        if expand_state["sync"]:
+            sync_sub_frame.pack(fill="x", pady=(S(8), 0))
+            m_chev_var.set("▴")
+        else:
+            sync_sub_frame.pack_forget()
+            m_chev_var.set("▾")
+
+    for _w in (m_title_wrap, m_title, m_chev):
+        _w.bind("<Button-1>", _toggle_sync_expand)
+
+    def on_master(value):
+        config["sync_on"] = value
+        save()
+        start_core() if value else stop_core()
+        if not value:
+            expand_state["sync"] = False
+            sync_sub_frame.pack_forget()
+            m_chev_var.set("▾")
+    W.Toggle(mrow, config["sync_on"], on_master).pack(side="right")
+    sync_chip = chip(master.body, pad_x=14, height=28, size=9, anchor="w")
+    sync_chip.pack(fill="x", pady=(S(8), 0))
+    sync_chip.configure(cursor="hand2")
+    sync_chip.bind("<Button-1>", lambda e: retry())
+
+    def merged_screenshots_changed(value):
+        config["sync_images"] = bool(value)
+        config["watch_shots"] = bool(value)
+        if value:
+            shots["mark"] = time.time()
+        save()
+
+    tk.Frame(sync_sub_frame, bg="#254275", height=1).pack(fill="x", pady=(S(4), S(6)))
+    setting(sync_sub_frame, "Sync Text & Links", "Share copied text and URLs with enabled devices.",
+            bool(config.get("sync_text", True)), lambda v: (config.__setitem__("sync_text", bool(v)), save()))
+    setting(sync_sub_frame, "Auto-Sync Screenshots",
+            "Shares both Win+PrtSc saved screenshots and Win+Shift+S / copied pictures instantly.",
+            bool(config.get("sync_images", True) or config.get("watch_shots", True)), merged_screenshots_changed)
+
+    # 2. Collapsible Clipboard Tools card
+    tools_card = W.Card(b, pad=14)
+    tools_card.pack(fill="x", pady=S(5))
+    t_head = tk.Frame(tools_card.body, bg=CARD, cursor="hand2")
+    t_head.pack(fill="x")
+    t_lbl = lab(t_head, "Clipboard Tools", 12, FG, True, bg=CARD)
+    t_lbl.pack(side="left")
+    t_chev_var = tk.StringVar(value="▾")
+    t_chev = tk.Label(t_head, textvariable=t_chev_var, bg=CARD, fg=DIM, font=font(11, True), cursor="hand2")
+    t_chev.pack(side="right")
+    tools_sub_frame = tk.Frame(tools_card.body, bg=CARD)
+    trow = tk.Frame(tools_sub_frame, bg=CARD)
+    trow.pack(fill="x", pady=(S(8), 0))
+    trow.columnconfigure(0, weight=1, uniform="ct")
+    trow.columnconfigure(1, weight=1, uniform="ct")
+    W.Btn(trow, "Clipboard History", show_history_dialog, kind="ghost", height=34, size=9, radius=17, icon="clipboard").grid(row=0, column=0, sticky="ew", padx=(0, S(6)))
+    W.Btn(trow, "Emoji, Kaomoji & Snippets", show_snippets_dialog, kind="ghost", height=34, size=9, radius=17, icon="plus").grid(row=0, column=1, sticky="ew", padx=(S(6), 0))
+
+    def _toggle_tools_expand(_e=None):
+        expand_state["tools"] = not expand_state["tools"]
+        if expand_state["tools"]:
+            tools_sub_frame.pack(fill="x")
+            t_chev_var.set("▴")
+        else:
+            tools_sub_frame.pack_forget()
+            t_chev_var.set("▾")
+
+    for _w in (t_head, t_lbl, t_chev):
+        _w.bind("<Button-1>", _toggle_tools_expand)
+
     startup_card = W.Card(b, pad=14)
     startup_card.pack(fill="x", pady=S(5))
     lab(startup_card.body, "Startup & Integration", 11, ACCENT, True, bg=CARD).pack(fill="x")
@@ -5379,37 +5431,19 @@ def main():
     setting(startup_card.body, '"Send to Phone" right-click menu', "Adds a Windows Explorer context menu item for files and folders.",
             context_menu_enabled(), lambda v: set_context_menu(v))
 
-    def watch_changed(value):
-        config["watch_shots"] = value
-        if value:
-            shots["mark"] = time.time()
-        save()
-    shot_card = W.Card(b, pad=14)
-    shot_card.pack(fill="x", pady=S(5))
-    lab(shot_card.body, "Screenshots", 11, ACCENT, True, bg=CARD).pack(fill="x")
-    setting(shot_card.body, "Send Win+PrtSc screenshots",
-            "Screenshots saved in Pictures\\Screenshots go to your phone. Win+Shift+S and copied pictures are covered by Auto-Sync Screenshots.",
-            config["watch_shots"], watch_changed)
-
-    recv_card = W.Card(b, pad=14)
-    recv_card.pack(fill="x", pady=S(5))
-    lab(recv_card.body, "Received files", 11, ACCENT, True, bg=CARD).pack(fill="x")
-    lab(recv_card.body, size=9, color=FG, var=folder_var, bg=CARD, wraplength=S(640)).pack(fill="x", pady=(S(4), S(8)))
-    recv_btns = tk.Frame(recv_card.body, bg=CARD)
-    recv_btns.pack(fill="x")
-    recv_btns.columnconfigure(0, weight=1, uniform="r")
-    recv_btns.columnconfigure(1, weight=1, uniform="r")
-    W.Btn(recv_btns, "Choose folder...", choose_folder, kind="ghost", height=36, size=10, radius=18, icon="folder").grid(row=0, column=0, sticky="ew", padx=(0, S(5)))
-    W.Btn(recv_btns, "Open folder", open_received, kind="ghost", height=36, size=10, radius=18).grid(row=0, column=1, sticky="ew", padx=(S(5), 0))
-
     def build_diagnostics_text():
         online_cnt = len(state["core"].online()) if state["core"] else 0
+        devs = config.get("devices", [])
+        def_id = config.get("default_device", "")
+        def_name = next((d.get("name", "") for d in devs if d.get("id") == def_id), "None")
+        auto_cnt = sum(1 for d in devs if d.get("auto_save", False))
+        clip_cnt = sum(1 for d in devs if d.get("clip_sync", False))
         return (
-            f"PC: {host_name}  ·  LAN IP: {my_ip()}\n"
-            f"Ports: TCP/UDP {PORT}, Pairing UDP {PAIR_PORT}\n"
-            f"Saved devices: {len(config['devices'])} ({online_cnt} online)  ·  "
-            f"Per-device keys: {len(config.get('peer_keys', {}))}  ·  Revoked: {len(config.get('revoked_ids', []))}\n"
-            f"Clipboard history: {len(config.get('clip_history', []))}  ·  Snippets: {len(config.get('snippets', []))}"
+            f"PC: {host_name}  ·  LAN IP: {my_ip()}  ·  Default: {def_name}\n"
+            f"Ports: TCP/UDP {PORT}, Pairing UDP {PAIR_PORT}  ·  Sync: {'ON' if config.get('sync_on') else 'OFF'}\n"
+            f"Devices: {len(devs)} ({online_cnt} online, {clip_cnt} clip-sync, {auto_cnt} auto-save)  ·  "
+            f"Keys: {len(config.get('peer_keys', {}))}  ·  Revoked: {len(config.get('revoked_ids', []))}\n"
+            f"Clipboard history: {len(config.get('clip_history', []))}  ·  Custom snippets: {len(config.get('snippets', []))}"
         )
 
     def copy_diagnostics():
@@ -5427,14 +5461,17 @@ def main():
         if not p:
             return
         backup = {
-            "format": "crossclip-backup-v1",
+            "format": "crossclip-backup-v2",
             "sync_text": bool(config.get("sync_text", True)),
             "sync_images": bool(config.get("sync_images", True)),
             "watch_shots": bool(config.get("watch_shots", True)),
+            "default_device": config.get("default_device", ""),
             "hosts": config.get("hosts", ""),
             "snippets": config.get("snippets", []),
+            "hidden_snippets": config.get("hidden_snippets", []),
             "devices": [{"id": d.get("id", ""), "name": d.get("name", ""), "ip": d.get("ip", ""),
-                         "auto_save": bool(d.get("auto_save", False))} for d in config.get("devices", [])],
+                         "auto_save": bool(d.get("auto_save", False)),
+                         "clip_sync": bool(d.get("clip_sync", False))} for d in config.get("devices", [])],
         }
         try:
             with open(p, "w", encoding="utf-8") as f:
@@ -5451,18 +5488,33 @@ def main():
         try:
             with open(p, encoding="utf-8") as f:
                 data = json.load(f)
-            if not isinstance(data, dict) or data.get("format") != "crossclip-backup-v1":
+            if not isinstance(data, dict) or data.get("format") not in ("crossclip-backup-v1", "crossclip-backup-v2"):
                 toast("Invalid backup file")
                 return
             for k in ("sync_text", "sync_images", "watch_shots"):
                 if k in data:
                     config[k] = bool(data[k])
+            if isinstance(data.get("default_device"), str):
+                config["default_device"] = data["default_device"]
             if isinstance(data.get("hosts"), str):
                 config["hosts"] = data["hosts"]
                 hosts_var.set(data["hosts"])
             if isinstance(data.get("snippets"), list):
                 config["snippets"] = [str(s)[:500] for s in data["snippets"] if str(s).strip()][:50]
+            if isinstance(data.get("hidden_snippets"), list):
+                config["hidden_snippets"] = sorted({str(s) for s in data["hidden_snippets"] if str(s).strip()})
+            if isinstance(data.get("devices"), list):
+                by_id = {d.get("id"): d for d in data["devices"] if isinstance(d, dict) and d.get("id")}
+                for d in config.get("devices", []):
+                    bd = by_id.get(d.get("id"))
+                    if bd:
+                        if "auto_save" in bd:
+                            d["auto_save"] = bool(bd["auto_save"])
+                        if "clip_sync" in bd:
+                            d["clip_sync"] = bool(bd["clip_sync"])
             save()
+            diag_var.set(build_diagnostics_text())
+            saved_sig["v"] = None
             toast("Backup imported")
         except Exception as e:
             toast(f"Import failed: {e}")
@@ -5474,14 +5526,17 @@ def main():
         config["hosts"] = ""
         config["clip_history"] = []
         config["snippets"] = []
+        config["hidden_snippets"] = []
         hosts_var.set("")
         save()
+        diag_var.set(build_diagnostics_text())
         toast("Settings reset")
 
+    diag_var = tk.StringVar(value=build_diagnostics_text())
     diag_card = W.Card(b, pad=12)
     diag_card.pack(fill="x", pady=S(4))
     lab(diag_card.body, "Diagnostics & Backup", 11, ACCENT, True, bg=CARD).pack(fill="x")
-    lab(diag_card.body, build_diagnostics_text(), 8, DIM, bg=CARD, wraplength=S(640)).pack(fill="x", pady=(S(3), S(6)))
+    lab(diag_card.body, size=8, color=DIM, var=diag_var, bg=CARD, wraplength=S(640)).pack(fill="x", pady=(S(3), S(6)))
     db_btns = tk.Frame(diag_card.body, bg=CARD)
     db_btns.pack(fill="x")
     for i in range(4):
@@ -5495,8 +5550,9 @@ def main():
     about_card.pack(fill="x", pady=S(5))
     lab(about_card.body, "About", 11, ACCENT, True, bg=CARD).pack(fill="x")
     lab(about_card.body, f"Cross Clipboard for Windows  ·  This PC: {host_name}\nEverything is encrypted and stays on your WiFi.",
-        9, FG, bg=CARD).pack(fill="x", pady=(S(4), S(8)))
-    W.Btn(about_card.body, "Quit Cross Clipboard", lambda: events.put(("quit",)), kind="danger", height=36, size=10, radius=18).pack(fill="x")
+        9, FG, bg=CARD).pack(fill="x", pady=(S(4), S(10)))
+    W.Btn(about_card.body, "Quit Cross Clipboard", lambda: events.put(("quit",)),
+          kind="danger", height=34, width=196, size=9, radius=17).pack(anchor="center")
 
     # ------------------------------------------------------------------ tray, show/hide, main loop
     def show():
@@ -5535,6 +5591,10 @@ def main():
         if tray["icon"]:
             tray["icon"].stop()
         if state["core"]:
+            try:
+                state["core"].send_bye_to_peers()
+            except Exception:
+                pass
             try:
                 state["core"].cancel_all()
             except Exception:
@@ -5816,6 +5876,23 @@ def main():
                     state["core"].disconnect_peer("", fip)
             saved_sig["v"] = target_sig["v"] = None
             toast(f"{fname or 'Device'} removed this device — marked offline")
+        elif kind == "clip_sync_remote":
+            _, dev_id, fname, fip, enabled = event
+            changed = False
+            for d in config["devices"]:
+                if (dev_id and d.get("id") == dev_id) or (fip and d.get("ip") == fip):
+                    d["clip_sync"] = bool(enabled)
+                    changed = True
+            if changed:
+                save()
+            if state["core"]:
+                allowed = {d.get("id", "") for d in config.get("devices", []) if d.get("id") and bool(d.get("clip_sync", False))}
+                state["core"].set_clip_sync_allowed_ids(allowed)
+            saved_sig["v"] = None
+            toast(f"Clipboard sync {'on' if enabled else 'off'} for {fname or 'device'}")
+        elif kind == "peer_offline":
+            _, dev_id, fname, fip = event
+            saved_sig["v"] = target_sig["v"] = None
         elif kind == "peer":
             save_device(event[1], event[2], event[3], update_last_ip=False)
         elif kind == "status":
@@ -6040,7 +6117,7 @@ def main():
     start_minimized = ("--minimized" in sys.argv or bool(send_args)) and tray["icon"]
     if start_minimized:
         state["visible"] = False
-    go("files" if send_args else "sync")
+    go("files")
     start_core()
     if send_args:
         events.put(("ipc_send", send_args))

@@ -53,7 +53,7 @@ public final class SyncCore {
     private static final long MAX_AGE_MS = 15 * 60 * 1000;
     private static final long PEER_TTL_MS = 60 * 1000;
     private static final byte HELLO = 1, CLIP = 2, PAIR_REQ = 3, PAIR_OK = 4, IMAGE = 5, FILE = 6, QUEUE = 7, CANCEL = 8, FILE_RESUME = 9;
-    private static final byte SPAKE_A = 10, SPAKE_B = 11, SPAKE_FIN = 12, SPAKE_OK = 13, FORGET = 14;
+    private static final byte SPAKE_A = 10, SPAKE_B = 11, SPAKE_FIN = 12, SPAKE_OK = 13, FORGET = 14, CLIP_SYNC = 15, BYE = 16;
     private static final int CHUNK = 1024 * 1024;
     static final int PIN_ITERATIONS = 300_000;
     private static final int MAX_CONNECTIONS = 24, MAX_CONNECTIONS_PER_IP = 6;
@@ -87,6 +87,10 @@ public final class SyncCore {
         default void onCancel(String fromId, String fromName, String fromIp, String name) {
             onCancel(fromName, name);
         }
+        /** Remote device toggled per-device Clipboard sync ON/OFF. */
+        default void onClipSyncChanged(String fromId, String fromName, String fromIp, boolean enabled) { }
+        /** Remote device disconnected or went offline gracefully. */
+        default void onPeerOffline(String fromId, String fromName, String fromIp) { }
         /** Same as openFile, with exact sender device ID and IP. */
         default OutputStream openFile(String fromId, String fromName, String fromIp, String name, long size) {
             return openFile(fromName, name, size);
@@ -219,7 +223,45 @@ public final class SyncCore {
 
     public void disconnectPeer(String peerId) {
         if (peerId == null || peerId.isEmpty()) return;
-        peers.remove(peerId);
+        Peer p = peers.remove(peerId);
+        if (p != null) sendControlPacket(peerId, p.ip, p.port, BYE, "");
+    }
+
+    /** Notifies a peer that per-device Clipboard sync was toggled ON/OFF. */
+    public void sendClipSync(String peerId, String ip, boolean enabled) {
+        int targetPort = port;
+        for (Peer p : peerList()) if (p.ip.equals(ip) || (peerId != null && p.id.equals(peerId))) targetPort = p.port;
+        sendControlPacket(peerId, ip, targetPort, CLIP_SYNC, enabled ? "1" : "0");
+    }
+
+    /** Sends an immediate BYE packet to all currently online peers before stopping. */
+    public void sendByeToPeers() {
+        for (Peer p : peerList()) {
+            sendControlPacketSync(p.id, p.ip, p.port, BYE, "");
+        }
+    }
+
+    private void sendControlPacketSync(String peerId, String ip, int targetPort, byte type, String text) {
+        if (ip == null || ip.isEmpty()) return;
+        byte[] k = (peerId != null && peerKeys.containsKey(peerId)) ? peerKeys.get(peerId) : keyForIp(ip);
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(ip, targetPort), 1000);
+            socket.setSoTimeout(1000);
+            byte[] packet = seal(k, type, randomId(), deviceId, deviceName, port, text, new byte[0]);
+            DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+            out.writeInt(packet.length);
+            out.write(packet);
+            out.flush();
+        } catch (Exception ignored) { }
+    }
+
+    private void sendControlPacket(String peerId, String ip, int targetPort, byte type, String text) {
+        if (!running || ip == null || ip.isEmpty()) return;
+        ExecutorService exec = workers;
+        if (exec == null || exec.isShutdown()) return;
+        try {
+            exec.execute(() -> sendControlPacketSync(peerId, ip, targetPort, type, text));
+        } catch (java.util.concurrent.RejectedExecutionException ignored) { }
     }
 
     /** Sends an authenticated FORGET packet to a peer before revoking it locally. */
@@ -1041,6 +1083,8 @@ public final class SyncCore {
             else if (m.type == QUEUE) { remember(m, s.getInetAddress()); receiveQueue(m, senderIp); }
             else if (m.type == CANCEL) { remember(m, s.getInetAddress()); receiveCancel(m, senderIp); }
             else if (m.type == FORGET) { listener.onForgotten(m.device, m.name, senderIp); }
+            else if (m.type == CLIP_SYNC) { remember(m, s.getInetAddress()); listener.onClipSyncChanged(m.device, m.name, senderIp, "1".equals(m.text)); }
+            else if (m.type == BYE) { peers.remove(m.device); listener.onPeerOffline(m.device, m.name, senderIp); }
         } catch (IOException ignored) {
         }
     }

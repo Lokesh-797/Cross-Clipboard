@@ -31,6 +31,8 @@ class CrossSyncActivity : CrossScreen() {
     private var chip: TextView? = null
     private var syncSubBox: LinearLayout? = null
     private var toolsSubBox: LinearLayout? = null
+    private var syncChevron: android.widget.ImageView? = null
+    private var toolsChevron: android.widget.ImageView? = null
     private var syncExpanded = false
     private var toolsExpanded = false
     private var failedDevice: CrossSync.Saved? = null
@@ -295,6 +297,11 @@ class CrossSyncActivity : CrossScreen() {
                 gravity = Gravity.CENTER_VERTICAL
                 isClickable = true
                 addView(label("Clipboard Sync", 19f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+                val chev = icon(R.drawable.ic_cross_chevron, SECONDARY, 20).apply {
+                    rotation = if (syncOn && syncExpanded) -90f else 90f
+                }
+                syncChevron = chev
+                addView(chev, LinearLayout.LayoutParams(dp(20), dp(20)).apply { leftMargin = dp(8) })
                 setOnClickListener {
                     if (!prefs.getBoolean(CrossSync.PREF_ENABLED, false)) {
                         toast("Turn on Clipboard Sync first")
@@ -302,6 +309,7 @@ class CrossSyncActivity : CrossScreen() {
                     }
                     syncExpanded = !syncExpanded
                     syncSubBox?.visibility = if (syncExpanded) View.VISIBLE else View.GONE
+                    syncChevron?.rotation = if (syncExpanded) -90f else 90f
                 }
             }
             head.addView(titleArea, LinearLayout.LayoutParams(0, -2, 1f))
@@ -313,6 +321,7 @@ class CrossSyncActivity : CrossScreen() {
                 if (!on) {
                     syncExpanded = false
                     syncSubBox?.visibility = View.GONE
+                    syncChevron?.rotation = 90f
                 }
                 updateChip()
             })
@@ -364,10 +373,15 @@ class CrossSyncActivity : CrossScreen() {
                 isClickable = true
                 setPadding(0, dp(2), 0, dp(2))
                 addView(label("Clipboard Tools", 18f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 20))
+                val chev = icon(R.drawable.ic_cross_chevron, SECONDARY, 20).apply {
+                    rotation = if (toolsExpanded) -90f else 90f
+                }
+                toolsChevron = chev
+                addView(chev, LinearLayout.LayoutParams(dp(20), dp(20)))
                 setOnClickListener {
                     toolsExpanded = !toolsExpanded
                     toolsSubBox?.visibility = if (toolsExpanded) View.VISIBLE else View.GONE
+                    toolsChevron?.rotation = if (toolsExpanded) -90f else 90f
                 }
             }
             addView(head)

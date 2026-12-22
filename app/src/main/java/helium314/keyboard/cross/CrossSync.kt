@@ -433,12 +433,26 @@ object CrossSync {
         return false
     }
 
-    fun setClipSyncEnabled(context: Context, device: Saved, enabled: Boolean) {
+    fun setClipSyncEnabled(context: Context, device: Saved, enabled: Boolean, notifyPeer: Boolean = true) {
         context.prefs().edit()
             .putBoolean(clipSyncKey(device.id), enabled)
             .putBoolean(clipSyncKey(device.ip), enabled)
             .apply()
         syncAllowedClipIdsToCore(context)
+        if (notifyPeer) core?.sendClipSync(device.id, device.ip, enabled)
+    }
+
+    private fun handleRemoteClipSync(context: Context, fromId: String, fromName: String, fromIp: String, enabled: Boolean) {
+        val id = fromId.ifEmpty { "pair:$fromIp" }
+        context.prefs().edit()
+            .putBoolean(clipSyncKey(id), enabled)
+            .putBoolean(clipSyncKey(fromIp), enabled)
+            .apply()
+        syncAllowedClipIdsToCore(context)
+        main.post {
+            Toast.makeText(context, "Clipboard sync ${if (enabled) "on" else "off"} for $fromName", Toast.LENGTH_SHORT).show()
+            onChange?.invoke()
+        }
     }
 
     fun syncAllowedClipIdsToCore(context: Context) {
@@ -1014,6 +1028,11 @@ object CrossSync {
                         handleRemoteCancel(fromName, name, fromId, fromIp)
                     override fun onForgotten(fromId: String, fromName: String, fromIp: String) =
                         handleRemoteForget(app, fromId, fromName, fromIp)
+                    override fun onClipSyncChanged(fromId: String, fromName: String, fromIp: String, enabled: Boolean) =
+                        handleRemoteClipSync(app, fromId, fromName, fromIp, enabled)
+                    override fun onPeerOffline(fromId: String, fromName: String, fromIp: String) {
+                        main.post { onChange?.invoke() }
+                    }
                     override fun fileProgress(fromName: String, name: String, got: Long, size: Long, stream: OutputStream) {
                         val active = streamItems[stream] ?: return
                         synchronized(queueLock) {
@@ -1085,8 +1104,12 @@ object CrossSync {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         listener?.let { clipboard.removePrimaryClipChangedListener(it) }
         listener = null
-        core?.cancelAll()
-        core?.stop()
+        val oldCore = core
+        if (oldCore != null) {
+            Thread { oldCore.sendByeToPeers() }.start()
+            oldCore.cancelAll()
+            oldCore.stop()
+        }
         core = null
         CrossMdns.stop()
         multicastLock?.release()
