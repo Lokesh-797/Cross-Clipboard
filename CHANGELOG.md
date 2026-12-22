@@ -2,6 +2,13 @@
 
 ## 2026-12-22
 
+### Improved / Fixed (Compact Android pairing cards, blurred Windows modal backdrops, dark OS title bar, smooth History/Snippets scroll & Smart Switch-style Settings)
+- **Compact Android pairing cards & QR fit** ([CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt)): Removed the extra `weight = 1f` spacer and switched side-by-side cards back to wrap-content height (`qrTile` `122 dp` `FIT_CENTER`), so both pairing cards stay compact and **Saved Devices** stays visible immediately below them.
+- **Blurred backdrop behind Windows modal popups** ([windows/crossclip.py](windows/crossclip.py)): `make_modal()` now captures a snapshot of the app window behind the dialog and applies a smooth Gaussian blur + subtle tint instead of a solid dark screen (falls back safely if capture is unavailable).
+- **Dark Windows OS title bar** ([windows/crossclip.py](windows/crossclip.py)): Added `_apply_dark_titlebar()` using `DwmSetWindowAttribute` (`DWMWA_USE_IMMERSIVE_DARK_MODE`, `DWMWA_CAPTION_COLOR = #040814`, `DWMWA_TEXT_COLOR = #F2F6FF`) for a seamless dark caption bar with crisp light text/icons.
+- **Smooth scrolling for Clipboard History & Snippets (Windows)** ([windows/crossclip.py](windows/crossclip.py)): Routed global `<MouseWheel>` events to active `modal_scrollers` first and replaced the Snippets `tk.Listbox` with a smooth-scrollable `W.Scroller` of selectable dark cards.
+- **Side-by-side Smart Switch-style Settings (Windows)** ([windows/crossclip.py](windows/crossclip.py)): Split **Settings** edge-to-edge into a darker left category sidebar (`#02050c`: **Clipboard Sync**, **Clipboard Tools**, **Startup & Integration**, **Diagnostics**, **Backup & Restore**, **About**) and a slightly lighter right panel (`#070d1f`).
+
 ### Fixed (Android dummy QR fit & tall pairing cards, Windows in-window rounded modal overlays)
 - **Android dummy QR tile fits cleanly without cropping** ([CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt)): Switched `qrTile` image from `CENTER_CROP` (`78 dp`) to `FIT_CENTER` (`148 dp` with `8 dp` padding) so the entire faint QR pattern displays cleanly with centered **Show QR** text and balances both side-by-side pairing cards evenly.
 - **Replaced Windows `overrideredirect` popup dialogs with in-window rounded modal overlays** ([windows/crossclip.py](windows/crossclip.py)): Converted `make_modal()` to a centered rounded dark `W.Card` inside a full-window `#040814` overlay backdrop (no white OS title bar, no `overrideredirect(True)` hiding/freezing issues, no `grab_set()` deadlock; closes via `Close`, `Escape`, or clicking outside).

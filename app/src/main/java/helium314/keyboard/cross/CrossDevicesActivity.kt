@@ -475,7 +475,7 @@ class CrossDevicesActivity : CrossScreen() {
                     setBackgroundColor(0x44081228)
                 }, android.widget.FrameLayout.LayoutParams(-1, -1))
             }
-            addView(qrTile, LinearLayout.LayoutParams(-1, dp(148)).apply { topMargin = dp(10) })
+            addView(qrTile, LinearLayout.LayoutParams(-1, dp(122)).apply { topMargin = dp(10) })
         }
         val joinCard = makeCard().apply {
             val head = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -513,13 +513,12 @@ class CrossDevicesActivity : CrossScreen() {
                     }
                 }
             }, 16)
-            addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
             addSpaced(smallButton("Scan QR code", textSizeSp = 11.5f, padH = 8) { launchQrScanner() }, 8)
         }
         if (sideBySide) {
             list.addSpaced(LinearLayout(this).apply {
-                addView(pairCard, LinearLayout.LayoutParams(0, -1, 1f).apply { rightMargin = dp(6) })
-                addView(joinCard, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = dp(6) })
+                addView(pairCard, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(6) })
+                addView(joinCard, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(6) })
             }, 14)
         } else {
             list.addSpaced(pairCard, 14)

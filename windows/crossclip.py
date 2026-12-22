@@ -3136,7 +3136,7 @@ def make_widgets(tk, ttk, scale=1.0):
 
         def _fit(self, e):
             pw, ph = max(e.width, 8), max(e.height, 8)
-            pad_x, pad_y = sc(20), sc(10)
+            pad_x, pad_y = (0, 0) if self.solid_bg else (sc(20), sc(10))
             w = min(max(pw - pad_x * 2, sc(240)), self.maxw)
             h = max(ph - pad_y * 2, sc(120))
             if not self.solid_bg and (pw, ph) != self._bg_wh:
@@ -3468,6 +3468,27 @@ def main():
     root.geometry(f"{_rw}x{_rh}+{_rx}+{_ry}")
     root.minsize(min(S(760), _rw), min(S(540), _rh))
     active_modal = {"win": None}
+    modal_scrollers = []
+
+    def _apply_dark_titlebar(win):
+        """Sets Windows 10/11 OS title bar to dark midnight navy with crisp light text/icons."""
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            win.update_idletasks()
+            hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+            if not hwnd:
+                return
+            one = ctypes.c_int(1)
+            for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE (Win11 / Win10)
+                ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(one), ctypes.sizeof(one))
+            caption_bgr = ctypes.c_int(0x00140804)  # #040814 in BGR
+            text_bgr = ctypes.c_int(0x00FFF6F2)     # #F2F6FF in BGR
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(caption_bgr), ctypes.sizeof(caption_bgr))
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 36, ctypes.byref(text_bgr), ctypes.sizeof(text_bgr))
+        except Exception:
+            pass
 
     def _round_window(win):
         """Applies native Windows 11 rounded corners (DWMWCP_ROUND) safely to any Toplevel popup."""
@@ -3488,6 +3509,7 @@ def main():
     def close_modal():
         old = active_modal.get("win")
         active_modal["win"] = None
+        modal_scrollers.clear()
         if old is not None:
             try:
                 old.destroy()
@@ -3495,10 +3517,27 @@ def main():
                 pass
 
     def make_modal(parent=root):
-        """Creates a rock-solid in-window centered dark rounded modal overlay (no OS white title bar, no overrideredirect bugs, no grab deadlock)."""
+        """Creates an in-window centered dark rounded modal over a blurred snapshot of the app behind it."""
         close_modal()
-        backdrop = tk.Frame(root, bg="#040814")
+        blur_photo = None
+        try:
+            from PIL import Image as _BImg, ImageFilter as _BFilter, ImageGrab as _BGrab, ImageTk as _BITk
+            root.update_idletasks()
+            rx, ry = root.winfo_rootx(), root.winfo_rooty()
+            rw, rh = max(1, root.winfo_width()), max(1, root.winfo_height())
+            snap = _BGrab.grab(bbox=(rx, ry, rx + rw, ry + rh)).convert("RGBA")
+            blurred = snap.filter(_BFilter.GaussianBlur(radius=9))
+            tint = _BImg.new("RGBA", blurred.size, (6, 12, 28, 110))
+            composed = _BImg.alpha_composite(blurred, tint).convert("RGB")
+            blur_photo = _BITk.PhotoImage(composed)
+        except Exception:
+            blur_photo = None
+
+        backdrop = tk.Canvas(root, bg="#081126", highlightthickness=0, bd=0)
         backdrop.place(x=0, y=0, relwidth=1.0, relheight=1.0)
+        if blur_photo is not None:
+            backdrop._blur_img = blur_photo
+            backdrop.create_image(0, 0, image=blur_photo, anchor="nw")
         backdrop.lift()
         card_wrap = W.Card(backdrop, pad=4, fill=CARD, outline="#3460a8", radius=18)
         card_wrap.place(relx=0.5, rely=0.5, anchor="center")
@@ -3523,6 +3562,7 @@ def main():
                 if self._closed:
                     return
                 self._closed = True
+                modal_scrollers.clear()
                 if active_modal.get("win") is self:
                     active_modal["win"] = None
                 cb = self._on_close
@@ -3540,6 +3580,7 @@ def main():
         handle = _ModalHandle(card_wrap.body)
         active_modal["win"] = handle
         return handle
+    root.after(40, lambda: _apply_dark_titlebar(root))
     root.configure(bg=BG1)
     try:
         from PIL import ImageTk as _ImageTk
@@ -4752,7 +4793,7 @@ def main():
     pages = {
         "files": W.Page(holder, maxw=9999),
         "devices": W.Page(holder, maxw=9999),
-        "settings": W.Page(holder, maxw=9999, solid_bg="#040814"),
+        "settings": W.Page(holder, maxw=9999, solid_bg="#02050c"),
     }
     for page in pages.values():
         page.grid(row=0, column=0, sticky="nsew")
@@ -4779,7 +4820,24 @@ def main():
             stop_pairing()
 
     scrollers = []
-    root.bind_all("<MouseWheel>", lambda e: [s.wheel(e.delta) for s in scrollers if s.winfo_ismapped() and state["page"] in s.pages])
+
+    def _on_global_wheel(e):
+        if modal_scrollers:
+            for s in list(modal_scrollers):
+                try:
+                    if s.winfo_exists():
+                        s.wheel(e.delta)
+                except Exception:
+                    pass
+            return "break"
+        for s in scrollers:
+            try:
+                if s.winfo_ismapped() and state["page"] in s.pages:
+                    s.wheel(e.delta)
+            except Exception:
+                pass
+
+    root.bind_all("<MouseWheel>", _on_global_wheel)
 
     # ---------------------------------------------------------- page 1: File transfer (two columns when wide)
     b = pages["files"].body
@@ -4970,10 +5028,11 @@ def main():
             lab(body, "No synced clipboard items yet.", 9, DIM, bg=CARD).pack(pady=S(20))
         else:
             sc = W.Scroller(body)
-            sc.canvas.configure(bg=CARD, height=min(S(380), max(S(160), len(hist) * S(68))))
+            sc.canvas.configure(bg=CARD, height=min(S(380), max(S(160), len(hist) * S(68))), width=S(480))
             sc.inner.configure(bg=CARD)
             sc.configure(bg=CARD)
             sc.pack(fill="both", expand=True)
+            modal_scrollers.append(sc)
             for h in hist:
                 txt = str(h["t"])
                 src = str(h.get("f", "Device"))
@@ -5042,16 +5101,44 @@ def main():
         hidden = set(config.get("hidden_snippets", []))
         builtins = [s for s in (DEFAULT_KAOMOJI + DEFAULT_EMOJIS) if s not in hidden]
         combined = [(s, True) for s in custom] + [(s, False) for s in builtins]
+        selected_idx = {"i": 0 if combined else -1}
         dlg = make_modal(root)
         body = tk.Frame(dlg, bg=CARD, padx=S(16), pady=S(14))
         body.pack(fill="both", expand=True, padx=1, pady=1)
         lab(body, "Emoji, Kaomoji & Snippets", 13, FG, True, bg=CARD).pack(anchor="w", pady=(0, S(8)))
-        lb = tk.Listbox(body, bg="#0b1d42", fg=FG, selectbackground="#2453a6", selectforeground="#ffffff",
-                        relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER,
-                        font=(EMOJI, 10), height=10, width=46)
-        lb.pack(fill="both", expand=True)
-        for item, _ in combined:
-            lb.insert("end", item)
+        sc = W.Scroller(body)
+        sc.canvas.configure(bg=CARD, height=S(290), width=S(450))
+        sc.inner.configure(bg=CARD)
+        sc.configure(bg=CARD)
+        sc.pack(fill="both", expand=True)
+        modal_scrollers.append(sc)
+        row_widgets = []
+
+        def refresh_list():
+            for w in sc.inner.winfo_children():
+                w.destroy()
+            row_widgets.clear()
+            for idx, (item, is_custom) in enumerate(combined):
+                sel = idx == selected_idx["i"]
+                rbg = "#204485" if sel else "#0d1f45"
+                rbor = "#4aa8ff" if sel else "#213c6e"
+                rf = tk.Frame(sc.inner, bg=rbg, padx=S(10), pady=S(6),
+                              highlightthickness=1, highlightbackground=rbor, cursor="hand2")
+                rf.pack(fill="x", pady=(0, S(4)), padx=(0, S(4)))
+                lbl = tk.Label(rf, text=item, bg=rbg, fg=FG, font=(EMOJI, 10), anchor="w", justify="left")
+                lbl.pack(side="left", fill="x", expand=True)
+                if is_custom:
+                    tk.Label(rf, text="Custom", bg="#1b3a70", fg="#7cc4ff", font=font(7, True), padx=S(5), pady=S(1)).pack(side="right")
+
+                def pick(_e=None, i=idx):
+                    selected_idx["i"] = i
+                    refresh_list()
+
+                for w in (rf, lbl):
+                    w.bind("<Button-1>", pick)
+                row_widgets.append(rf)
+
+        refresh_list()
         add_var = tk.StringVar()
         arow = tk.Frame(body, bg=CARD)
         arow.pack(fill="x", pady=(S(10), 0))
@@ -5065,14 +5152,14 @@ def main():
             config["snippets"] = custom[:50]
             save()
             combined.insert(0, (txt[:500], True))
-            lb.insert(0, txt[:500])
+            selected_idx["i"] = 0
             add_var.set("")
+            refresh_list()
 
         def delete_snip(_e=None):
-            sel = lb.curselection()
-            if not sel:
+            idx = selected_idx["i"]
+            if idx < 0 or idx >= len(combined):
                 return
-            idx = sel[0]
             txt, is_custom = combined[idx]
             if is_custom:
                 if txt in custom:
@@ -5083,7 +5170,8 @@ def main():
                 config["hidden_snippets"] = sorted(hidden)
             save()
             combined.pop(idx)
-            lb.delete(idx)
+            selected_idx["i"] = min(idx, len(combined) - 1)
+            refresh_list()
             toast("Snippet deleted")
 
         def restore_one():
@@ -5094,10 +5182,10 @@ def main():
             show_restore_snippets_dialog(dlg, hidden_list)
 
         def use_snip():
-            sel = lb.curselection()
-            if not sel:
+            idx = selected_idx["i"]
+            if idx < 0 or idx >= len(combined):
                 return
-            txt = combined[sel[0]][0]
+            txt = combined[idx][0]
             state["last"] = txt
             root.clipboard_clear()
             root.clipboard_append(txt)
@@ -5110,7 +5198,6 @@ def main():
                 toast("Clipboard sync is off — copied locally only")
             dlg.destroy()
 
-        lb.bind("<Delete>", delete_snip)
         W.Btn(arow, "Add", add_snip, kind="ghost", height=30, width=68, size=9, radius=15).pack(side="right")
         brow = tk.Frame(body, bg=CARD)
         brow.pack(fill="x", pady=(S(12), 0))
@@ -5119,9 +5206,6 @@ def main():
         if hidden:
             W.Btn(brow, "Restore", restore_one, kind="ghost", height=30, width=78, size=9, radius=15).pack(side="left", padx=(S(10), 0))
         W.Btn(brow, "Copy & Send", use_snip, kind="grad", height=32, width=118, size=9, radius=16).pack(side="right", padx=(S(12), 0))
-        dlg.update_idletasks()
-        dw, dh = max(S(490), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
-        dlg.geometry(f"{dw}x{dh}+{max(0, root.winfo_x() + (root.winfo_width() - dw) // 2)}+{max(0, root.winfo_y() + (root.winfo_height() - dh) // 2)}")
 
     # ---------------------------------------------------------- page 2: Devices (pairing + saved devices)
     bd = pages["devices"].body
@@ -5451,21 +5535,82 @@ def main():
         else:
             set_chip(sync_chip, text, "off")
 
-    # ---------------------------------------------------------- page 3: Settings (scrollable, slightly darker bg)
-    sbg = "#040814"
-    pages["settings"].body.configure(bg=sbg)
+    # ---------------------------------------------------------- page 3: Settings (Smart Switch-style side-by-side)
+    s_left_bg = "#02050c"
+    s_right_bg = "#070d1f"
+    pages["settings"].body.configure(bg=s_left_bg)
     settings_host = pages["settings"].body
-    settings_scroller = W.Scroller(settings_host)
+    settings_host.rowconfigure(0, weight=1)
+    settings_host.columnconfigure(0, weight=0, minsize=S(230))
+    settings_host.columnconfigure(1, weight=1)
+
+    s_sidebar = tk.Frame(settings_host, bg=s_left_bg, padx=S(14), pady=S(16))
+    s_sidebar.grid(row=0, column=0, sticky="nsew")
+    lab(s_sidebar, "Settings", 21, FG, True, bg=s_left_bg).pack(anchor="w")
+    lab(s_sidebar, "Keeps running in the tray\nwhen closed.", 8, DIM, bg=s_left_bg, justify="left").pack(anchor="w", pady=(S(3), S(14)))
+    lab(s_sidebar, "Categories", 8, "#6f8ab8", True, bg=s_left_bg).pack(anchor="w", pady=(0, S(6)))
+    s_nav_box = tk.Frame(s_sidebar, bg=s_left_bg)
+    s_nav_box.pack(fill="x")
+
+    s_right = tk.Frame(settings_host, bg=s_right_bg)
+    s_right.grid(row=0, column=1, sticky="nsew")
+    settings_scroller = W.Scroller(s_right)
     settings_scroller.pages = ("settings",)
-    settings_scroller.canvas.configure(bg=sbg)
-    settings_scroller.inner.configure(bg=sbg)
-    settings_scroller.configure(bg=sbg)
+    settings_scroller.canvas.configure(bg=s_right_bg)
+    settings_scroller.inner.configure(bg=s_right_bg)
+    settings_scroller.configure(bg=s_right_bg)
     scrollers.append(settings_scroller)
-    settings_scroller.pack(fill="both", expand=True)
+    settings_scroller.pack(fill="both", expand=True, padx=S(20), pady=S(16))
     b = settings_scroller.inner
     b.columnconfigure(0, weight=1)
-    lab(b, "Settings", 23, FG, True, bg=sbg).pack(fill="x", pady=(S(4), 0))
-    lab(b, "Cross Clipboard keeps running in the tray when you close this window.", 9, DIM, bg=sbg).pack(fill="x", pady=(S(2), S(8)))
+
+    s_sections = {}
+    s_nav_btns = {}
+    s_active = {"key": "sync"}
+
+    def select_setting_cat(key):
+        s_active["key"] = key
+        for k, frame in s_sections.items():
+            if k == key:
+                frame.pack(fill="x", anchor="n")
+            else:
+                frame.pack_forget()
+        for k, (row_f, lbl_w) in s_nav_btns.items():
+            active = (k == key)
+            row_f.configure(bg="#192a4d" if active else s_left_bg,
+                            highlightbackground="#2f528f" if active else s_left_bg)
+            lbl_w.configure(bg="#192a4d" if active else s_left_bg,
+                            fg="#ffffff" if active else "#9db3d6")
+        if key == "diagnostics":
+            try:
+                diag_var.set(build_diagnostics_text())
+            except Exception:
+                pass
+        try:
+            settings_scroller.canvas.yview_moveto(0.0)
+        except Exception:
+            pass
+
+    def add_setting_cat(key, title_text):
+        rf = tk.Frame(s_nav_box, bg=s_left_bg, padx=S(12), pady=S(9),
+                      highlightthickness=1, highlightbackground=s_left_bg, cursor="hand2")
+        rf.pack(fill="x", pady=S(2))
+        lw = tk.Label(rf, text=title_text, bg=s_left_bg, fg="#9db3d6", font=font(9, True), anchor="w")
+        lw.pack(fill="x")
+        for w in (rf, lw):
+            w.bind("<Button-1>", lambda _e, k=key: select_setting_cat(k))
+        s_nav_btns[key] = (rf, lw)
+        sec = tk.Frame(b, bg=s_right_bg)
+        lab(sec, title_text, 18, FG, True, bg=s_right_bg).pack(anchor="w", pady=(0, S(10)))
+        s_sections[key] = sec
+        return sec
+
+    sec_sync = add_setting_cat("sync", "Clipboard Sync")
+    sec_tools = add_setting_cat("tools", "Clipboard Tools")
+    sec_startup = add_setting_cat("startup", "Startup & Integration")
+    sec_diag = add_setting_cat("diagnostics", "Diagnostics")
+    sec_backup = add_setting_cat("backup", "Backup & Restore")
+    sec_about = add_setting_cat("about", "About")
 
     def setting(card_body, title, sub, value, command):
         line = tk.Frame(card_body, bg=CARD)
@@ -5479,10 +5624,10 @@ def main():
             lab(text, sub, 8, DIM, bg=CARD, wraplength=S(560)).pack(fill="x")
         return toggle
 
-    # 1. Collapsible Clipboard Sync card (at top of Settings, matching Android)
-    expand_state = {"sync": False, "tools": False}
-    master = W.Card(b, pad=14)
-    master.pack(fill="x", pady=S(5))
+    # 1. Collapsible Clipboard Sync card
+    expand_state = {"sync": True, "tools": True}
+    master = W.Card(sec_sync, pad=14)
+    master.pack(fill="x", pady=S(4))
     mrow = tk.Frame(master.body, bg=CARD)
     mrow.pack(fill="x")
     m_title_wrap = tk.Frame(mrow, bg=CARD, cursor="hand2")
@@ -5538,8 +5683,8 @@ def main():
             bool(config.get("sync_images", True) or config.get("watch_shots", True)), merged_screenshots_changed)
 
     # 2. Collapsible Clipboard Tools card
-    tools_card = W.Card(b, pad=14)
-    tools_card.pack(fill="x", pady=S(5))
+    tools_card = W.Card(sec_tools, pad=14)
+    tools_card.pack(fill="x", pady=S(4))
     t_head = tk.Frame(tools_card.body, bg=CARD, cursor="hand2")
     t_head.pack(fill="x")
     t_lbl = lab(t_head, "Clipboard Tools", 12, FG, True, bg=CARD)
@@ -5567,8 +5712,8 @@ def main():
     for _w in (t_head, t_lbl, t_chev):
         _w.bind("<Button-1>", _toggle_tools_expand)
 
-    startup_card = W.Card(b, pad=14)
-    startup_card.pack(fill="x", pady=S(5))
+    startup_card = W.Card(sec_startup, pad=14)
+    startup_card.pack(fill="x", pady=S(4))
     lab(startup_card.body, "Startup & Integration", 11, ACCENT, True, bg=CARD).pack(fill="x")
     setting(startup_card.body, "Start with Windows", "Opens in the tray and connects to your saved devices.",
             autostart_enabled(), lambda v: set_autostart(v))
@@ -5677,7 +5822,7 @@ def main():
         toast("Settings reset")
 
     diag_var = tk.StringVar(value=build_diagnostics_text())
-    diag_card = W.Card(b, pad=12)
+    diag_card = W.Card(sec_diag, pad=14)
     diag_card.pack(fill="x", pady=S(4))
     lab(diag_card.body, "Diagnostics", 11, ACCENT, True, bg=CARD).pack(fill="x")
     lab(diag_card.body, size=8, color=DIM, var=diag_var, bg=CARD, wraplength=S(900)).pack(fill="x", pady=(S(3), S(6)))
@@ -5688,7 +5833,7 @@ def main():
     W.Btn(db_btns, "Copy diagnostics", copy_diagnostics, kind="ghost", height=32, size=8, radius=16).grid(row=0, column=0, sticky="ew", padx=(0, S(4)))
     W.Btn(db_btns, "Reset", reset_settings, kind="danger", height=32, size=8, radius=16).grid(row=0, column=1, sticky="ew", padx=(S(4), 0))
 
-    backup_card = W.Card(b, pad=12)
+    backup_card = W.Card(sec_backup, pad=14)
     backup_card.pack(fill="x", pady=S(4))
     lab(backup_card.body, "Backup & Restore", 11, ACCENT, True, bg=CARD).pack(fill="x")
     lab(backup_card.body, "Save or restore all app settings, snippets, and per-device preferences using a file dialog (keys are never exported).",
@@ -5700,13 +5845,21 @@ def main():
     W.Btn(bk_btns, "Export Backup...", export_backup, kind="grad", height=34, size=9, radius=17).grid(row=0, column=0, sticky="ew", padx=(0, S(4)))
     W.Btn(bk_btns, "Import Backup...", import_backup, kind="ghost", height=34, size=9, radius=17).grid(row=0, column=1, sticky="ew", padx=(S(4), 0))
 
-    about_card = W.Card(b, pad=14)
-    about_card.pack(fill="x", pady=S(5))
+    about_card = W.Card(sec_about, pad=14)
+    about_card.pack(fill="x", pady=S(4))
     lab(about_card.body, "About", 11, ACCENT, True, bg=CARD).pack(fill="x")
     lab(about_card.body, f"Cross Clipboard for Windows  ·  This PC: {host_name}\nEverything is encrypted and stays on your WiFi.",
         9, FG, bg=CARD).pack(fill="x", pady=(S(4), S(10)))
     W.Btn(about_card.body, "Quit Cross Clipboard", lambda: events.put(("quit",)),
           kind="danger", height=34, width=196, size=9, radius=17).pack(anchor="center")
+
+    # Show default Clipboard Sync category (and expand sub-toggles when sync is already ON)
+    if config.get("sync_on", False):
+        sync_sub_frame.pack(fill="x", pady=(S(8), 0))
+        m_chev_var.set("▴")
+    tools_sub_frame.pack(fill="x")
+    t_chev_var.set("▴")
+    select_setting_cat("sync")
 
     # ------------------------------------------------------------------ tray, show/hide, main loop
     def show():
