@@ -2,6 +2,14 @@
 
 ## 2026-12-22
 
+### Added / Fixed (Android failed-transfer Retry, Diagnostics tab highlight, Windows Devices 2-column layout, Help + Forget all, 5s pairing timeout & HD upscale)
+- **Android failed transfer `Retry` button** ([CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt)): Failed outgoing files now show a **Retry** pill button to re-send that exact file without re-picking it.
+- **Fixed Diagnostics & Backup bottom tab highlight** ([CrossDiagnosticsActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDiagnosticsActivity.kt)): Changed `tab` from `2` (Keyboard) to `3` (Settings).
+- **Windows Devices `Help` (`?`) button & `Forget all devices` menu item** ([windows/crossclip.py](windows/crossclip.py)): Added a `?` help button in the Devices header and **Forget all devices** (with confirmation) in the Devices `⋮` menu.
+- **Windows Devices 2-column layout** ([windows/crossclip.py](windows/crossclip.py)): Moved **Join Another Device** directly below **Your Pairing Code** in the left column and placed **Saved Devices** spanning full height on the right column.
+- **5-second pairing code timeout + auto-reset + toast (Android + Windows)** ([CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt), [windows/crossclip.py](windows/crossclip.py)): Entering a 6-digit code now automatically resets the input boxes and shows a timeout toast if no device responds within 5 seconds (and resets immediately on failure).
+- **Upscaled Windows UI sharpness & layout** ([windows/crossclip.py](windows/crossclip.py)): Bumped UI scaling floor (`max(1.08, (dpi / 96.0) * 1.06)`) and default/minimum window size (`1020x710` / `800x600`) for crisper HD appearance.
+
 ### Added / Fixed (Expand/collapse chevrons, synced per-device Clipboard sync + instant Offline, centered QR PIN, Windows Settings merge & Diagnostics update)
 - **Expand/collapse chevron indicators (`⌄` / `^`)** ([CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt), [windows/crossclip.py](windows/crossclip.py)): Added flipping chevron indicators on both **Clipboard Sync** and **Clipboard Tools** cards so it's clear they expand/collapse on tap.
 - **Two-way per-device `Clipboard sync` toggle + instant `Offline` status** ([SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java), [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt), [windows/crossclip.py](windows/crossclip.py)): Added encrypted `CLIP_SYNC = 15` and `BYE = 16` control packets. Toggling **Clipboard sync** on one device immediately syncs the toggle state to the other device; disconnecting, turning sync off, or quitting sends `BYE` so the remote device immediately marks the peer **Offline** instead of waiting for TTL expiry (and marks it **Online** again as soon as it reconnects).

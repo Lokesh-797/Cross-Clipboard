@@ -3455,12 +3455,12 @@ def main():
     host_name = socket.gethostname()
     root = tk.Tk()
     dpi = root.winfo_fpixels("1i")
-    ui_scale = max(1.0, min(2.5, dpi / 96.0))
+    ui_scale = max(1.08, min(2.5, (dpi / 96.0) * 1.06))
     W = make_widgets(tk, ttk, ui_scale)
     S = W.sc
     root.title("Cross Clipboard")
-    root.geometry(f"{S(980)}x{S(690)}")
-    root.minsize(S(760), S(580))
+    root.geometry(f"{S(1020)}x{S(710)}")
+    root.minsize(S(800), S(600))
     root.configure(bg=BG1)
     try:
         from PIL import ImageTk as _ImageTk
@@ -3792,20 +3792,35 @@ def main():
         state["sequence"] = clipboard.sequence()
         toast("Code copied")
 
+    join_gen = {"n": 0, "done": True}
+
     def do_join():
         pin = "".join(c for c in join_var.get() if c.isdigit())
         if len(pin) != 6:
             status.set("Enter the 6 digit code")
+            toast("Enter the 6 digit code")
             return
+        join_gen["n"] += 1
+        join_gen["done"] = False
+        gen = join_gen["n"]
         manual_hosts = hosts_var.get().replace(",", " ").split()  # read Tk var on main thread
         status.set("Looking for the device...")
+        toast("Looking for the device...")
+
+        def on_timeout(g=gen):
+            if g == join_gen["n"] and not join_gen["done"]:
+                join_gen["done"] = True
+                join_var.set("")
+                status.set("Pairing timed out")
+                toast("Pairing timed out — no device responded. Check code & WiFi.")
+        root.after(5000, on_timeout)
 
         def work():
             try:
-                result = join(pin, config["id"], host_name, manual_hosts)
+                result = join(pin, config["id"], host_name, manual_hosts, timeout=5)
             except Exception:
                 result = None
-            events.put(("joined", result))
+            events.put(("joined", result, gen))
         threading.Thread(target=work, daemon=True).start()
 
     def connect_device(device):
@@ -5038,8 +5053,29 @@ def main():
 
     # ---------------------------------------------------------- page 2: Devices (pairing + saved devices)
     bd = pages["devices"].body
-    bd.columnconfigure(0, weight=1)
-    bd.rowconfigure(2, weight=1)
+    bd.columnconfigure(0, weight=10, uniform="dc")
+    bd.columnconfigure(1, weight=11, uniform="dc")
+    bd.rowconfigure(1, weight=1)
+
+    def show_devices_help():
+        from tkinter import messagebox
+        messagebox.showinfo(
+            "How to pair",
+            "1. Put both devices on the same WiFi or hotspot.\n"
+            "2. Keep this Devices screen open on one device to show its 6-digit code or QR.\n"
+            "3. Enter the code under \"Join Another Device\" or scan the QR code on the other device.\n\n"
+            "Pairing works only while this screen is open. Paired devices reconnect automatically in the background."
+        )
+
+    def forget_all_devices():
+        from tkinter import messagebox
+        if not config.get("devices"):
+            toast("No saved devices to forget")
+            return
+        if not messagebox.askyesno("Forget all devices?", "Disconnect and forget every saved device on both sides?"):
+            return
+        for d in list(config.get("devices", [])):
+            forget_device(d)
 
     def devices_menu(anchor):
         close_menu()
@@ -5071,6 +5107,7 @@ def main():
             draw()
 
         add_item("Troubleshoot / Connect via IP", "link", show_troubleshoot_dialog)
+        add_item("Forget all devices", "cancel", forget_all_devices)
         win.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         mw, mh = win.winfo_reqwidth(), win.winfo_reqheight()
@@ -5082,19 +5119,18 @@ def main():
         win.focus_force()
 
     dhead = tk.Frame(bd, bg=BG)
-    dhead.grid(row=0, column=0, sticky="ew", pady=(S(4), S(6)))
+    dhead.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(S(4), S(6)))
     lab(dhead, "Devices", 23, FG, True).pack(side="left")
     dev_more_btn = W.Btn(dhead, "", lambda: devices_menu(dev_more_btn), kind="ghost", height=34, width=36, size=12, radius=17, icon="dots")
     dev_more_btn.pack(side="right", padx=(S(6), 0))
+    W.Btn(dhead, "?", show_devices_help, kind="ghost", height=34, width=36, size=12, radius=17).pack(side="right", padx=(S(6), 0))
     W.Btn(dhead, "", retry, kind="ghost", height=34, width=36, size=12, radius=17, icon="refresh").pack(side="right")
 
-    pair_row = tk.Frame(bd, bg=BG)
-    pair_row.grid(row=1, column=0, sticky="ew", pady=S(4))
-    pair_row.columnconfigure(0, weight=1, uniform="p")
-    pair_row.columnconfigure(1, weight=1, uniform="p")
+    left_col = tk.Frame(bd, bg=BG)
+    left_col.grid(row=1, column=0, sticky="nsew", padx=(0, S(6)), pady=S(4))
 
-    pair_card = W.Card(pair_row, pad=14)
-    pair_card.grid(row=0, column=0, sticky="nsew", padx=(0, S(5)))
+    pair_card = W.Card(left_col, pad=14)
+    pair_card.pack(fill="x", pady=(0, S(8)))
     pair_head = tk.Frame(pair_card.body, bg=CARD)
     pair_head.pack(fill="x")
     lab(pair_head, "Your Pairing Code", 11, "#4de0ff", True, bg=CARD).pack(side="left")
@@ -5147,8 +5183,8 @@ def main():
     W.Btn(pin_btns, "QR Code", show_qr_dialog, kind="ghost", height=34, size=9, radius=17).grid(row=0, column=2, sticky="ew", padx=(S(3), 0))
     lab(pair_card.body, "Enter this code or scan QR to link securely (SPAKE2).", 8, DIM, bg=CARD, wraplength=S(300)).pack(fill="x", pady=(S(8), 0))
 
-    join_card = W.Card(pair_row, pad=14)
-    join_card.grid(row=0, column=1, sticky="nsew", padx=(S(5), 0))
+    join_card = W.Card(left_col, pad=14)
+    join_card.pack(fill="x")
     join_head = tk.Frame(join_card.body, bg=CARD)
     join_head.pack(fill="x")
     lab(join_head, "Join Another Device", 11, FG, True, bg=CARD).pack(side="left")
@@ -5174,7 +5210,7 @@ def main():
     W.Btn(join_card.body, "Join Device", do_join, kind="grad", height=38, size=10, radius=19, icon="arrow_right").pack(fill="x", pady=(S(12), 0))
 
     saved_card = W.Card(bd, pad=14, fill_height=True)
-    saved_card.grid(row=2, column=0, sticky="nsew", pady=S(4))
+    saved_card.grid(row=1, column=1, sticky="nsew", padx=(S(6), 0), pady=S(4))
     lab(saved_card.body, size=12, color=FG, bold=True, var=saved_title, bg=CARD).pack(fill="x", pady=(0, S(6)))
     saved_scroller = W.Scroller(saved_card.body)
     saved_scroller.pages = ("devices",)
@@ -5933,7 +5969,12 @@ def main():
                 toast("Too many wrong codes, new code created")
                 new_pairing()
         elif kind == "joined":
+            jgen = event[2] if len(event) > 2 else join_gen["n"]
+            if jgen != join_gen["n"] or join_gen["done"]:
+                return False
+            join_gen["done"] = True
             if event[1] and (len(event[1]) > 3 and event[1][3] == config["id"]):
+                join_var.set("")
                 toast("This is this device's own code - enter the code shown on the other device")
             elif event[1]:
                 res = event[1]
@@ -5964,6 +6005,7 @@ def main():
                     else:
                         toast(f"Connected with {res[1]} (warning: Windows DPAPI could not save key)")
             else:
+                join_var.set("")
                 toast("No device found with this code")
         elif kind == "probe":
             toast(f"{event[1]} connected" if event[2] else f"{event[1]} is offline")

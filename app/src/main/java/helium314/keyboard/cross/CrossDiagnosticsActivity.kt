@@ -21,7 +21,7 @@ import org.json.JSONObject
 /** Diagnostics, Settings Backup (non-secret JSON export/import), and Reset screen. */
 class CrossDiagnosticsActivity : CrossScreen() {
     override val heading = "Diagnostics & Backup"
-    override val tab get() = 2
+    override val tab get() = 3
 
     private fun buildReport(): String {
         val p = prefs()

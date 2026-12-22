@@ -540,6 +540,27 @@ class CrossFilesActivity : CrossScreen() {
                 menu.show()
             }
             top.addView(dots)
+        } else if (row.state == 3 && !row.cancelled && sending && row.item?.uri != null) {
+            val retryBtn = pill("Retry", 0xFF6CB8FF.toInt(), 0x223A82F7, 12f).apply {
+                setPadding(dp(12), dp(5), dp(12), dp(5))
+                background = glassDrawable(12, 0x2A3A82F7, 0xFF5EB8FF.toInt())
+                isClickable = true
+                setOnClickListener {
+                    val target = CrossSync.saved(this@CrossFilesActivity).firstOrNull { it.ip == selected }
+                        ?: CrossSync.saved(this@CrossFilesActivity).firstOrNull()
+                    if (target == null) {
+                        Toast.makeText(this@CrossFilesActivity, "No device selected", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val item = row.item
+                    CrossSync.sendFilesWithPaths(this@CrossFilesActivity, target, listOf(item.uri!! to item.relPath)) { msg ->
+                        Toast.makeText(this@CrossFilesActivity, msg, Toast.LENGTH_LONG).show()
+                        if (!isFinishing) refresh()
+                    }
+                    Toast.makeText(this@CrossFilesActivity, "Retrying ${row.name}…", Toast.LENGTH_SHORT).show()
+                }
+            }
+            top.addView(retryBtn, LinearLayout.LayoutParams(WRAP_CONTENT_, WRAP_CONTENT_).apply { leftMargin = dp(8) })
         } else if (canOpen) {
             val dots = icon(R.drawable.ic_cross_more, SECONDARY, 34)
             dots.setPadding(dp(8), dp(6), dp(2), dp(6))

@@ -34,6 +34,7 @@ class CrossDevicesActivity : CrossScreen() {
     private var codeBoxes: DigitBoxes? = null
     private var devicesBox: LinearLayout? = null
     private var devicesSignature = ""
+    private var joinGen = 0
     private var resumed = false
 
     private val ticker = object : Runnable {
@@ -468,12 +469,26 @@ class CrossDevicesActivity : CrossScreen() {
                 val entered = boxes.code()
                 if (entered.length != 6) toast("Enter the 6 digit code")
                 else {
+                    val gen = ++joinGen
+                    val done = java.util.concurrent.atomic.AtomicBoolean(false)
                     toast("Looking for the device…")
                     requestNetworkPermission()
+                    handler.postDelayed({
+                        if (gen == joinGen && done.compareAndSet(false, true) && !isFinishing && !isDestroyed) {
+                            boxes.clear()
+                            toast("Pairing timed out — no device responded. Check code & WiFi.")
+                        }
+                    }, 5000)
                     CrossSync.join(this@CrossDevicesActivity, entered) { name ->
-                        if (isFinishing || isDestroyed) return@join
-                        if (name == null) toast("No device found with this code")
-                        else { toast("Connected with $name"); boxes.clear(); if (resumed) rebuild() }
+                        if (gen != joinGen || !done.compareAndSet(false, true) || isFinishing || isDestroyed) return@join
+                        if (name == null) {
+                            boxes.clear()
+                            toast("No device found with this code")
+                        } else {
+                            toast("Connected with $name")
+                            boxes.clear()
+                            if (resumed) rebuild()
+                        }
                     }
                 }
             }, 16)
