@@ -41,6 +41,7 @@ class CrossFilesActivity : CrossScreen() {
     private var count: TextView? = null
     private var rows: LinearLayout? = null
     private var cancelButton: View? = null
+    private var removeAllButton: View? = null
     private var sendButton: View? = null
     private var shownSending = true
     private var approvalDialogShown: CrossSync.ApprovalRequest? = null
@@ -400,6 +401,13 @@ class CrossFilesActivity : CrossScreen() {
             val countView = pill("0 files", SECONDARY, 0x33FFFFFF)
             count = countView
             head.addView(countView, LinearLayout.LayoutParams(WRAP_CONTENT_, WRAP_CONTENT_).apply { leftMargin = dp(10) })
+            head.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            val removeAll = pill("Remove all", 0xFFFF7A7A.toInt(), 0x33FF5A5A, 12f).apply {
+                isClickable = true
+                setOnClickListener { removeAll() }
+            }
+            removeAllButton = removeAll
+            head.addView(removeAll)
             addView(head)
             rows = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
             addSpaced(rows!!, 8)
@@ -408,6 +416,14 @@ class CrossFilesActivity : CrossScreen() {
         fillRemaining(list.getChildAt(list.childCount - 1))
 
         list.note("Files are encrypted and sent directly over WiFi. Incoming files ask before saving unless Auto-save is enabled for that device in Devices → ⋮.")
+        refresh()
+    }
+
+    /** Empties the list in one tap (the files themselves stay). A running transfer is stopped with "Cancel all" first. */
+    private fun removeAll() {
+        if (CrossSync.busy) return
+        pending.clear()
+        CrossSync.queue.clear()
         refresh()
     }
 
@@ -442,6 +458,7 @@ class CrossFilesActivity : CrossScreen() {
         val sending = CrossSync.queueSending
         val shown: List<Row> = if (!busy && pending.isNotEmpty()) pending.map { Row(it.name, it.size, 0, 0, waiting = it) }
             else CrossSync.queue.map { Row(it.name, it.size, it.state, it.done, it.cancelled, it) }
+        removeAllButton?.visibility = if (!busy && shown.isNotEmpty()) View.VISIBLE else View.GONE
         val counted = shown.filter { !it.cancelled }
         val total = counted.sumOf { it.size }
         val done = counted.sumOf { if (it.state == 2) it.size else it.done }

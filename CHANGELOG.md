@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-23
+
+### Added / Changed (Remove all, water-drop tabs, refresh feedback, always-open Settings)
+- **Remove all** at the top right of the **Transferring** box ([windows/crossclip.py](windows/crossclip.py), [CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt)): empties the list in one tap; files are not deleted. Hidden while a transfer is running (use **Cancel all** first).
+- **Water-drop tab highlight** on Windows and Android: lighter, see-through, with a soft shine; rounder corners on Android ([CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt)).
+- **Devices refresh button (Windows)** now shows a message while refreshing and the number of devices online afterwards.
+- **Settings (Windows):** Clipboard Sync and Clipboard Tools are always expanded; the two sync options are greyed out and not clickable while Clipboard Sync is off.
+
 ## 2026-12-22
 
 ### Added / Fixed (In-app QR scanner, Windows popups, full-width tabs, Troubleshoot card)

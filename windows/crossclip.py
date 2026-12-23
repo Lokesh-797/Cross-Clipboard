@@ -2733,6 +2733,7 @@ def make_widgets(tk, ttk, scale=1.0):
             self.pbg = parent["bg"]
             self.w, self.h = sc(52), sc(28)
             self.value, self.command = bool(value), command
+            self.enabled = True
             self._img = None
             tk.Canvas.__init__(self, parent, width=self.w, height=self.h, bg=self.pbg,
                                highlightthickness=0, bd=0, cursor="hand2")
@@ -2740,7 +2741,7 @@ def make_widgets(tk, ttk, scale=1.0):
             self.draw()
 
         def draw(self):
-            key = ("toggle", self.w, self.h, self.value, self.pbg)
+            key = ("toggle", self.w, self.h, self.value, self.enabled, self.pbg)
 
             def build():
                 aa = 3
@@ -2749,7 +2750,7 @@ def make_widgets(tk, ttk, scale=1.0):
                 img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
                 box = (pad, pad, W_ - pad - 1, H_ - pad - 1)
                 r = (H_ - pad * 2) // 2
-                if self.value:
+                if self.value and self.enabled:
                     grad = _hgrad_rgba(W_, H_, "#5e62f6", "#2ed6f5")
                     mask = Image.new("L", (W_, H_), 0)
                     ImageDraw.Draw(mask).rounded_rectangle(box, r, fill=255)
@@ -2763,11 +2764,16 @@ def make_widgets(tk, ttk, scale=1.0):
                 cx = (W_ - pad - r) if self.value else (pad + r)
                 cy = H_ // 2
                 d.ellipse((cx - tr, cy - tr + aa, cx + tr, cy + tr + aa), fill=(0, 0, 0, 70))
-                d.ellipse((cx - tr, cy - tr, cx + tr, cy + tr), fill=(255, 255, 255, 255))
+                d.ellipse((cx - tr, cy - tr, cx + tr, cy + tr), fill=(255, 255, 255, 255) if self.enabled else (110, 127, 158, 255))
                 return _to_photo(img.resize((self.w, self.h), RS), bg=self.pbg)
             self._img = _keep(key, build)
             self.delete("all")
             self.create_image(0, 0, image=self._img, anchor="nw")
+
+        def set_enabled(self, enabled):
+            self.enabled = bool(enabled)
+            self.configure(cursor="hand2" if self.enabled else "arrow")
+            self.draw()
 
         def set(self, value):
             if bool(value) != self.value:
@@ -2775,6 +2781,8 @@ def make_widgets(tk, ttk, scale=1.0):
                 self.draw()
 
         def _click(self, e):
+            if not self.enabled:
+                return
             self.value = not self.value
             self.draw()
             self.command(self.value)
@@ -3046,10 +3054,23 @@ def make_widgets(tk, ttk, scale=1.0):
                     on = item_key == self.active
                     if on:
                         px0, py0, px1, py1 = int(x0 + 6 * aa), y0 + aa, int(x0 + seg - 6 * aa), y1 + aa
-                        grad = _hgrad_rgba(px1 - px0, py1 - py0, "#5047ea", "#229ce8")
-                        mask = Image.new("L", (px1 - px0, py1 - py0), 0)
-                        ImageDraw.Draw(mask).rounded_rectangle((0, 0, px1 - px0 - 1, py1 - py0 - 1), int(sc(14) * aa), fill=255)
-                        img.paste(grad, (px0, py0), mask)
+                        # light, see-through "water drop": tinted body, bright rim, soft shine on top
+                        pw, ph, r = px1 - px0, py1 - py0, int(sc(14) * aa)
+                        mask = Image.new("L", (pw, ph), 0)
+                        ImageDraw.Draw(mask).rounded_rectangle((0, 0, pw - 1, ph - 1), r, fill=255)
+                        drop = _hgrad_rgba(pw, ph, "#8c9cff", "#6fe0ff").convert("RGBA")
+                        drop.putalpha(mask.point(lambda v: v * 105 // 255))
+                        ImageDraw.Draw(drop).rounded_rectangle((0, 0, pw - 1, ph - 1), r, outline=(191, 227, 255, 150), width=aa)
+                        fade = Image.linear_gradient("L").resize((pw, max(1, ph // 2)))
+                        inset = min(r, pw // 4)
+                        shine = Image.new("RGBA", (pw - inset * 2, fade.height), (255, 255, 255, 0))
+                        smask = Image.new("L", shine.size, 0)
+                        ImageDraw.Draw(smask).rounded_rectangle((0, 0, shine.width - 1, shine.height - 1), shine.height // 2, fill=255)
+                        alpha = Image.new("L", shine.size, 0)
+                        alpha.paste(fade.crop((0, 0, shine.width, fade.height)).point(lambda v: (255 - v) * 70 // 255), (0, 0), smask)
+                        shine.putalpha(alpha)
+                        drop.alpha_composite(shine, (inset, 2 * aa))
+                        img.alpha_composite(drop, (px0, py0))
                     _draw_vector_icon(d, icon_name, cx, y0 + (y1 - y0) * 0.34, 17 * aa * scale,
                                       "#ffffff" if on else "#8ea6cc", stroke=max(2, int(1.8 * aa * scale)))
                 return _to_photo(img.resize((w, h), RS), bg=self.pbg)
@@ -4006,14 +4027,45 @@ def main():
         saved_sig["v"] = target_sig["v"] = None
         toast(f"{device['name']} forgotten")
 
-    def retry():
+    def retry(report=False):
         if xf["state"] != "active":
             start_core()
         core = state["core"]
         if core:
-            for d in list(config["devices"]):
-                threading.Thread(target=lambda c=core, d=d: events.put(("probe", d["name"], bool(c.probe(d["ip"], 3.5)))),
-                                 daemon=True).start()
+            devices = list(config["devices"])
+            results = []
+
+            def check(c, d):
+                ok = bool(c.probe(d["ip"], 3.5))
+                events.put(("probe", d["name"], ok))
+                results.append(ok)
+                if report and len(results) == len(devices):
+                    events.put(("refreshed", sum(results), len(devices)))
+            for d in devices:
+                threading.Thread(target=check, args=(core, d), daemon=True).start()
+
+    popup_toast = {"label": None, "after": None}
+
+    def show_popup(text):
+        """Short message above the tab bar, so a click visibly did something."""
+        if popup_toast["label"] is None:
+            popup_toast["label"] = tk.Label(root, bg="#1c3a6e", fg=FG, font=font(9, True), padx=S(18), pady=S(9),
+                                            highlightthickness=1, highlightbackground="#4a8be0")
+        label = popup_toast["label"]
+        label.configure(text=text)
+        label.place(relx=0.5, rely=1.0, y=-S(72), anchor="s")
+        label.lift()
+        if popup_toast["after"]:
+            root.after_cancel(popup_toast["after"])
+        popup_toast["after"] = root.after(3000, label.place_forget)
+
+    def refresh_devices():
+        show_popup("Refreshing devices...")
+        retry(report=True)
+        if not state["core"]:
+            show_popup("Could not refresh - check your network")
+        elif not config["devices"]:
+            show_popup("Refreshed - no saved devices yet")
 
     def save_hosts(*_):
         config["hosts"] = hosts_var.get()
@@ -4554,6 +4606,10 @@ def main():
         set_chip(files_chip, f"Connected to {name}" if name else "No device connected", "ok" if name else "off")
         folder_var.set(save_folder())
         send_btn.set_enabled(st == "ready")
+        if files and not active:
+            remove_all_btn.pack(side="right")
+        else:
+            remove_all_btn.pack_forget()
         show_cancel = active and not state["cancel"]   # hidden as soon as it was pressed, and when nothing runs
         if show_cancel != layout.get("cancel_shown"):
             layout["cancel_shown"] = show_cancel
@@ -4913,6 +4969,19 @@ def main():
     count_chip.set("0 files", "badge")
     count_chip.fit_width()
     count_chip.pack(side="left", padx=S(10))
+
+    def remove_all():
+        """Empties the list in one click (the files themselves stay). A running transfer is stopped with Cancel all first."""
+        if xf["state"] == "active":
+            return
+        close_menu()
+        send_queue.clear()
+        state["skip"] = set()
+        xf.update(mode=None, peer="", peer_ip="", files=[], state="idle", speed=0.0, paths=[])
+        hint.set("")
+        render_transfer()
+
+    remove_all_btn = W.Btn(list_head, "Remove all", remove_all, kind="danger", height=28, width=104, size=8, radius=14)
     list_scroller = W.Scroller(list_card.body)
     list_scroller.pages = ("files",)
     scrollers.append(list_scroller)
@@ -5237,7 +5306,7 @@ def main():
     dev_more_btn = W.Btn(dhead, "", lambda: devices_menu(dev_more_btn), kind="ghost", height=34, width=36, size=12, radius=17, icon="dots")
     dev_more_btn.pack(side="right", padx=(S(6), 0))
     W.Btn(dhead, "?", show_devices_help, kind="ghost", height=34, width=36, size=12, radius=17).pack(side="right", padx=(S(6), 0))
-    W.Btn(dhead, "", retry, kind="ghost", height=34, width=36, size=12, radius=17, icon="refresh").pack(side="right")
+    W.Btn(dhead, "", refresh_devices, kind="ghost", height=34, width=36, size=12, radius=17, icon="refresh").pack(side="right")
 
     # the left column scrolls when the window is too low for all three cards
     left_scroller = W.Scroller(bd)
@@ -5631,47 +5700,30 @@ def main():
         lab(text, title, 10, FG, True, bg=CARD).pack(fill="x")
         if sub:
             lab(text, sub, 8, DIM, bg=CARD, wraplength=S(560)).pack(fill="x")
+        toggle.title_label = text.winfo_children()[0]
         return toggle
 
-    # 1. Collapsible Clipboard Sync card
-    expand_state = {"sync": True, "tools": True}
+    # 1. Clipboard Sync card
     master = W.Card(sec_sync, pad=14)
     master.pack(fill="x", pady=S(4))
     mrow = tk.Frame(master.body, bg=CARD)
     mrow.pack(fill="x")
-    m_title_wrap = tk.Frame(mrow, bg=CARD, cursor="hand2")
-    m_title_wrap.pack(side="left", fill="x", expand=True)
-    m_title = lab(m_title_wrap, "Clipboard Sync", 13, FG, True, bg=CARD)
-    m_title.pack(side="left")
-    m_chev_var = tk.StringVar(value="▾")
-    m_chev = tk.Label(m_title_wrap, textvariable=m_chev_var, bg=CARD, fg=DIM, font=font(11, True), cursor="hand2")
-    m_chev.pack(side="left", padx=(S(8), 0))
+    lab(mrow, "Clipboard Sync", 13, FG, True, bg=CARD).pack(side="left")
     sync_sub_frame = tk.Frame(master.body, bg=CARD)
+    sync_options = []
 
-    def _toggle_sync_expand(_e=None):
-        if not config.get("sync_on", False):
-            toast("Turn on Clipboard Sync first")
-            return
-        expand_state["sync"] = not expand_state["sync"]
-        if expand_state["sync"]:
-            sync_sub_frame.pack(fill="x", pady=(S(8), 0))
-            m_chev_var.set("▴")
-        else:
-            sync_sub_frame.pack_forget()
-            m_chev_var.set("▾")
-
-    for _w in (m_title_wrap, m_title, m_chev):
-        _w.bind("<Button-1>", _toggle_sync_expand)
+    def set_sync_options(enabled):
+        for toggle in sync_options:
+            toggle.set_enabled(enabled)
+            toggle.title_label.configure(fg=FG if enabled else "#5d6f91")
 
     def on_master(value):
         config["sync_on"] = value
         save()
         start_core() if value else stop_core()
-        if not value:
-            expand_state["sync"] = False
-            sync_sub_frame.pack_forget()
-            m_chev_var.set("▾")
-    W.Toggle(mrow, config["sync_on"], on_master).pack(side="right")
+        set_sync_options(value)
+    master_toggle = W.Toggle(mrow, config["sync_on"], on_master)
+    master_toggle.pack(side="right")
     sync_chip = chip(master.body, pad_x=14, height=28, size=9, anchor="w")
     sync_chip.pack(fill="x", pady=(S(8), 0))
     sync_chip.configure(cursor="hand2")
@@ -5685,41 +5737,24 @@ def main():
         save()
 
     tk.Frame(sync_sub_frame, bg="#254275", height=1).pack(fill="x", pady=(S(4), S(6)))
-    setting(sync_sub_frame, "Sync Text & Links", "Share copied text and URLs with enabled devices.",
-            bool(config.get("sync_text", True)), lambda v: (config.__setitem__("sync_text", bool(v)), save()))
-    setting(sync_sub_frame, "Auto-Sync Screenshots",
+    sync_options.append(setting(sync_sub_frame, "Sync Text & Links", "Share copied text and URLs with enabled devices.",
+            bool(config.get("sync_text", True)), lambda v: (config.__setitem__("sync_text", bool(v)), save())))
+    sync_options.append(setting(sync_sub_frame, "Auto-Sync Screenshots",
             "Shares both Win+PrtSc saved screenshots and Win+Shift+S / copied pictures instantly.",
-            bool(config.get("sync_images", True) or config.get("watch_shots", True)), merged_screenshots_changed)
+            bool(config.get("sync_images", True) or config.get("watch_shots", True)), merged_screenshots_changed))
 
-    # 2. Collapsible Clipboard Tools card
+    # 2. Clipboard Tools card
     tools_card = W.Card(sec_tools, pad=14)
     tools_card.pack(fill="x", pady=S(4))
-    t_head = tk.Frame(tools_card.body, bg=CARD, cursor="hand2")
-    t_head.pack(fill="x")
-    t_lbl = lab(t_head, "Clipboard Tools", 12, FG, True, bg=CARD)
-    t_lbl.pack(side="left")
-    t_chev_var = tk.StringVar(value="▾")
-    t_chev = tk.Label(t_head, textvariable=t_chev_var, bg=CARD, fg=DIM, font=font(11, True), cursor="hand2")
-    t_chev.pack(side="right")
+    lab(tools_card.body, "Clipboard Tools", 12, FG, True, bg=CARD).pack(fill="x")
     tools_sub_frame = tk.Frame(tools_card.body, bg=CARD)
+    tools_sub_frame.pack(fill="x")
     trow = tk.Frame(tools_sub_frame, bg=CARD)
     trow.pack(fill="x", pady=(S(8), 0))
     trow.columnconfigure(0, weight=1, uniform="ct")
     trow.columnconfigure(1, weight=1, uniform="ct")
     W.Btn(trow, "Clipboard History", show_history_dialog, kind="ghost", height=34, size=9, radius=17, icon="clipboard").grid(row=0, column=0, sticky="ew", padx=(0, S(6)))
     W.Btn(trow, "Emoji, Kaomoji & Snippets", show_snippets_dialog, kind="ghost", height=34, size=9, radius=17, icon="plus").grid(row=0, column=1, sticky="ew", padx=(S(6), 0))
-
-    def _toggle_tools_expand(_e=None):
-        expand_state["tools"] = not expand_state["tools"]
-        if expand_state["tools"]:
-            tools_sub_frame.pack(fill="x")
-            t_chev_var.set("▴")
-        else:
-            tools_sub_frame.pack_forget()
-            t_chev_var.set("▾")
-
-    for _w in (t_head, t_lbl, t_chev):
-        _w.bind("<Button-1>", _toggle_tools_expand)
 
     startup_card = W.Card(sec_startup, pad=14)
     startup_card.pack(fill="x", pady=S(4))
@@ -5862,12 +5897,8 @@ def main():
     W.Btn(about_card.body, "Quit Cross Clipboard", lambda: events.put(("quit",)),
           kind="danger", height=34, width=196, size=9, radius=17).pack(anchor="center")
 
-    # Show default Clipboard Sync category (and expand sub-toggles when sync is already ON)
-    if config.get("sync_on", False):
-        sync_sub_frame.pack(fill="x", pady=(S(8), 0))
-        m_chev_var.set("▴")
-    tools_sub_frame.pack(fill="x")
-    t_chev_var.set("▴")
+    sync_sub_frame.pack(fill="x", pady=(S(8), 0))
+    set_sync_options(bool(config.get("sync_on", False)))
     select_setting_cat("sync")
 
     # ------------------------------------------------------------------ tray, show/hide, main loop
@@ -6286,6 +6317,8 @@ def main():
                 toast("No device found with this code")
         elif kind == "probe":
             toast(f"{event[1]} connected" if event[2] else f"{event[1]} is offline")
+        elif kind == "refreshed":
+            show_popup(f"Refreshed - {event[1]} of {event[2]} device(s) online")
         elif kind == "probe_miss":
             raw_miss = event[1]
             saved_match = next((d["name"] for d in config["devices"] if d.get("ip") in raw_miss), None)
@@ -6312,6 +6345,10 @@ def main():
     def tick():
         try:
             core = state["core"]
+            # sending or pairing can switch sync on by itself: keep the switch and its options in step
+            if master_toggle.value != bool(config["sync_on"]):
+                master_toggle.set(config["sync_on"])
+                set_sync_options(bool(config["sync_on"]))
             while not events.empty():
                 if handle(events.get()):
                     return

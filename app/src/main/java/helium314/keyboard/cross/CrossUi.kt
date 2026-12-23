@@ -8,7 +8,9 @@ import helium314.keyboard.keyboard.KeyboardSwitcher
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.view.Gravity
@@ -103,8 +105,7 @@ abstract class CrossScreen : Activity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(0, dp(6), 0, dp(6))
-                if (chosen) background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                    intArrayOf(0xFF2F57D8.toInt(), 0xFF2E86E6.toInt())).apply { cornerRadius = dp(18).toFloat(); setStroke(dp(1), 0xFF5AA2FF.toInt()) }
+                if (chosen) background = waterDrop()
                 isClickable = true
                 setOnClickListener {
                     if (!chosen) {
@@ -128,6 +129,18 @@ abstract class CrossScreen : Activity() {
             bar.addView(item, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         }
         return bar
+    }
+
+    /** Selected tab: a light, see-through "water drop" with a soft shine on top. */
+    private fun waterDrop(): Drawable {
+        val body = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0x4D9FD4FF, 0x2E6FA8FF, 0x596CC4FF)).apply {
+            cornerRadius = dp(28).toFloat()
+            setStroke(dp(1), 0x99BFE3FF.toInt())
+        }
+        val shine = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0x66FFFFFF, 0x00FFFFFF)).apply { cornerRadius = dp(20).toFloat() }
+        return LayerDrawable(arrayOf(body, shine)).apply { setLayerInset(1, dp(12), dp(3), dp(12), dp(30)) }
     }
 
     protected fun icon(res: Int, tint: Int = TEXT, size: Int = 24) = ImageView(this).apply {
