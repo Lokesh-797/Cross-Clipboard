@@ -11,6 +11,13 @@
 - **Devices refresh button (Windows)** now shows a message while refreshing and the number of devices online afterwards.
 - **Settings (Windows):** Clipboard Sync and Clipboard Tools are always expanded; the two sync options are greyed out and not clickable while Clipboard Sync is off.
 
+## 2026-12-23
+
+### Fixed (Windows resize/flicker smoothing, instant-sized modals & compact Devices card padding)
+- **Eliminated maximize/restore lag & flicker** ([windows/crossclip.py](windows/crossclip.py)): Debounced `W.Card` and `W.Page` background redraws (`18 ms`) during window resize and switched `W.Page` vertical gradient rendering to stretch a 4 px strip instead of regenerating full-screen RGB images on every resize frame.
+- **Fixed popups flashing small then expanding** ([windows/crossclip.py](windows/crossclip.py)): `make_modal()` now measures and renders the card at its final size **before** calling `.place(...)`, so dialogs appear immediately at full size with crisp `radius=16` corners.
+- **Tightened bottom padding on `Join Another Device` & `Troubleshoot / Connect via IP`** ([windows/crossclip.py](windows/crossclip.py)): Hid the empty inline status/error labels (`join_err_lbl`, `ts_msg_lbl`) with `pack_forget()` until there is actually a message to show.
+
 ## 2026-12-22
 
 ### Added / Fixed (In-app QR scanner, Windows popups, full-width tabs, Troubleshoot card)

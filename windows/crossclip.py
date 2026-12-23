@@ -2566,10 +2566,23 @@ def make_widgets(tk, ttk, scale=1.0):
             self.bg_item = None
             self._img = None
             self._last_wh = (0, 0)
+            self._draw_job = None
             self.bind("<Configure>", self._on_size)
             self.body.bind("<Configure>", self._on_body)
             if fill_height:
                 self.configure(height=sc(110))
+
+        def _render_bg(self, w, h):
+            self._draw_job = None
+            if not self.winfo_exists():
+                return
+            rim = CARD_TOP if self.outline == BORDER else None
+            self._img = _rounded_card_photo(w, h, self.radius, self.fill, self.outline, self.pbg, top_rim=rim)
+            if self.bg_item is None:
+                self.bg_item = self.create_image(0, 0, image=self._img, anchor="nw", tags="frame")
+            else:
+                self.itemconfigure(self.bg_item, image=self._img)
+            self.tag_lower("frame")
 
         def _on_size(self, e):
             w, h = max(e.width, 8), max(e.height, 8)
@@ -2579,13 +2592,16 @@ def make_widgets(tk, ttk, scale=1.0):
             self.itemconfigure(self.win, **opts)
             if (w, h) != self._last_wh:
                 self._last_wh = (w, h)
-                rim = CARD_TOP if self.outline == BORDER else None
-                self._img = _rounded_card_photo(w, h, self.radius, self.fill, self.outline, self.pbg, top_rim=rim)
+                if self._draw_job is not None:
+                    try:
+                        self.after_cancel(self._draw_job)
+                    except Exception:
+                        pass
+                # Immediate first paint (prevents blank card on modal open); debounced during resize
                 if self.bg_item is None:
-                    self.bg_item = self.create_image(0, 0, image=self._img, anchor="nw", tags="frame")
+                    self._render_bg(w, h)
                 else:
-                    self.itemconfigure(self.bg_item, image=self._img)
-                self.tag_lower("frame")
+                    self._draw_job = self.after(18, lambda ww=w, hh=h: self._render_bg(ww, hh))
 
         def _on_body(self, e):
             if self.fill_height:
@@ -3147,7 +3163,20 @@ def make_widgets(tk, ttk, scale=1.0):
             self.bg_item = None
             self._bg_img = None
             self._bg_wh = (0, 0)
+            self._bg_job = None
             self.bind("<Configure>", self._fit)
+
+        def _render_bg(self, pw, ph):
+            self._bg_job = None
+            if not self.winfo_exists():
+                return
+            strip = _vgrad_rgb(4, ph, BG1, BG2, c_mid="#091532")
+            self._bg_img = ImageTk.PhotoImage(strip.resize((pw, ph), Image.NEAREST))
+            if self.bg_item is None:
+                self.bg_item = self.create_image(0, 0, image=self._bg_img, anchor="nw", tags="bg")
+            else:
+                self.itemconfigure(self.bg_item, image=self._bg_img)
+            self.tag_lower("bg")
 
         def _fit(self, e):
             pw, ph = max(e.width, 8), max(e.height, 8)
@@ -3156,12 +3185,15 @@ def make_widgets(tk, ttk, scale=1.0):
             h = max(ph - pad_y * 2, sc(120))
             if not self.solid_bg and (pw, ph) != self._bg_wh:
                 self._bg_wh = (pw, ph)
-                self._bg_img = ImageTk.PhotoImage(_vgrad_rgb(pw, ph, BG1, BG2, c_mid="#091532"))
+                if self._bg_job is not None:
+                    try:
+                        self.after_cancel(self._bg_job)
+                    except Exception:
+                        pass
                 if self.bg_item is None:
-                    self.bg_item = self.create_image(0, 0, image=self._bg_img, anchor="nw", tags="bg")
+                    self._render_bg(pw, ph)
                 else:
-                    self.itemconfigure(self.bg_item, image=self._bg_img)
-                self.tag_lower("bg")
+                    self._bg_job = self.after(18, lambda ww=pw, hh=ph: self._render_bg(ww, hh))
             self.itemconfigure(self.win, width=w, height=h)
             self.coords(self.win, pw // 2, pad_y)
             if (w, h) != self.size:
@@ -3532,10 +3564,9 @@ def main():
                 pass
 
     def make_modal(parent=root):
-        """Creates a centered rounded dialog right on the current screen; a local grab keeps it modal."""
+        """Creates a centered rounded dialog positioned ONLY after measuring so it never flashes small then grows."""
         close_modal()
-        card_wrap = W.Card(root, pad=4, fill=CARD, outline="#4a8be0", radius=6)
-        card_wrap.place(relx=0.5, rely=0.5, anchor="center")
+        card_wrap = W.Card(root, pad=4, fill=CARD, outline="#4a8be0", radius=16)
 
         class _ModalHandle(tk.Frame):
             def __init__(self, master):
@@ -3543,6 +3574,7 @@ def main():
                 tk.Frame.pack(self, fill="both", expand=True)
                 self._on_close = None
                 self._closed = False
+                self._placed = False
                 root.bind("<Escape>", lambda _e: self.destroy(), add="+")
 
             def protocol(self, name, func):
@@ -3550,7 +3582,6 @@ def main():
                     self._on_close = func
 
             def geometry(self, spec="", *_a, **_kw):
-                # callers pass "WxH+X+Y" as for a window; only the size matters, the card stays centered
                 try:
                     w, h = (int(v) for v in spec.split("+")[0].split("x"))
                     self._fit(w, h)
@@ -3564,20 +3595,24 @@ def main():
                 edge = 2 * card_wrap.pad
                 w = max(w, self.winfo_reqwidth()) + edge
                 h = max(h, self.winfo_reqheight()) + edge
-                card_wrap.configure(width=min(w, root.winfo_width() - S(16)),
-                                    height=min(h, root.winfo_height() - S(16)))
+                fw = min(w, max(S(260), root.winfo_width() - S(16)))
+                fh = min(h, max(S(160), root.winfo_height() - S(16)))
+                card_wrap.configure(width=fw, height=fh)
+                card_wrap._render_bg(fw, fh)
 
             def show(self):
                 if self._closed:
                     return
                 self.update_idletasks()
                 self._fit()
-                # Canvas.lift() is tag_raise(), so raise the widget through Misc
+                if not self._placed:
+                    self._placed = True
+                    card_wrap.place(relx=0.5, rely=0.5, anchor="center")
                 tk.Misc.tkraise(card_wrap)
                 try:
                     card_wrap.grab_set()
                 except tk.TclError:
-                    root.after(60, self.show)  # not on screen yet
+                    root.after(40, self.show)
 
             def destroy(self):
                 if self._closed:
@@ -5412,8 +5447,16 @@ def main():
     join_entry.bind("<Return>", lambda e: do_join())
     draw_digits()
     W.Btn(join_card.body, "Join Device", do_join, kind="grad", height=38, size=10, radius=19, icon="arrow_right").pack(fill="x", pady=(S(12), 0))
-    tk.Label(join_card.body, textvariable=join_err_var, bg=CARD, fg="#ff6b6b", font=font(8, True),
-             anchor="center", wraplength=S(320)).pack(fill="x", pady=(S(6), 0))
+    join_err_lbl = tk.Label(join_card.body, textvariable=join_err_var, bg=CARD, fg="#ff6b6b", font=font(8, True),
+                            anchor="center", wraplength=S(320))
+
+    def _toggle_join_err(*_):
+        if join_err_var.get().strip():
+            if not join_err_lbl.winfo_ismapped():
+                join_err_lbl.pack(fill="x", pady=(S(6), 0))
+        else:
+            join_err_lbl.pack_forget()
+    join_err_var.trace_add("write", _toggle_join_err)
 
     ts_card = W.Card(left_col, pad=14)
     ts_card.pack(fill="x", pady=(S(8), 0))
@@ -5460,8 +5503,16 @@ def main():
     ts_btns.columnconfigure(1, weight=1, uniform="tsb")
     W.Btn(ts_btns, "Pair via IP", ts_pair, kind="ghost", height=34, size=9, radius=17).grid(row=0, column=0, sticky="ew", padx=(0, S(3)))
     W.Btn(ts_btns, "Connect", ts_connect, kind="grad", height=34, size=9, radius=17).grid(row=0, column=1, sticky="ew", padx=(S(3), 0))
-    tk.Label(ts_card.body, textvariable=ts_msg, bg=CARD, fg=DIM, font=font(8),
-             anchor="center", wraplength=S(360)).pack(fill="x", pady=(S(6), 0))
+    ts_msg_lbl = tk.Label(ts_card.body, textvariable=ts_msg, bg=CARD, fg=DIM, font=font(8),
+                          anchor="center", wraplength=S(360))
+
+    def _toggle_ts_msg(*_):
+        if ts_msg.get().strip():
+            if not ts_msg_lbl.winfo_ismapped():
+                ts_msg_lbl.pack(fill="x", pady=(S(6), 0))
+        else:
+            ts_msg_lbl.pack_forget()
+    ts_msg.trace_add("write", _toggle_ts_msg)
 
     saved_card = W.Card(bd, pad=14, fill_height=True)
     saved_card.grid(row=1, column=1, sticky="nsew", padx=(S(6), 0), pady=S(4))
