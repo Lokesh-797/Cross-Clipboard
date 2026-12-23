@@ -2,6 +2,9 @@
 
 ## 2026-12-23
 
+### Changed (bigger Scan QR box)
+- **Scan QR code (Android, Devices tab)** ([CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt), [ic_cross_camera.xml](app/src/main/res/drawable/ic_cross_camera.xml)): the box now has a small camera icon above the text and, when the two pairing cards are side by side, reaches down level with the QR code tile.
+
 ### Added / Changed (Remove all, water-drop tabs, refresh feedback, always-open Settings)
 - **Remove all** at the top right of the **Transferring** box ([windows/crossclip.py](windows/crossclip.py), [CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt)): empties the list in one tap; files are not deleted. Hidden while a transfer is running (use **Cancel all** first).
 - **Water-drop tab highlight** on Windows and Android: lighter, see-through, with a soft shine; rounder corners on Android ([CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt)).

@@ -510,7 +510,12 @@ class CrossDevicesActivity : CrossScreen() {
                     }
                 }
             }, 16)
-            addSpaced(smallButton("Scan QR code", textSizeSp = 11.5f, padH = 8) { launchQrScanner() }, 8)
+            val scan = smallButton("Scan QR code", textSizeSp = 11.5f, padH = 8) { launchQrScanner() }.apply {
+                orientation = LinearLayout.VERTICAL
+                addView(icon(R.drawable.ic_cross_camera, TEXT, 24).apply { (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(4) }, 0)
+            }
+            // side by side: take the rest of the card, so the box ends level with the QR tile of the pairing card
+            addView(scan, LinearLayout.LayoutParams(-1, if (sideBySide) 0 else -2, if (sideBySide) 1f else 0f).apply { topMargin = dp(8) })
         }
         if (sideBySide) {
             list.addSpaced(LinearLayout(this).apply {
