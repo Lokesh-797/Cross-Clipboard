@@ -1091,6 +1091,7 @@ object CrossSync {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             listener = ClipboardManager.OnPrimaryClipChangedListener { send(context, clipboard) }
                 .also { clipboard.addPrimaryClipChangedListener(it) }
+            CrossKeepAliveService.start(context)
             CrossMdns.start(context, Build.MODEL, SyncCore.PORT) { ip ->
                 core?.addDynamicHost(ip)
             }
@@ -1099,7 +1100,17 @@ object CrossSync {
     }
 
     @JvmStatic
-    fun stop(context: Context) = stop(context, bumpGen = true)
+    fun stop(context: Context) {
+        stop(context, bumpGen = true)
+        // keep the process alive while sync is on, even if the keyboard service itself is destroyed
+        if (!context.applicationContext.prefs().getBoolean(PREF_ENABLED, false)) CrossKeepAliveService.stop(context)
+    }
+
+    /** Re-reads the clipboard (used by the keep-alive service as a safety net for missed callbacks). */
+    fun checkClipboardNow(context: Context) {
+        if (core == null) return
+        send(context, context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+    }
 
     private fun stop(context: Context, bumpGen: Boolean) = synchronized(syncLock) {
         if (bumpGen) syncGen.incrementAndGet()

@@ -2,6 +2,11 @@
 
 ## 2026-12-23
 
+### Fixed
+- **Phone -> PC clipboard sync stopped when the keyboard was hidden** (worked only while the keyboard's clipboard panel was open): the keyboard process was frozen/killed in the background by the phone's battery manager. New [CrossKeepAliveService.kt](app/src/main/java/helium314/keyboard/cross/CrossKeepAliveService.kt), a low-priority foreground service that runs while sync is on and also re-checks the clipboard every second as a safety net for missed change callbacks ([CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt), [AndroidManifest.xml](app/src/main/AndroidManifest.xml)). A small "Cross Clipboard sync is on" notification stays visible; on some phones set the app's battery usage to "Unrestricted" too.
+
+## 2026-12-23
+
 ### Changed (bigger Scan QR box)
 - **Scan QR code (Android, Devices tab)** ([CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt), [ic_cross_camera.xml](app/src/main/res/drawable/ic_cross_camera.xml)): the box now has a small camera icon above the text and, when the two pairing cards are side by side, reaches down level with the QR code tile.
 
