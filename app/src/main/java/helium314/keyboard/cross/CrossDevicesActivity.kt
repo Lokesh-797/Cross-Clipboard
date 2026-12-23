@@ -35,6 +35,7 @@ class CrossDevicesActivity : CrossScreen() {
     private var devicesBox: LinearLayout? = null
     private var devicesSignature = ""
     private var joinGen = 0
+    private var qrDialog: AlertDialog? = null
     private var resumed = false
 
     private val ticker = object : Runnable {
@@ -48,7 +49,13 @@ class CrossDevicesActivity : CrossScreen() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        CrossSync.onChange = { if (resumed && !isFinishing && codeBoxes?.code().isNullOrEmpty()) rebuild() }
+        CrossSync.onChange = {
+            if (resumed && !isFinishing) {
+                qrDialog?.dismiss()
+                qrDialog = null
+                if (codeBoxes?.code().isNullOrEmpty()) rebuild()
+            }
+        }
         CrossSync.startPairing(this) { if (resumed && !isFinishing && codeBoxes?.code().isNullOrEmpty()) rebuild() }
         rebuild()
         handlePairingDeepLink(intent)
@@ -101,12 +108,21 @@ class CrossDevicesActivity : CrossScreen() {
                 prefs().edit().putString(CrossSync.PREF_HOSTS, merged).apply()
             }
         }
+        if (ip.isNotEmpty() && ip in CrossSync.onlineIps() && CrossSync.saved(this).any { it.ip == ip }) {
+            toast("Device already connected")
+            return
+        }
+        val wasOnline = CrossSync.onlineIps()
         toast("Pairing via QR link…")
         requestNetworkPermission()
         CrossSync.join(this, pin) { name ->
             if (isFinishing || isDestroyed) return@join
             if (name == null) toast("Connection failed — check that both devices are on the same WiFi")
-            else { toast("Connected with $name"); if (resumed) rebuild() }
+            else {
+                val already = ip.isNotEmpty() && ip in wasOnline
+                toast(if (already) "Device already connected" else "Connected with $name")
+                if (resumed) rebuild()
+            }
         }
     }
 
@@ -140,10 +156,12 @@ class CrossDevicesActivity : CrossScreen() {
             typeface = Typeface.MONOSPACE
             setPadding(0, dp(8), 0, 0)
         }, LinearLayout.LayoutParams(-1, -2))
-        AlertDialog.Builder(this)
+        qrDialog?.dismiss()
+        qrDialog = AlertDialog.Builder(this)
             .setTitle("QR Code Pairing")
             .setView(box)
             .setPositiveButton("Close", null)
+            .setOnDismissListener { qrDialog = null }
             .show()
     }
 
@@ -487,6 +505,7 @@ class CrossDevicesActivity : CrossScreen() {
                 val entered = boxes.code()
                 if (entered.length != 6) toast("Enter the 6 digit code")
                 else {
+                    val wasOnlineNames = CrossSync.peers().toSet()
                     val gen = ++joinGen
                     val done = java.util.concurrent.atomic.AtomicBoolean(false)
                     toast("Looking for the device…")
@@ -503,7 +522,7 @@ class CrossDevicesActivity : CrossScreen() {
                             boxes.clear()
                             toast("No device found with this code")
                         } else {
-                            toast("Connected with $name")
+                            toast(if (name in wasOnlineNames) "Device already connected" else "Connected with $name")
                             boxes.clear()
                             if (resumed) rebuild()
                         }

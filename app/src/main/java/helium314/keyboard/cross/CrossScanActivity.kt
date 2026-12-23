@@ -7,7 +7,12 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RectF
 import android.hardware.Camera
 import android.os.Build
 import android.os.Bundle
@@ -46,13 +51,24 @@ class CrossScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCall
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         preview = SurfaceView(this)
         root.addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
+        root.addView(QrOverlayView(this), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        val d = resources.displayMetrics.density
         root.addView(TextView(this).apply {
-            text = "Point the camera at the pairing QR code\nTap back to cancel"
-            textSize = 15f
+            text = "Scan QR code"
+            textSize = 20f
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
-            setBackgroundColor(0x99000000.toInt())
-            setPadding(24, 32, 24, 48)
+        }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP).apply {
+            topMargin = (56 * d).toInt()
+        })
+        root.addView(TextView(this).apply {
+            text = "Point the camera at the pairing QR code\nTap back to cancel"
+            textSize = 14.5f
+            gravity = Gravity.CENTER
+            setTextColor(0xEEFFFFFF.toInt())
+            setLineSpacing((4 * d), 1f)
+            setPadding((24 * d).toInt(), (16 * d).toInt(), (24 * d).toInt(), (48 * d).toInt())
         }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         setContentView(root)
         preview.holder.addCallback(this)
@@ -153,5 +169,56 @@ class CrossScanActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCall
                 }
             }
         }.start()
+    }
+
+    /** Clean translucent dark overlay with a clear rounded-square cutout and white corner brackets. */
+    private class QrOverlayView(context: android.content.Context) : android.view.View(context) {
+        private val dimPaint = Paint().apply { color = 0xAA000000.toInt() }
+        private val clearPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+        }
+        private val bracketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = 4f * context.resources.displayMetrics.density
+        }
+        private val cutout = RectF()
+
+        init {
+            setLayerType(LAYER_TYPE_SOFTWARE, null)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val d = resources.displayMetrics.density
+            val size = (minOf(width, height) * 0.68f).coerceAtMost(280f * d)
+            val left = (width - size) / 2f
+            val top = (height - size) / 2f - (24f * d)
+            val right = left + size
+            val bottom = top + size
+            val r = 14f * d
+            cutout.set(left, top, right, bottom)
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), dimPaint)
+            canvas.drawRoundRect(cutout, r, r, clearPaint)
+            val len = 34f * d
+            // Top-left bracket
+            canvas.drawArc(left, top, left + r * 2, top + r * 2, 180f, 90f, false, bracketPaint)
+            canvas.drawLine(left, top + r, left, top + len, bracketPaint)
+            canvas.drawLine(left + r, top, left + len, top, bracketPaint)
+            // Top-right bracket
+            canvas.drawArc(right - r * 2, top, right, top + r * 2, 270f, 90f, false, bracketPaint)
+            canvas.drawLine(right - len, top, right - r, top, bracketPaint)
+            canvas.drawLine(right, top + r, right, top + len, bracketPaint)
+            // Bottom-left bracket
+            canvas.drawArc(left, bottom - r * 2, left + r * 2, bottom, 90f, 90f, false, bracketPaint)
+            canvas.drawLine(left, bottom - len, left, bottom - r, bracketPaint)
+            canvas.drawLine(left + r, bottom, left + len, bottom, bracketPaint)
+            // Bottom-right bracket
+            canvas.drawArc(right - r * 2, bottom - r * 2, right, bottom, 0f, 90f, false, bracketPaint)
+            canvas.drawLine(right - len, bottom, right - r, bottom, bracketPaint)
+            canvas.drawLine(right, bottom - len, right, bottom - r, bracketPaint)
+        }
     }
 }

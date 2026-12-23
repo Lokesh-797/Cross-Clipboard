@@ -2465,11 +2465,20 @@ def make_widgets(tk, ttk, scale=1.0):
             draw.polygon([(cx - s * 0.30, cy - s * 0.28), (cx + s * 0.34, cy),
                           (cx - s * 0.30, cy + s * 0.28), (cx - s * 0.14, cy)], fill=col)
         elif name == "cancel":
-            rr = s * 0.31
-            draw.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), outline=col, width=w)
-            d = s * 0.14
+            # Clean crisp vector X inside a subtle rounded ring
+            rr = s * 0.34
+            draw.ellipse((cx - rr, cy - rr, cx + rr, cy + rr), outline=col, width=max(2, w - 1))
+            d = s * 0.145
             draw.line([(cx - d, cy - d), (cx + d, cy + d)], fill=col, width=w)
             draw.line([(cx - d, cy + d), (cx + d, cy - d)], fill=col, width=w)
+        elif name == "trash":
+            # Clean vector trash can icon for Forget all devices
+            draw.line([(cx - s * 0.28, cy - s * 0.18), (cx + s * 0.28, cy - s * 0.18)], fill=col, width=w)
+            draw.line([(cx - s * 0.10, cy - s * 0.28), (cx + s * 0.10, cy - s * 0.28)], fill=col, width=w)
+            draw.rounded_rectangle((cx - s * 0.21, cy - s * 0.12, cx + s * 0.21, cy + s * 0.30),
+                                   radius=max(2, int(s * 0.06)), outline=col, width=w)
+            draw.line([(cx - s * 0.07, cy - s * 0.02), (cx - s * 0.07, cy + s * 0.18)], fill=col, width=max(2, w - 1))
+            draw.line([(cx + s * 0.07, cy - s * 0.02), (cx + s * 0.07, cy + s * 0.18)], fill=col, width=max(2, w - 1))
         elif name == "check":
             draw.line([(cx - s * 0.24, cy + s * 0.02), (cx - s * 0.06, cy + s * 0.20),
                        (cx + s * 0.26, cy - s * 0.18)], fill=col, width=w, joint="curve")
@@ -4518,7 +4527,7 @@ def main():
         elif can_retry:
             menu_items.append(("retry", "Retry", "refresh", ACCENT, "#ffffff", "#183768", True))
         elif can_cancel:
-            menu_items.append(("cancel", "Cancel", "cancel", "#ff8b94", "#ffb0b8", "#381829", True))
+            menu_items.append(("cancel", "Cancel", "cancel", "#ff7582", "#ffb0b8", "#3d1a2c", True))
         else:
             menu_items.append((None, ("Cancelled" if f["state"] == "cancelled" else "Cancel"), "cancel",
                                "#5c7094", "#5c7094", "#122347", False))
@@ -4527,14 +4536,14 @@ def main():
         win.overrideredirect(True)
         win.attributes("-topmost", True)
         win.configure(bg="#2d5190")
-        body = tk.Frame(win, bg="#122347", padx=S(3), pady=S(2))
+        body = tk.Frame(win, bg="#122347", padx=S(4), pady=S(3))
         body.pack(fill="both", expand=True, padx=1, pady=1)
-        item_w, item_h = S(136 if can_open else 104), S(28)
+        item_w, item_h = S(142 if can_open else 112), S(32)
         for action, label, icon_name, fg_norm, fg_hov, bg_hov, enabled in menu_items:
             item = tk.Canvas(body, width=item_w, height=item_h, bg="#122347",
                              highlightthickness=0, bd=0, cursor="hand2" if enabled else "arrow")
             item.pack(fill="x")
-            item._icon = W.make_icon(icon_name, 13, fg_norm, bg=None)
+            item._icon = W.make_icon(icon_name, 15, fg_norm, bg=None)
             item._hover = False
 
             def draw_item(cv=item, lb=label, fn=fg_norm, fh=fg_hov, bh=bg_hov, en=enabled):
@@ -4544,8 +4553,8 @@ def main():
                     fg = fh
                 else:
                     fg = fn
-                cv.create_image(S(14), item_h // 2, image=cv._icon)
-                cv.create_text(S(28), item_h // 2, text=lb, fill=fg, font=font(9, en), anchor="w")
+                cv.create_image(S(16), item_h // 2, image=cv._icon)
+                cv.create_text(S(32), item_h // 2, text=lb, fill=fg, font=font(9, True if en else False), anchor="w")
 
             def on_click(_e, act=action, en=enabled):
                 if not en:
@@ -5323,7 +5332,7 @@ def main():
             cv.bind("<ButtonRelease-1>", lambda e: (close_menu(), action()))
             draw()
 
-        add_item("Forget all devices", "cancel", forget_all_devices)
+        add_item("Forget all devices", "trash", forget_all_devices)
         win.update_idletasks()
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         mw, mh = win.winfo_reqwidth(), win.winfo_reqheight()
@@ -5358,6 +5367,17 @@ def main():
     lab(pair_head, "Your Pairing Code", 11, "#4de0ff", True, bg=CARD).pack(side="left")
     W.icon_widget(pair_head, "link", size=18, color="#4de0ff", bg=CARD).pack(side="right")
 
+    qr_modal = {"win": None}
+
+    def _close_qr_modal():
+        w = qr_modal.get("win")
+        qr_modal["win"] = None
+        if w is not None:
+            try:
+                w.destroy()
+            except Exception:
+                pass
+
     def show_qr_dialog():
         pin = state["pin"]
         if len(pin) != 6:
@@ -5368,6 +5388,7 @@ def main():
         link = f"crossclip://pair?ip={quote(ip if ip != 'unknown' else '')}&port={PAIR_PORT}&pin={pin}&n={quote(host_name[:20])}"
         img = qr_image(link, S(240))
         dlg = make_modal(root)
+        qr_modal["win"] = dlg
         body = tk.Frame(dlg, bg=CARD, padx=S(22), pady=S(18))
         body.pack(fill="both", expand=True, padx=1, pady=1)
         lab(body, "Scan to pair securely (SPAKE2)", 13, FG, True, bg=CARD, anchor="center").pack(fill="x", pady=(0, S(12)))
@@ -6306,6 +6327,7 @@ def main():
             if state.pop("legacy_peer_id", "") == config["id"]:
                 return False  # our own join attempt
             save_device("pair:" + event[2], event[1], event[2], update_last_ip=True)
+            _close_qr_modal()
             toast(f"{event[1]} joined")
             new_pairing()
         elif kind == "paired_key":
@@ -6317,6 +6339,7 @@ def main():
             dev_id = cid or ("pair:" + cip)
             _save_peer_key(dev_id, pkey)
             save_device(dev_id, cname, cip, update_last_ip=True)
+            _close_qr_modal()
             toast(f"{cname} joined (SPAKE2)")
             new_pairing()
         elif kind == "locked":
@@ -6339,6 +6362,7 @@ def main():
                 if len(res) >= 5 and res[4]:
                     pkey, hname, hip, hid, _ = res
                     dev_id = hid or ("pair:" + hip)
+                    was_on = bool(state["core"] and any(pid == dev_id or pip == hip for pid, _, pip in state["core"].online()))
                     _save_peer_key(dev_id, pkey)
                     config["sync_on"] = True
                     save_device(dev_id, hname, hip, update_last_ip=True)
@@ -6346,7 +6370,8 @@ def main():
                     start_core()
                     new_pairing()
                     join_var.set("")
-                    toast(f"Connected with {hname} (SPAKE2)")
+                    _close_qr_modal()
+                    toast("Device already connected" if was_on else f"Connected with {hname} (SPAKE2)")
                 else:
                     if len(res) > 3:
                         _allow_device(res[3])

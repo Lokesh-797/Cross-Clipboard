@@ -13,6 +13,12 @@
 
 ## 2026-12-23
 
+### Improved / Fixed (QR scanner viewfinder overlay, crisp Cancel/Trash icons, auto-close QR modal & "Device already connected" notice)
+- **Clean QR scanner viewfinder overlay (Android)** ([CrossScanActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossScanActivity.kt)): Added `QrOverlayView` with a translucent dimmed backdrop, rounded clear square cutout, crisp white corner brackets, centered **Scan QR code** title above, and instructions below (no watermark).
+- **Crisper Windows `Cancel` menu & new `trash` icon** ([windows/crossclip.py](windows/crossclip.py)): Improved `cancel` vector ring/X and bumped row height/icon size/contrast (`#ff7582`, bold); added a vector `trash` icon for **Forget all devices**.
+- **Auto-close QR popup on pairing success (Android + Windows)** ([CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt), [windows/crossclip.py](windows/crossclip.py)): Tracked the active QR dialog on both sides so it dismisses automatically the moment the other device finishes scanning/joining.
+- **"Device already connected" message (Android + Windows)** ([CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt), [windows/crossclip.py](windows/crossclip.py)): Re-scanning a QR code or re-entering a pairing code for an already-online device now clearly shows **Device already connected**.
+
 ### Fixed (Windows resize/flicker smoothing, instant-sized modals & compact Devices card padding)
 - **Eliminated maximize/restore lag & flicker** ([windows/crossclip.py](windows/crossclip.py)): Debounced `W.Card` and `W.Page` background redraws (`18 ms`) during window resize and switched `W.Page` vertical gradient rendering to stretch a 4 px strip instead of regenerating full-screen RGB images on every resize frame.
 - **Fixed popups flashing small then expanding** ([windows/crossclip.py](windows/crossclip.py)): `make_modal()` now measures and renders the card at its final size **before** calling `.place(...)`, so dialogs appear immediately at full size with crisp `radius=16` corners.
