@@ -118,7 +118,19 @@ object CrossSync {
         context.prefs().edit().remove(PREF_CLIP_HISTORY).apply()
     }
 
+    private val historyWriter = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val historyDirty = java.util.concurrent.atomic.AtomicBoolean(false)
+
     private fun saveClipHistory(context: Context) {
+        if (!historyDirty.compareAndSet(false, true)) return // a write is already waiting and will see this entry
+        val app = context.applicationContext
+        historyWriter.execute {
+            historyDirty.set(false)
+            writeClipHistory(app)
+        }
+    }
+
+    private fun writeClipHistory(context: Context) {
         try {
             val arr = org.json.JSONArray()
             clipHistory.take(MAX_CLIP_HISTORY).forEach { e ->

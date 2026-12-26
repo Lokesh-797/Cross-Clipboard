@@ -192,8 +192,16 @@ object CrossPrefs {
 
     @JvmStatic fun saveLearned(force: Boolean) {
         val file = learnedFile ?: return
-        if (force || learned.needsSave()) learned.save(file)
+        if (force) learned.save(file)
+        else if (learned.needsSave() && savingLearned.compareAndSet(false, true)) {
+            learnedWriter.execute { // writing thousands of words on the typing thread caused stutters
+                try { learned.save(file) } finally { savingLearned.set(false) }
+            }
+        }
     }
+
+    private val learnedWriter = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val savingLearned = java.util.concurrent.atomic.AtomicBoolean(false)
 
     private fun Context.createDeviceProtectedStorageContextCompat(): Context =
         if (android.os.Build.VERSION.SDK_INT >= 24) createDeviceProtectedStorageContext() else this

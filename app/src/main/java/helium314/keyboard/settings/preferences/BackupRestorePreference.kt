@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import helium314.keyboard.cross.CrossBackupKeys
 import helium314.keyboard.dictionarypack.DictionaryPackConstants
 import helium314.keyboard.keyboard.KeyboardSwitcher
 import helium314.keyboard.keyboard.emoji.SupportedEmojis
@@ -145,10 +146,10 @@ private fun backupLauncher(onError: (String) -> Unit): ManagedActivityResultLaun
                         zipStream.closeEntry()
                     }
                     zipStream.putNextEntry(ZipEntry(PREFS_FILE_NAME))
-                    settingsToJsonStream(ctx.prefs().all, zipStream)
+                    settingsToJsonStream(ctx.prefs().all.filterKeys { !CrossBackupKeys.isDeviceOnly(it) }, zipStream)
                     zipStream.closeEntry()
                     zipStream.putNextEntry(ZipEntry(PROTECTED_PREFS_FILE_NAME))
-                    settingsToJsonStream(ctx.protectedPrefs().all, zipStream)
+                    settingsToJsonStream(ctx.protectedPrefs().all.filterKeys { !CrossBackupKeys.isDeviceOnly(it) }, zipStream)
                     zipStream.closeEntry()
                     zipStream.close()
                 }
@@ -208,6 +209,7 @@ private fun restoreLauncher(onError: (String) -> Unit): ManagedActivityResultLau
                                 prefs.edit { clear() }
                                 anyMatch = true
                                 readJsonLinesToSettings(prefLines, prefs)
+                                CrossBackupKeys.keepDeviceData(prefs, oldPrefs)
                             } else if (entry.name == PROTECTED_PREFS_FILE_NAME) {
                                 val prefLines = String(zip.readBytes()).split("\n")
                                 val protectedPrefs = ctx.protectedPrefs()

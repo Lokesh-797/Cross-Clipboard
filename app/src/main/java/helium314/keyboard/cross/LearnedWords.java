@@ -2,6 +2,7 @@
 package helium314.keyboard.cross;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -11,6 +12,8 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -69,19 +72,24 @@ public final class LearnedWords {
         Map<String, Integer> pool = p.isEmpty() ? next : words;
         List<String> result = new ArrayList<>();
         if (pool == null) return result;
-        List<Map.Entry<String, Integer>> matches = new ArrayList<>();
-        for (Map.Entry<String, Integer> e : pool.entrySet()) {
-            if (e.getValue() >= MIN_COUNT && e.getKey().startsWith(p) && !e.getKey().equals(p)) matches.add(e);
-        }
-        matches.sort((a, b) -> {
+        // keep only the best [limit] while scanning: sorting every match on each keystroke was slow
+        Comparator<Map.Entry<String, Integer>> order = (a, b) -> {
             if (next != null) { // words that usually follow the previous one come first
                 int byContext = Integer.compare(next.getOrDefault(b.getKey(), 0), next.getOrDefault(a.getKey(), 0));
                 if (byContext != 0) return byContext;
             }
             int byCount = Integer.compare(b.getValue(), a.getValue());
             return byCount != 0 ? byCount : a.getKey().compareTo(b.getKey());
-        });
-        for (int i = 0; i < matches.size() && i < limit; i++) result.add(matches.get(i).getKey());
+        };
+        List<Map.Entry<String, Integer>> best = new ArrayList<>(limit + 1);
+        for (Map.Entry<String, Integer> e : pool.entrySet()) {
+            if (e.getValue() < MIN_COUNT || !e.getKey().startsWith(p) || e.getKey().equals(p)) continue;
+            if (best.size() == limit && (limit == 0 || order.compare(e, best.get(limit - 1)) >= 0)) continue;
+            int at = Collections.binarySearch(best, e, order);
+            best.add(at < 0 ? -at - 1 : at, e);
+            if (best.size() > limit) best.remove(limit);
+        }
+        for (Map.Entry<String, Integer> e : best) result.add(e.getKey());
         return result;
     }
 
@@ -107,16 +115,34 @@ public final class LearnedWords {
         }
     }
 
-    public synchronized void save(File file) {
-        File tmp = new File(file.getPath() + ".tmp");
-        try (Writer w = new OutputStreamWriter(new FileOutputStream(tmp), StandardCharsets.UTF_8)) {
-            for (Map.Entry<String, Integer> e : words.entrySet()) w.write(e.getKey() + "\t" + e.getValue() + "\n");
-            for (Map.Entry<String, Map<String, Integer>> p : followers.entrySet())
-                for (Map.Entry<String, Integer> e : p.getValue().entrySet())
-                    w.write(p.getKey() + "\t" + e.getKey() + "\t" + e.getValue() + "\n");
-        } catch (IOException e) {
-            return;
+    private final Object fileLock = new Object();
+
+    /** Writes a copy of the words, so typing is not blocked while the file is written. */
+    public void save(File file) {
+        synchronized (fileLock) {
+            Map<String, Integer> wordCopy;
+            Map<String, Map<String, Integer>> followerCopy = new HashMap<>();
+            int pending;
+            synchronized (this) {
+                wordCopy = new HashMap<>(words);
+                for (Map.Entry<String, Map<String, Integer>> p : followers.entrySet())
+                    followerCopy.put(p.getKey(), new HashMap<>(p.getValue()));
+                pending = unsaved;
+                unsaved = 0;
+            }
+            File tmp = new File(file.getPath() + ".tmp");
+            boolean written = false;
+            try (Writer w = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(tmp), StandardCharsets.UTF_8))) {
+                for (Map.Entry<String, Integer> e : wordCopy.entrySet()) w.write(e.getKey() + "\t" + e.getValue() + "\n");
+                for (Map.Entry<String, Map<String, Integer>> p : followerCopy.entrySet())
+                    for (Map.Entry<String, Integer> e : p.getValue().entrySet())
+                        w.write(p.getKey() + "\t" + e.getKey() + "\t" + e.getValue() + "\n");
+                written = true;
+            } catch (IOException ignored) {
+            }
+            if (!written || !tmp.renameTo(file)) {
+                synchronized (this) { unsaved += pending; }
+            }
         }
-        if (tmp.renameTo(file)) unsaved = 0;
     }
 }

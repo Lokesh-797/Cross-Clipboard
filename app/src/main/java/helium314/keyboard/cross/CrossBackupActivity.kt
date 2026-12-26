@@ -39,18 +39,10 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
-/** Full ZIP backup & restore matching HeliBoard's format (clipboard, dicts, layouts, user history, db & preferences; never exports secret keys). */
+/** Full ZIP backup & restore matching HeliBoard's format (clipboard, dicts, layouts, user history, db & preferences; never exports keys or saved devices). */
 class CrossBackupActivity : CrossScreen() {
     override val heading = "Backup & Restore"
     override val tab get() = 3
-
-    private fun isSecretKey(key: String?): Boolean =
-        key == null ||
-            key == "cross_group_key" ||
-            key == "cross_peer_keys" ||
-            key == "cross_revoked_ids" ||
-            key.startsWith("cross_key_") ||
-            key.startsWith("cross_pin_")
 
     private fun exportZip(uri: Uri) {
         val ctx = this
@@ -93,12 +85,12 @@ class CrossBackupActivity : CrossScreen() {
                                 zip.closeEntry()
                             }
                         }
-                        val filteredPrefs = ctx.prefs().all.filterKeys { !isSecretKey(it) }
+                        val filteredPrefs = ctx.prefs().all.filterKeys { !CrossBackupKeys.isDeviceOnly(it) }
                         zip.putNextEntry(ZipEntry(PREFS_FILE_NAME))
                         settingsToJsonStream(filteredPrefs, zip)
                         zip.closeEntry()
                         zip.putNextEntry(ZipEntry(PROTECTED_PREFS_FILE_NAME))
-                        settingsToJsonStream(ctx.protectedPrefs().all, zip)
+                        settingsToJsonStream(ctx.protectedPrefs().all.filterKeys { !CrossBackupKeys.isDeviceOnly(it) }, zip)
                         zip.closeEntry()
                     }
                 }
@@ -118,7 +110,6 @@ class CrossBackupActivity : CrossScreen() {
         ExecutorUtils.getBackgroundExecutor(ExecutorUtils.KEYBOARD).execute {
             val restoredDb = ctx.getDatabasePath(Database.NAME + "_restored")
             val oldPrefs = ctx.prefs().all.toMap()
-            val secretSnapshot = oldPrefs.filterKeys { isSecretKey(it) }
             val filesDir = ctx.filesDir!!
             val protectedFilesDir = DeviceProtectedUtils.getFilesDir(ctx)
             val filesDirBackup = File(filesDir.absolutePath + "_bak")
@@ -156,19 +147,7 @@ class CrossBackupActivity : CrossScreen() {
                                     val prefs = ctx.prefs()
                                     prefs.edit { clear() }
                                     readJsonLinesToSettings(lines, prefs)
-                                    // Preserve device pairing encryption keys across restores
-                                    prefs.edit {
-                                        secretSnapshot.forEach { (k, v) ->
-                                            when (v) {
-                                                is String -> putString(k, v)
-                                                is Int -> putInt(k, v)
-                                                is Long -> putLong(k, v)
-                                                is Float -> putFloat(k, v)
-                                                is Boolean -> putBoolean(k, v)
-                                                is Set<*> -> putStringSet(k, v.filterIsInstance<String>().toSet())
-                                            }
-                                        }
-                                    }
+                                    CrossBackupKeys.keepDeviceData(prefs, oldPrefs)
                                     anyMatch = true
                                 }
                                 entry.name == PROTECTED_PREFS_FILE_NAME -> {
@@ -254,7 +233,7 @@ class CrossBackupActivity : CrossScreen() {
                     "• Pinned clipboard items & images (clipboard/)\n" +
                     "• Dictionaries & typing history (dicts/, UserHistoryDictionary.*)\n" +
                     "• Custom layouts, fonts, backgrounds & database (unprotected/, heliboard.db)\n\n" +
-                    "Device encryption keys are never exported and stay preserved during restore.",
+                    "Saved devices, device IDs and encryption keys are never exported; restoring keeps the ones already on this phone.",
                 12.5f, SECONDARY
             ), 8)
             addSpaced(fancyButton("Export Backup ZIP") {

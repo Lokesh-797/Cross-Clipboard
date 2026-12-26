@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-26
+
+### Fixed (keyboard lag while typing and copying, device data in backups)
+- **Lag after copying** ([Settings.java](app/src/main/java/helium314/keyboard/latin/settings/Settings.java), [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt)): saving clipboard history or sync data no longer reloads all keyboard settings, and the history is written in the background (quick copies are merged into one write).
+- **Stutter while typing** ([LearnedWords.java](app/src/main/java/helium314/keyboard/cross/LearnedWords.java), [CrossPrefs.kt](app/src/main/java/helium314/keyboard/cross/CrossPrefs.kt)): learned words are saved in the background, and suggestions pick the best matches without sorting the whole list on every key.
+- **Backup ZIP** ([CrossBackupKeys.kt](app/src/main/java/helium314/keyboard/cross/CrossBackupKeys.kt)): saved devices, their IDs, this phone's ID and the sync key are no longer exported; restoring (also from an older ZIP) keeps what is already on the phone.
+- **Key colours, key mapping and key sizes** are now included in the backup (they were skipped by mistake).
+
 ## 2026-12-23
 
 ### Fixed
