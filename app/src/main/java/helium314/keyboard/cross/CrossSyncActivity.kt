@@ -428,7 +428,28 @@ class CrossSyncActivity : CrossScreen() {
             addView(tSub)
         }, 12)
 
-        // 3. Keep in recents toggle
+        // 3. Keyboard Settings (moved from bottom navigation bar)
+        list.addSpaced(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = glassDrawable(20)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            isClickable = true
+            setOnClickListener {
+                if (!CrossSync.isKeyboardReady(this@CrossSyncActivity)) {
+                    promptKeyboardSetup("Keyboard Settings")
+                    return@setOnClickListener
+                }
+                startActivity(Intent(this@CrossSyncActivity, CrossKeyboardSettingsActivity::class.java))
+            }
+            addView(iconTile(R.drawable.ic_cross_keyboard, size = 42, round = false))
+            val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
+            txt.addView(label("Keyboard Settings", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+            txt.addView(label("Editor, languages, appearance & typing", 12.5f, SECONDARY))
+            addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
+        }, 12)
+
+        // 4. Keep in recents toggle
         list.addSpaced(makeCard().apply {
             val row = LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL

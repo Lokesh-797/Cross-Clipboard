@@ -14,10 +14,10 @@ import helium314.keyboard.latin.utils.SubtypeSettings
 import helium314.keyboard.settings.SettingsActivity
 import helium314.keyboard.settings.SettingsDestination
 
-/** Keyboard settings tab: the keyboard editor and shortcuts to the other settings screens. */
+/** Keyboard settings screen under Settings tab (keeps Settings bottom tab highlighted). */
 class CrossKeyboardSettingsActivity : CrossScreen() {
-    override val heading = "Keyboard settings"
-    override val tab get() = 2
+    override val heading = "Keyboard Settings"
+    override val tab get() = 3
 
     private fun openSettings(route: String?) {
         val intent = Intent(this, SettingsActivity::class.java)
@@ -28,12 +28,17 @@ class CrossKeyboardSettingsActivity : CrossScreen() {
     override fun tabHeader(): View = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         setPadding(dp(4), dp(10), 0, dp(8))
-        addView(label("Keyboard settings", 26f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(label("‹", 32f, TEXT).apply {
+            setPadding(dp(2), 0, dp(12), dp(4))
+            isClickable = true
+            setOnClickListener { finish() }
+        })
+        addView(label("Keyboard Settings", 24f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) }, LinearLayout.LayoutParams(0, -2, 1f))
         addView(icon(R.drawable.ic_cross_help, TEXT, 24).apply {
             setPadding(dp(8), dp(8), dp(8), dp(8))
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
             setOnClickListener {
-                AlertDialog.Builder(this@CrossKeyboardSettingsActivity).setTitle("Keyboard settings")
+                AlertDialog.Builder(this@CrossKeyboardSettingsActivity).setTitle("Keyboard Settings")
                     .setMessage("Open the keyboard editor to change keys, colours and sizes right on the keyboard. " +
                             "Use the categories below to customize languages, appearance, typing and more.")
                     .setPositiveButton("OK", null).show()

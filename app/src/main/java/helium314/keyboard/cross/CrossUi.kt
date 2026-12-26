@@ -60,7 +60,7 @@ abstract class CrossScreen : Activity() {
         rebuild()
     }
 
-    /** 0 File transfer, 1 Devices, 2 Keyboard settings, 3 Settings; -1 for the plain sub screens. */
+    /** 0 File transfer, 1 Devices, 2 Remote, 3 Settings; -1 for the plain sub screens. */
     protected open val tab: Int get() = -1
     protected val glass: Boolean get() = tab >= 0
     /** Header of a tab screen; the default is just the title. */
@@ -93,7 +93,7 @@ abstract class CrossScreen : Activity() {
         val tabs = listOf(
             Triple("File transfer", helium314.keyboard.latin.R.drawable.ic_cross_transfer, CrossFilesActivity::class.java),
             Triple("Devices", helium314.keyboard.latin.R.drawable.ic_cross_phone, CrossDevicesActivity::class.java),
-            Triple("Keyboard", helium314.keyboard.latin.R.drawable.ic_cross_keyboard, CrossKeyboardSettingsActivity::class.java),
+            Triple("Remote", helium314.keyboard.latin.R.drawable.ic_cross_remote, CrossRemoteActivity::class.java),
             Triple("Settings", helium314.keyboard.latin.R.drawable.ic_cross_settings, CrossSyncActivity::class.java))
         val bar = LinearLayout(this).apply {
             setBackgroundColor(if (tab == 2) 0xFF060912.toInt() else 0xFF0A101F.toInt())
@@ -109,10 +109,6 @@ abstract class CrossScreen : Activity() {
                 isClickable = true
                 setOnClickListener {
                     if (!chosen) {
-                        if (index == 2 && !CrossSync.isKeyboardReady(this@CrossScreen)) {
-                            promptKeyboardSetup("Keyboard settings")
-                            return@setOnClickListener
-                        }
                         startActivity(Intent(this@CrossScreen, target).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
                         finish()
                         overridePendingTransition(0, 0)

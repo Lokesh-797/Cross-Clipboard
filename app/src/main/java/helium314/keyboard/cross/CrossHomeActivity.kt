@@ -15,7 +15,7 @@ class CrossHomeActivity : Activity() {
         super.onCreate(savedInstanceState)
         val target = when (prefs().getInt(CrossScreen.LAST_TAB, 1)) {
             0 -> CrossFilesActivity::class.java
-            2 -> CrossKeyboardSettingsActivity::class.java
+            2 -> CrossRemoteActivity::class.java
             3 -> CrossSyncActivity::class.java
             else -> CrossDevicesActivity::class.java
         }

@@ -5870,13 +5870,9 @@ def main():
             "sync_text": bool(config.get("sync_text", True)),
             "sync_images": bool(config.get("sync_images", True)),
             "watch_shots": bool(config.get("watch_shots", True)),
-            "default_device": config.get("default_device", ""),
             "hosts": config.get("hosts", ""),
             "snippets": config.get("snippets", []),
             "hidden_snippets": config.get("hidden_snippets", []),
-            "devices": [{"id": d.get("id", ""), "name": d.get("name", ""), "ip": d.get("ip", ""),
-                         "auto_save": bool(d.get("auto_save", False)),
-                         "clip_sync": bool(d.get("clip_sync", False))} for d in config.get("devices", [])],
         }
         try:
             with open(p, "w", encoding="utf-8") as f:
@@ -5899,8 +5895,6 @@ def main():
             for k in ("sync_text", "sync_images", "watch_shots"):
                 if k in data:
                     config[k] = bool(data[k])
-            if isinstance(data.get("default_device"), str):
-                config["default_device"] = data["default_device"]
             if isinstance(data.get("hosts"), str):
                 config["hosts"] = data["hosts"]
                 hosts_var.set(data["hosts"])
@@ -5908,15 +5902,6 @@ def main():
                 config["snippets"] = [str(s)[:500] for s in data["snippets"] if str(s).strip()][:50]
             if isinstance(data.get("hidden_snippets"), list):
                 config["hidden_snippets"] = sorted({str(s) for s in data["hidden_snippets"] if str(s).strip()})
-            if isinstance(data.get("devices"), list):
-                by_id = {d.get("id"): d for d in data["devices"] if isinstance(d, dict) and d.get("id")}
-                for d in config.get("devices", []):
-                    bd = by_id.get(d.get("id"))
-                    if bd:
-                        if "auto_save" in bd:
-                            d["auto_save"] = bool(bd["auto_save"])
-                        if "clip_sync" in bd:
-                            d["clip_sync"] = bool(bd["clip_sync"])
             save()
             diag_var.set(build_diagnostics_text())
             saved_sig["v"] = None
@@ -5952,7 +5937,7 @@ def main():
     backup_card = W.Card(sec_backup, pad=14)
     backup_card.pack(fill="x", pady=S(4))
     lab(backup_card.body, "Backup & Restore", 11, ACCENT, True, bg=CARD).pack(fill="x")
-    lab(backup_card.body, "Save or restore all app settings, snippets, and per-device preferences using a file dialog (keys are never exported).",
+    lab(backup_card.body, "Save or restore app settings and snippets using a file dialog (saved devices, device IDs, and keys are never exported).",
         8, DIM, bg=CARD, wraplength=S(900)).pack(fill="x", pady=(S(3), S(6)))
     bk_btns = tk.Frame(backup_card.body, bg=CARD)
     bk_btns.pack(fill="x")
