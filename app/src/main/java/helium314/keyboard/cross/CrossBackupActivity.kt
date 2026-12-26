@@ -232,7 +232,8 @@ class CrossBackupActivity : CrossScreen() {
                     "• App & keyboard preferences (preferences.json, protected_preferences.json)\n" +
                     "• Pinned clipboard items & images (clipboard/)\n" +
                     "• Dictionaries & typing history (dicts/, UserHistoryDictionary.*)\n" +
-                    "• Custom layouts, fonts, backgrounds & database (unprotected/, heliboard.db)\n\n" +
+                    "• Custom layouts, fonts, backgrounds & database (unprotected/, heliboard.db)\n" +
+                    "• Remote shortcuts\n\n" +
                     "Saved devices, device IDs and encryption keys are never exported; restoring keeps the ones already on this phone.",
                 12.5f, SECONDARY
             ), 8)

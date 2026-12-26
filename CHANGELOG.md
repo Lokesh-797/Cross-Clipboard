@@ -2,6 +2,17 @@
 
 ## 2026-12-26
 
+### Added (Remote tab now works: keyboard, touchpad, camera share, shortcuts)
+Needs the new build on **both** the phone and the PC. The PC asks once per phone before letting it control anything.
+- **Remote keyboard (Android)** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): full PC keyboard with Print Screen, Insert, Home, End, Page Up/Down and F1–F12. Several keys can be held together; a tapped Ctrl, Shift, Alt or Win waits for the next key.
+- **Touchpad** ([CrossTouchpadView.kt](app/src/main/java/helium314/keyboard/cross/CrossTouchpadView.kt)): mouse pointer, tap / two-finger tap, two-finger and side-bar scrolling, left / middle / right buttons.
+- **Camera share** ([CrossCameraShareActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossCameraShareActivity.kt)): the phone camera opens in a window on the PC; zoom, flash, front/back and capture work from both, and photos are saved on the PC.
+- **Shortcuts** ([CrossShortcutEditorActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutEditorActivity.kt), [CrossShortcutBoard.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutBoard.kt)): button, joystick, D-pad, slider, volume and touchpad controls; drag to place, long press for delete / edit / copy size / paste size; preview, save and close with confirmation; ⋮ menu to edit or delete. Included in the backup ZIP.
+- **PC side** ([windows/remote.py](windows/remote.py), [windows/crossclip.py](windows/crossclip.py), [SyncCore.java](app/src/main/java/helium314/keyboard/cross/SyncCore.java)): encrypted live connection, keyboard and mouse input, camera window, and an Allow / Decline prompt.
+
+### Fixed (PC file approval)
+- **Accept on an incoming file could count as Decline (Windows):** closing the dialog answered a second time and overwrote the choice.
+
 ### Added / Changed (Remote tab frontend, Keyboard Settings in Settings, PC backup cleanup)
 - **Remote tab (3rd bottom tab, Android, frontend only)** ([CrossRemoteActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteActivity.kt), [CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt), [CrossHomeActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossHomeActivity.kt), [AndroidManifest.xml](app/src/main/AndroidManifest.xml), [ic_cross_remote.xml](app/src/main/res/drawable/ic_cross_remote.xml), [ic_cross_touchpad.xml](app/src/main/res/drawable/ic_cross_touchpad.xml)): Added a new **Remote** navigation tab with a dark cyan-bordered layout featuring **Tools** (**Keyboard**, **Touchpad**, **Camera share**) and **Shortcuts** (**Add** `+` button). Tapping any item currently shows a coming-soon toast.
 - **Moved Keyboard tab into Settings (Android)** ([CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt), [CrossKeyboardSettingsActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossKeyboardSettingsActivity.kt)): Added **Keyboard Settings** directly below **Clipboard Tools** inside **Settings** (keeping the **Settings** bottom tab highlighted and adding a back arrow). The keyboard setup prompt now triggers from that row.

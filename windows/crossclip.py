@@ -3,6 +3,7 @@
 import hashlib, hmac, io, json, os, queue, secrets, shutil, socket, struct, subprocess, sys, threading, time, uuid
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+import remote
 
 PORT, PAIR_PORT = 47821, 47822
 MAX_PACKET = 32 * 1024 * 1024
@@ -11,6 +12,9 @@ MAX_AGE_MS = 15 * 60 * 1000
 PEER_TTL = 60
 HELLO, CLIP, PAIR_REQ, PAIR_OK, IMAGE, FILE, QUEUE, CANCEL, FILE_RESUME = 1, 2, 3, 4, 5, 6, 7, 8, 9
 SPAKE_A, SPAKE_B, SPAKE_FIN, SPAKE_OK, FORGET, CLIP_SYNC, BYE = 10, 11, 12, 13, 14, 15, 16
+SESSION = 17
+# records inside a live session (remote control, camera)
+R_COMMAND, R_FRAME, R_PHOTO, R_PING = 1, 2, 3, 4
 CHUNK = 1024 * 1024
 
 
@@ -774,6 +778,54 @@ def join(pin, device, name, hosts=(), pair_port=PAIR_PORT, timeout=12):
     return None
 
 
+class SessionChannel:
+    """Encrypted records of one live session: u32 length + AES-GCM, one key and counter per direction."""
+
+    def __init__(self, conn, base_key, msg_id):
+        def key(direction):
+            return hmac.new(base_key, b"crossclip-session-" + direction + msg_id.encode(), hashlib.sha256).digest()
+        self.conn = conn
+        self._in, self._out = AESGCM(key(b"c2s")), AESGCM(key(b"s2c"))
+        self._received = self._sent = 0
+        self._send_lock = threading.Lock()
+
+    def _read(self, n):
+        data = bytearray()
+        while len(data) < n:
+            chunk = self.conn.recv(min(1 << 20, n - len(data)))
+            if not chunk:
+                raise OSError("closed")
+            data += chunk
+        return bytes(data)
+
+    def receive(self):
+        """(type, body) of the next record; raises OSError when the session is over."""
+        (n,) = struct.unpack(">I", self._read(4))
+        if not 16 < n <= MAX_PACKET:
+            raise OSError("bad record")
+        try:
+            plain = self._in.decrypt(self._received.to_bytes(12, "big"), self._read(n), None)
+        except Exception as e:
+            raise OSError("bad record") from e
+        self._received += 1
+        return plain[0], plain[1:]
+
+    def send(self, kind, body):
+        with self._send_lock:
+            sealed = self._out.encrypt(self._sent.to_bytes(12, "big"), bytes([kind]) + body, None)
+            self._sent += 1
+            self.conn.sendall(struct.pack(">I", len(sealed)) + sealed)
+
+    def command(self, text):
+        self.send(R_COMMAND, text.encode("utf-8"))
+
+    def close(self):
+        try:
+            self.conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+
 class SyncCore:
     def __init__(self, key, device_id, name, port=PORT, hosts=(), on_clip=print, on_image=print, on_peer=None, on_status=print,
                  on_file_open=None, on_file_done=None, on_file_progress=None, on_queue=None, on_cancel=None):
@@ -793,6 +845,7 @@ class SyncCore:
         self.on_clip, self.on_image, self.on_peer, self.on_status = on_clip, on_image, on_peer, on_status
         self.peers = {}  # device id -> (name, ip, port, last seen)
         self.seen = {}
+        self.sessions = {}  # live SessionChannel -> device id
         self.running = False
 
     def set_peer_key(self, peer_id, key_bytes):
@@ -801,6 +854,7 @@ class SyncCore:
             self.peer_keys[peer_id] = key_bytes
 
     def revoke_device(self, peer_id):
+        self.close_sessions(peer_id)
         if not peer_id:
             return
         self.peer_keys.pop(peer_id, None)
@@ -993,6 +1047,7 @@ class SyncCore:
             threading.Thread(target=target, daemon=True).start()
 
     def stop(self):
+        self.close_sessions()
         self.running = False
         self.tcp.close()
         self.udp.close()
@@ -1063,6 +1118,18 @@ class SyncCore:
                 s.sendall(struct.pack(">I", len(packet)) + packet)
         except OSError:
             pass
+
+    def close_sessions(self, peer_id=None):
+        with self._lock:
+            targets = [c for c, device in self.sessions.items() if peer_id is None or device == peer_id]
+        for channel in targets:
+            channel.close()
+
+    def _key_that_opens(self, packet):
+        for pkey in list(self.peer_keys.values()):
+            if unseal(pkey, packet):
+                return pkey
+        return self.key
 
     def _file_key(self, msg_id, base_key=None):
         return hmac.new(base_key if base_key is not None else self.key, b"crossclip-file-v2" + msg_id.encode(), hashlib.sha256).digest()
@@ -1467,7 +1534,24 @@ class SyncCore:
                 (n,) = struct.unpack(">I", read(4, use_deadline=True))
                 if not 12 < n <= MAX_PACKET:
                     return
-                msg = self._check(self._open_any(read(n, use_deadline=True)))
+                packet = read(n, use_deadline=True)
+                msg = self._check(self._open_any(packet))
+                if msg and msg[0] == SESSION:
+                    self._remember(msg, ip)
+                    handler = getattr(self, "on_session", None)
+                    if handler:
+                        conn.settimeout(40)  # the other side pings every 10 s
+                        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                        key = self._key_that_opens(packet)
+                        channel = SessionChannel(conn, key, msg[2])
+                        with self._lock:
+                            self.sessions[channel] = msg[3]
+                        try:
+                            handler(msg[3], msg[4], ip, msg[6], channel)
+                        finally:
+                            with self._lock:
+                                self.sessions.pop(channel, None)
+                    return
                 if msg and msg[0] == FILE:
                     self._remember(msg, ip)
                     self._receive_file(conn, read, msg, ip)
@@ -3356,6 +3440,7 @@ def main():
     config.setdefault("revoked_ids", [])  # forgotten device IDs (blocked immediately)
     config.setdefault("last_ip", "")
     config.setdefault("save_dir", "")
+    config.setdefault("remote_allowed", {})  # device id -> name: may control this PC
     config.setdefault("watch_shots", True)   # Win+PrtSc screenshots from Pictures\Screenshots
     config.setdefault("sync_on", True)       # master switch
     config.setdefault("sync_text", True)     # text and links
@@ -3851,6 +3936,30 @@ def main():
                 refused.clear()
         events.put(("rqueue", dev_id, sender, ip, items))
 
+    def on_session(dev_id, name, ip, kind, channel):
+        """A phone opened remote control or camera share (runs on a network thread until it ends)."""
+        try:
+            if kind not in ("input", "camera"):
+                return
+            if dev_id not in config.get("remote_allowed", {}):
+                ev, decision = threading.Event(), {"ok": False}
+                channel.command("wait")
+                events.put(("ask_remote", dev_id, name, ev, decision))
+                ev.wait(timeout=60.0)
+                if not decision["ok"]:
+                    channel.command("denied")
+                    return
+            channel.command("ok")
+            if kind == "input":
+                events.put(("toast", f"{name} is controlling this PC"))
+                remote.serve_input(channel)
+            else:
+                feed = remote.CameraFeed(channel, save_folder, lambda path, error: events.put(("camera_photo", path, error)))
+                events.put(("camera_open", feed, name))
+                feed.run()
+        except OSError:
+            pass
+
     def start_core():
         if state["core"]:
             try:
@@ -3883,6 +3992,7 @@ def main():
         core.on_cancel_ex = lambda did, f, ip, n: events.put(("rcancel", did, f, ip, n))
         core.on_forgotten = lambda did, name, ip: events.put(("forgotten", did, name, ip))
         core.on_clip_sync = lambda did, name, ip, en: events.put(("clip_sync_remote", did, name, ip, en))
+        core.on_session = on_session
         core.on_peer_offline = lambda did, name, ip: events.put(("peer_offline", did, name, ip))
         core.on_file_done_resumable = lambda f, n, size, got, ok, cancelled, sink: events.put(("filedone", f, n, size, ok, sink.path, sink, got, cancelled))
         _apply_peer_keys(core)
@@ -4048,6 +4158,7 @@ def main():
         config["devices"] = [d for d in config["devices"] if d is not device]
         if dev_id:
             config.get("peer_keys", {}).pop(dev_id, None)
+            config.get("remote_allowed", {}).pop(dev_id, None)
             rev = config.setdefault("revoked_ids", [])
             if dev_id not in rev:
                 rev.append(dev_id)
@@ -6167,6 +6278,65 @@ def main():
                         pass
             xf["touch"] = time.time()
             finalize_receive()
+        elif kind == "ask_remote":
+            _, dev_id, sender, ev, decision = event
+            show()
+            dlg = make_modal(root)
+            body = tk.Frame(dlg, bg=CARD, padx=S(18), pady=S(16))
+            body.pack(fill="both", expand=True, padx=1, pady=1)
+            lab(body, f"Allow {sender} to control this PC?", 13, FG, True, bg=CARD, wraplength=S(360)).pack(anchor="w")
+            lab(body, "It can use the keyboard and mouse, open programs and files, and show its camera here. "
+                      "This is remembered until you forget the device.", 10, DIM, bg=CARD,
+                wraplength=S(360)).pack(anchor="w", pady=(S(8), S(12)))
+
+            def finish_remote(ok):
+                if ev.is_set():
+                    return  # closing the dialog calls this again; the first answer counts
+                decision["ok"] = ok
+                if ok:
+                    config.setdefault("remote_allowed", {})[dev_id] = sender
+                    save()
+                ev.set()
+                try:
+                    dlg.destroy()
+                except Exception:
+                    pass
+
+            dlg.protocol("WM_DELETE_WINDOW", lambda: finish_remote(False))
+            brow = tk.Frame(body, bg=CARD)
+            brow.pack(fill="x")
+            brow.columnconfigure(0, weight=1, uniform="rm")
+            brow.columnconfigure(1, weight=1, uniform="rm")
+            W.Btn(brow, "Decline", lambda: finish_remote(False), kind="danger", height=34, size=9, radius=17).grid(row=0, column=0, sticky="ew", padx=(0, S(4)))
+            W.Btn(brow, "Allow", lambda: finish_remote(True), kind="grad", height=34, size=9, radius=17).grid(row=0, column=1, sticky="ew", padx=(S(4), 0))
+            dlg.update_idletasks()
+            dw, dh = max(S(380), dlg.winfo_reqwidth()), dlg.winfo_reqheight()
+            rx = root.winfo_x() + (root.winfo_width() - dw) // 2
+            ry = root.winfo_y() + (root.winfo_height() - dh) // 2
+            dlg.geometry(f"{dw}x{dh}+{max(0, rx)}+{max(0, ry)}")
+        elif kind == "toast":
+            toast(event[1])
+        elif kind == "camera_open":
+            _, feed, sender = event
+            old = state.get("camera")
+            if old and old[0].winfo_exists():
+                old[1].channel.close()
+                old[0].destroy()
+            win, status_line = remote.camera_window(
+                tk, root, feed, sender, S(100) / 100, (BG, FG),
+                lambda parent, text, action, primary: W.Btn(parent, text, action, kind="grad" if primary else "ghost",
+                                                            height=34, size=9, radius=17))
+            state["camera"] = (win, feed, status_line)
+            _apply_dark_titlebar(win)
+        elif kind == "camera_photo":
+            _, path, error = event
+            if path:
+                file_toast(f"Photo saved: {os.path.basename(path)}", path)
+                camera = state.get("camera")
+                if camera and camera[0].winfo_exists():
+                    camera[2].configure(text=f"Saved {os.path.basename(path)}")
+            else:
+                toast(f"Could not save the photo: {error}")
         elif kind == "ask_approve":
             _, dev_id, sender, ip, fname, fsize, ev, decision = event
             show()
@@ -6181,6 +6351,8 @@ def main():
                            font=font(9)).pack(anchor="w", pady=(0, S(12)))
 
             def finish_approval(ok):
+                if ev.is_set():
+                    return  # closing the dialog calls this again; the first answer counts
                 decision["ok"] = ok
                 if ok:
                     batch_approved_ip["ip"] = ip
@@ -6190,11 +6362,11 @@ def main():
                                 d["auto_save"] = True
                         save()
                         saved_sig["v"] = None
+                ev.set()
                 try:
                     dlg.destroy()
                 except Exception:
                     pass
-                ev.set()
 
             dlg.protocol("WM_DELETE_WINDOW", lambda: finish_approval(False))
             brow = tk.Frame(body, bg=CARD)
@@ -6258,6 +6430,7 @@ def main():
             _, dev_id, fname, fip = event
             if dev_id:
                 config.get("peer_keys", {}).pop(dev_id, None)
+                config.get("remote_allowed", {}).pop(dev_id, None)
                 rev = config.setdefault("revoked_ids", [])
                 if dev_id not in rev:
                     rev.append(dev_id)

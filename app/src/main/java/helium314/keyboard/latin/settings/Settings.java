@@ -225,7 +225,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     private static boolean reloadOnChanged(String key) {
         // Cross Clipboard data written while typing and copying; reloading all settings for it made the keyboard lag
         if (key.startsWith("cross_sync_") || key.startsWith("cross_clip_") || key.startsWith("cross_resume_")
-                || key.equals("cross_snippets") || key.equals("cross_hidden_snippets") || key.equals("cross_default_device"))
+                || key.equals("cross_snippets") || key.equals("cross_shortcuts") || key.equals("cross_hidden_snippets") || key.equals("cross_default_device"))
             return false;
         return switch (key) {
             case PREF_LAST_SHOWN_EMOJI_CATEGORY_PAGE_ID, PREF_LAST_SHOWN_EMOJI_CATEGORY_ID, PREF_RECENT_EMOJIS,

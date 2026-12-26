@@ -53,7 +53,7 @@ public final class SyncCore {
     private static final long MAX_AGE_MS = 15 * 60 * 1000;
     private static final long PEER_TTL_MS = 60 * 1000;
     private static final byte HELLO = 1, CLIP = 2, PAIR_REQ = 3, PAIR_OK = 4, IMAGE = 5, FILE = 6, QUEUE = 7, CANCEL = 8, FILE_RESUME = 9;
-    private static final byte SPAKE_A = 10, SPAKE_B = 11, SPAKE_FIN = 12, SPAKE_OK = 13, FORGET = 14, CLIP_SYNC = 15, BYE = 16;
+    private static final byte SPAKE_A = 10, SPAKE_B = 11, SPAKE_FIN = 12, SPAKE_OK = 13, FORGET = 14, CLIP_SYNC = 15, BYE = 16, SESSION = 17;
     private static final int CHUNK = 1024 * 1024;
     static final int PIN_ITERATIONS = 300_000;
     private static final int MAX_CONNECTIONS = 24, MAX_CONNECTIONS_PER_IP = 6;
@@ -1493,6 +1493,93 @@ public final class SyncCore {
         } finally {
             if (tx != null) activeSends.remove(tx);
         }
+    }
+
+    /**
+     * A live, two way channel to one device (remote control, camera). It starts with a normal sealed header
+     * packet; after that both sides send records (u32 length + AES-GCM) with their own key per direction.
+     */
+    public static final class Session implements java.io.Closeable {
+        private final Socket socket;
+        private final DataInputStream in;
+        private final DataOutputStream out;
+        private final SecretKeySpec sendKey, receiveKey;
+        private long sendCounter, receiveCounter;
+
+        private Session(Socket socket, byte[] c2s, byte[] s2c) throws IOException {
+            this.socket = socket;
+            in = new DataInputStream(new java.io.BufferedInputStream(socket.getInputStream()));
+            out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), 1 << 16));
+            sendKey = new SecretKeySpec(c2s, "AES");
+            receiveKey = new SecretKeySpec(s2c, "AES");
+        }
+
+        public synchronized void send(byte type, byte[] body) throws IOException {
+            try {
+                byte[] plain = new byte[body.length + 1];
+                plain[0] = type;
+                System.arraycopy(body, 0, plain, 1, body.length);
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.ENCRYPT_MODE, sendKey, new GCMParameterSpec(128, chunkNonce(sendCounter++)));
+                byte[] sealed = cipher.doFinal(plain);
+                out.writeInt(sealed.length);
+                out.write(sealed);
+                out.flush();
+            } catch (GeneralSecurityException e) {
+                throw new IOException(e);
+            }
+        }
+
+        /** The next record: first byte is the type. Blocks; call from one thread only. */
+        public byte[] receive() throws IOException {
+            try {
+                int length = in.readInt();
+                if (length <= 16 || length > MAX_PACKET) throw new IOException("bad record");
+                byte[] sealed = readGrowing(in, length);
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.DECRYPT_MODE, receiveKey, new GCMParameterSpec(128, chunkNonce(receiveCounter++)));
+                return cipher.doFinal(sealed, 0, length);
+            } catch (GeneralSecurityException e) {
+                throw new IOException(e);
+            }
+        }
+
+        @Override
+        public void close() {
+            try { socket.close(); } catch (IOException ignored) { }
+        }
+    }
+
+    /** Opens a live channel of the given kind ("input" or "camera"). Call off the main thread. */
+    public Session openSession(String ip, String kind) throws IOException {
+        int targetPort = port;
+        for (Peer p : peerList()) if (p.ip.equals(ip)) targetPort = p.port;
+        Socket socket = new Socket();
+        try {
+            socket.setTcpNoDelay(true);
+            socket.connect(new InetSocketAddress(ip, targetPort), 4000);
+            socket.setSoTimeout(90000);
+            String msgId = randomId();
+            byte[] base = keyForIp(ip);
+            byte[] header = seal(base, SESSION, msgId, deviceId, deviceName, port, kind, new byte[0]);
+            DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+            out.writeInt(header.length);
+            out.write(header);
+            out.flush();
+            return new Session(socket, sessionKey(base, "c2s", msgId), sessionKey(base, "s2c", msgId));
+        } catch (GeneralSecurityException e) {
+            socket.close();
+            throw new IOException(e);
+        } catch (IOException e) {
+            socket.close();
+            throw e;
+        }
+    }
+
+    private static byte[] sessionKey(byte[] base, String direction, String msgId) throws GeneralSecurityException {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(base, "HmacSHA256"));
+        return mac.doFinal(("crossclip-session-" + direction + msgId).getBytes(StandardCharsets.UTF_8));
     }
 
     private void udpLoop() {

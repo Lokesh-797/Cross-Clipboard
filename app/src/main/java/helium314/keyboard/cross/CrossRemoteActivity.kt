@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package helium314.keyboard.cross
 
+import android.app.AlertDialog
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
@@ -11,15 +13,15 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
-import android.widget.Toast
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.PopupMenu
 import helium314.keyboard.latin.R
 
-/** Remote tab (3rd): frontend layout with Tools (Keyboard, Touchpad, Camera share) and Shortcuts (Add). */
+/** Remote tab (3rd): tools that control the PC (Keyboard, Touchpad, Camera share) and the saved shortcuts. */
 class CrossRemoteActivity : CrossScreen() {
     override val heading = "Remote"
     override val tab get() = 2
-
-    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
     override fun tabHeader(): View = LinearLayout(this).apply {
         gravity = Gravity.CENTER
@@ -60,6 +62,50 @@ class CrossRemoteActivity : CrossScreen() {
         })
     }
 
+    override fun onResume() {
+        super.onResume()
+        rebuild() // a shortcut may have been added or changed
+    }
+
+    private fun openEditor(id: String?) =
+        startActivity(Intent(this, CrossShortcutEditorActivity::class.java).putExtra("id", id))
+
+    private fun shortcutTile(shortcut: CrossShortcut): View = FrameLayout(this).apply {
+        val tile = toolTile(shortcut.name, R.drawable.ic_cross_remote) {
+            startActivity(Intent(context, CrossShortcutActivity::class.java).putExtra("id", shortcut.id))
+        } as LinearLayout
+        shortcut.controls.firstNotNullOfOrNull { it.bitmap() }?.let { picture ->
+            val image = tile.getChildAt(0) as ImageView
+            image.imageTintList = null
+            image.setImageBitmap(picture)
+        }
+        addView(tile, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        addView(label("⋮", 20f, Color.WHITE).apply {
+            setPadding(dp(10), dp(2), dp(8), dp(8))
+            setOnClickListener { anchor ->
+                PopupMenu(context, anchor).apply {
+                    menu.add("Edit")
+                    menu.add("Delete")
+                    setOnMenuItemClickListener { item ->
+                        if (item.title == "Edit") openEditor(shortcut.id) else confirmDelete(shortcut)
+                        true
+                    }
+                }.show()
+            }
+        }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END))
+    }
+
+    private fun confirmDelete(shortcut: CrossShortcut) {
+        AlertDialog.Builder(this)
+            .setMessage("Delete \"${shortcut.name}\"?")
+            .setPositiveButton("Delete") { _, _ ->
+                CrossShortcutStore.delete(this, shortcut.id)
+                rebuild()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     override fun content() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -80,13 +126,13 @@ class CrossRemoteActivity : CrossScreen() {
             setPadding(0, dp(8), 0, dp(16))
         }
         val tools = listOf(
-            Triple("Keyboard", R.drawable.ic_cross_keyboard, "Keyboard"),
-            Triple("Touchpad", R.drawable.ic_cross_touchpad, "Touchpad"),
-            Triple("Camera share", R.drawable.ic_cross_camera, "Camera share")
+            Triple("Keyboard", R.drawable.ic_cross_keyboard, CrossRemoteKeyboardActivity::class.java),
+            Triple("Touchpad", R.drawable.ic_cross_touchpad, CrossTouchpadActivity::class.java),
+            Triple("Camera share", R.drawable.ic_cross_camera, CrossCameraShareActivity::class.java)
         )
-        tools.forEach { (title, iconRes, toastName) ->
+        tools.forEach { (title, iconRes, target) ->
             toolsRow.addView(
-                toolTile(title, iconRes) { toast("$toastName — coming soon") },
+                toolTile(title, iconRes) { startActivity(Intent(this, target)) },
                 LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
             )
         }
@@ -95,19 +141,15 @@ class CrossRemoteActivity : CrossScreen() {
         // Shortcuts section
         panel.addView(sectionBar("Shortcuts"), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-        val shortcutsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.TOP
-            setPadding(0, dp(8), 0, dp(8))
+        // saved shortcuts, then Add; three to a row
+        val tiles = CrossShortcutStore.load(this).map { shortcutTile(it) } +
+            toolTile("Add", R.drawable.ic_cross_add, iconSize = 42) { openEditor(null) }
+        tiles.chunked(3).forEach { row ->
+            val line = LinearLayout(this).apply { setPadding(0, dp(8), 0, 0) }
+            row.forEach { line.addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
+            repeat(3 - row.size) { line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+            panel.addView(line, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
-        shortcutsRow.addView(
-            toolTile("Add", R.drawable.ic_cross_add, iconSize = 42) { toast("Add shortcut — coming soon") },
-            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
-        )
-        // Spacers keep the Add button aligned to the first column, matching the reference layout.
-        shortcutsRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        shortcutsRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        panel.addView(shortcutsRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         list.addView(panel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1f).apply {
             topMargin = dp(4)

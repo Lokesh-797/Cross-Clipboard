@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package helium314.keyboard.cross
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import kotlin.math.abs
+
+/** Touchpad with a scroll bar on the right and left / middle / right buttons below. */
+@SuppressLint("ViewConstructor")
+class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private val pad = RectF()
+    private val strip = RectF()
+    private val buttons = listOf("l" to RectF(), "m" to RectF(), "r" to RectF())
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 1.2f * density; color = 0xFF27AAF0.toInt()
+    }
+
+    private class Touch(var x: Float, var y: Float, val button: String?, val scroll: Boolean)
+
+    private val touches = HashMap<Int, Touch>()
+    private var restX = 0f
+    private var restY = 0f
+    private var wheel = 0f
+    private var sideWheel = 0f
+    private var travelled = 0f
+    private var mostFingers = 0
+    private var started = 0L
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        val gap = 3f * density
+        val buttonHeight = minOf(72f * density, h * 0.2f)
+        val stripWidth = minOf(52f * density, w * 0.14f)
+        val bottom = h - buttonHeight
+        pad.set(gap, gap, w - stripWidth - gap, bottom - gap)
+        strip.set(w - stripWidth, gap, w - gap, bottom - gap)
+        val unit = w / 6.2f
+        buttons[0].second.set(gap, bottom, unit * 2.55f, h - gap)
+        buttons[1].second.set(unit * 2.55f + gap, bottom, unit * 3.65f, h - gap)
+        buttons[2].second.set(unit * 3.65f + gap, bottom, w - gap, h - gap)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val radius = 14f * density
+        fill.color = 0xFF020B14.toInt()
+        canvas.drawRoundRect(pad, radius, radius, fill)
+        canvas.drawRoundRect(pad, radius, radius, border)
+        canvas.drawRoundRect(strip, strip.width() / 2, strip.width() / 2, border)
+        fill.color = 0xFF14B4F0.toInt()
+        val inset = strip.height() * 0.08f
+        canvas.drawRoundRect(strip.centerX() - 3 * density, strip.top + inset, strip.centerX() + 3 * density,
+            strip.bottom - inset, 3 * density, 3 * density, fill)
+        buttons.forEach { (name, box) ->
+            fill.color = if (touches.values.any { it.button == name }) 0xFF14507A.toInt() else 0xFF03131C.toInt()
+            canvas.drawRoundRect(box, radius, radius, fill)
+            canvas.drawRoundRect(box, radius, radius, border)
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        parent?.requestDisallowInterceptTouchEvent(true)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> down(event, event.actionIndex)
+            MotionEvent.ACTION_MOVE -> move(event)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> up(event.getPointerId(event.actionIndex), event.eventTime)
+            MotionEvent.ACTION_CANCEL -> release()
+        }
+        return true
+    }
+
+    private fun padFingers() = touches.values.count { it.button == null && !it.scroll }
+
+    private fun down(event: MotionEvent, index: Int) {
+        val x = event.getX(index)
+        val y = event.getY(index)
+        val button = buttons.firstOrNull { it.second.contains(x, y) }?.first
+        val scroll = button == null && x >= strip.left
+        if (button == null && !scroll && padFingers() == 0) {
+            started = event.eventTime
+            travelled = 0f
+            mostFingers = 0
+        }
+        touches[event.getPointerId(index)] = Touch(x, y, button, scroll)
+        mostFingers = maxOf(mostFingers, padFingers())
+        if (button != null) {
+            send("bd $button")
+            invalidate()
+        }
+    }
+
+    private fun move(event: MotionEvent) {
+        val fingers = padFingers()
+        for (i in 0 until event.pointerCount) {
+            val touch = touches[event.getPointerId(i)] ?: continue
+            val dx = event.getX(i) - touch.x
+            val dy = event.getY(i) - touch.y
+            touch.x += dx
+            touch.y += dy
+            if (touch.button != null) continue
+            if (touch.scroll) {
+                wheel -= dy / density * 4
+                continue
+            }
+            travelled += abs(dx) + abs(dy)
+            if (fingers >= 2) {
+                wheel -= dy / density * 3 / fingers
+                sideWheel += dx / density * 3 / fingers
+            } else if (mostFingers < 2) {
+                // faster finger, faster pointer
+                val speed = 1f + minOf(1.5f, (abs(dx) + abs(dy)) / density / 12f)
+                restX += dx / density * speed * 1.4f
+                restY += dy / density * speed * 1.4f
+            }
+        }
+        val moveX = restX.toInt()
+        val moveY = restY.toInt()
+        if (moveX != 0 || moveY != 0) {
+            restX -= moveX
+            restY -= moveY
+            send("mm $moveX $moveY")
+        }
+        if (abs(wheel) >= 30) {
+            send("wh ${wheel.toInt()}")
+            wheel = 0f
+        }
+        if (abs(sideWheel) >= 30) {
+            send("hw ${sideWheel.toInt()}")
+            sideWheel = 0f
+        }
+    }
+
+    private fun up(pointer: Int, time: Long) {
+        val touch = touches.remove(pointer) ?: return
+        if (touch.button != null) {
+            send("bu ${touch.button}")
+            invalidate()
+        } else if (!touch.scroll && padFingers() == 0 && time - started < 250 && travelled < slop * 2) {
+            val button = if (mostFingers >= 2) "r" else "l"
+            send("bd $button")
+            send("bu $button")
+        }
+    }
+
+    /** Lets go of held buttons, e.g. when the screen closes. */
+    fun release() {
+        touches.values.mapNotNull { it.button }.forEach { send("bu $it") }
+        touches.clear()
+        invalidate()
+    }
+}

@@ -585,6 +585,20 @@ object CrossSync {
     fun onlineIps(): Set<String> = core?.peerList()?.map { it.ip }?.toSet() ?: emptySet()
     val running get() = core != null
 
+    fun syncOn(context: Context) = context.prefs().getBoolean(PREF_ENABLED, false)
+
+    /**
+     * A live session to the PC (default device first) for the remote screens, with the device name.
+     * Null while no device is online. Call off the main thread.
+     */
+    fun openRemote(context: Context, kind: String): Pair<SyncCore.Session, String>? {
+        val current = core ?: return null
+        val online = current.peerList()
+        val preferred = defaultDeviceId(context)
+        val peer = online.firstOrNull { it.id == preferred } ?: online.firstOrNull() ?: return null
+        return current.openSession(peer.ip, kind) to peer.name
+    }
+
     private fun ksSecretKey(): javax.crypto.SecretKey? {
         if (Build.VERSION.SDK_INT < 23) return null
         return try {

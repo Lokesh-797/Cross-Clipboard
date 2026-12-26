@@ -1,0 +1,258 @@
+"""Remote control and camera share: what the PC does with a live session opened by the phone."""
+import io
+import os
+import struct
+import threading
+import time
+
+R_COMMAND, R_FRAME, R_PHOTO, R_PING = 1, 2, 3, 4
+
+BUTTON_FLAGS = {"l": (0x0002, 0x0004), "r": (0x0008, 0x0010), "m": (0x0020, 0x0040)}  # down, up
+# keys Windows expects with the "extended" flag (arrows, navigation block, right side modifiers, media)
+EXTENDED_KEYS = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2C, 0x2D, 0x2E, 0x5B, 0x5C, 0x5D,
+                 0xA3, 0xA5, 0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3}
+
+
+class _Windows:
+    """SendInput through ctypes."""
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+        ulong_ptr = ctypes.c_size_t
+
+        class MOUSEINPUT(ctypes.Structure):
+            _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG), ("mouseData", wintypes.DWORD),
+                        ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD), ("dwExtraInfo", ulong_ptr)]
+
+        class KEYBDINPUT(ctypes.Structure):
+            _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD), ("dwFlags", wintypes.DWORD),
+                        ("time", wintypes.DWORD), ("dwExtraInfo", ulong_ptr)]
+
+        class _UNION(ctypes.Union):
+            _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT)]
+
+        class INPUT(ctypes.Structure):
+            _fields_ = [("type", wintypes.DWORD), ("u", _UNION)]
+
+        self.ctypes, self.INPUT, self.MOUSEINPUT, self.KEYBDINPUT = ctypes, INPUT, MOUSEINPUT, KEYBDINPUT
+        self.user32 = ctypes.windll.user32
+
+    def _send(self, item):
+        self.user32.SendInput(1, self.ctypes.byref(item), self.ctypes.sizeof(item))
+
+    def key(self, vk, down):
+        item = self.INPUT(type=1)
+        flags = (0 if down else 0x0002) | (0x0001 if vk in EXTENDED_KEYS else 0)
+        item.u.ki = self.KEYBDINPUT(vk, self.user32.MapVirtualKeyW(vk, 0), flags, 0, 0)
+        self._send(item)
+
+    def char(self, code):
+        for up in (0, 0x0002):
+            item = self.INPUT(type=1)
+            item.u.ki = self.KEYBDINPUT(0, code, 0x0004 | up, 0, 0)  # KEYEVENTF_UNICODE
+            self._send(item)
+
+    def mouse(self, flags, dx=0, dy=0, data=0):
+        item = self.INPUT(type=0)
+        item.u.mi = self.MOUSEINPUT(dx, dy, data & 0xFFFFFFFF, flags, 0, 0)
+        self._send(item)
+
+    def open(self, target):
+        os.startfile(target)
+
+
+class _Recorder:
+    """Used where there is no SendInput (tests on other systems)."""
+
+    def __init__(self):
+        self.log = []
+
+    def key(self, vk, down):
+        self.log.append(("key", vk, down))
+
+    def char(self, code):
+        self.log.append(("char", code))
+
+    def mouse(self, flags, dx=0, dy=0, data=0):
+        self.log.append(("mouse", flags, dx, dy, data))
+
+    def open(self, target):
+        self.log.append(("open", target))
+
+
+class Injector:
+    """Runs the phone's input commands and remembers what is held, so nothing stays stuck."""
+
+    def __init__(self, backend=None):
+        self.backend = backend or (_Windows() if os.name == "nt" else _Recorder())
+        self.keys, self.buttons = set(), set()
+
+    def run(self, line):
+        op, _, arg = line.partition(" ")
+        try:
+            if op in ("kd", "ku"):
+                vk = int(arg)
+                if not 0 < vk < 256:
+                    return
+                (self.keys.add if op == "kd" else self.keys.discard)(vk)
+                self.backend.key(vk, op == "kd")
+            elif op == "mm":
+                dx, dy = (max(-3000, min(3000, int(v))) for v in arg.split())
+                self.backend.mouse(0x0001, dx, dy)
+            elif op in ("bd", "bu") and arg in BUTTON_FLAGS:
+                (self.buttons.add if op == "bd" else self.buttons.discard)(arg)
+                self.backend.mouse(BUTTON_FLAGS[arg][0 if op == "bd" else 1])
+            elif op in ("wh", "hw"):
+                self.backend.mouse(0x0800 if op == "wh" else 0x1000, data=max(-1200, min(1200, int(arg))))
+            elif op == "t":
+                for unit in struct.iter_unpack("<H", arg[:2000].encode("utf-16-le")):
+                    self.backend.char(unit[0])
+            elif op == "nl":
+                self.backend.key(0x0D, True)
+                self.backend.key(0x0D, False)
+            elif op == "open" and arg.strip():
+                self.backend.open(arg.strip())
+        except (ValueError, OSError):
+            pass
+
+    def release_all(self):
+        for vk in list(self.keys):
+            self.run(f"ku {vk}")
+        for button in list(self.buttons):
+            self.run(f"bu {button}")
+
+
+def serve_input(channel):
+    """Handles one remote control session until the phone leaves."""
+    injector = Injector()
+    try:
+        while True:
+            kind, body = channel.receive()
+            if kind == R_COMMAND:
+                injector.run(body.decode("utf-8", "replace"))
+    except OSError:
+        pass
+    finally:
+        injector.release_all()
+
+
+class CameraFeed:
+    """Receives the camera session on a network thread; the window picks up the newest frame."""
+
+    def __init__(self, channel, folder, on_saved):
+        self.channel, self.folder, self.on_saved = channel, folder, on_saved
+        self.frame = None  # (rotation, jpeg)
+        self.lock = threading.Lock()
+        self.alive = True
+
+    def run(self):
+        try:
+            while True:
+                kind, body = self.channel.receive()
+                if kind == R_FRAME and len(body) > 2:
+                    with self.lock:
+                        self.frame = (struct.unpack(">H", body[:2])[0], body[2:])
+                elif kind == R_PHOTO and body:
+                    self._save(body)
+        except OSError:
+            pass
+        finally:
+            self.alive = False
+
+    def _save(self, data):
+        try:
+            os.makedirs(self.folder(), exist_ok=True)
+            stem = os.path.join(self.folder(), time.strftime("Camera_%Y%m%d_%H%M%S"))
+            path, n = stem + ".jpg", 1
+            while os.path.exists(path):
+                n += 1
+                path = f"{stem}_{n}.jpg"
+            with open(path, "wb") as f:
+                f.write(data)
+        except OSError as e:
+            self.on_saved(None, str(e))
+            return
+        self.on_saved(path, "")
+        try:
+            self.channel.command("saved " + os.path.basename(path))
+        except OSError:
+            pass
+
+    def take_frame(self):
+        with self.lock:
+            frame, self.frame = self.frame, None
+        return frame
+
+    def control(self, name):
+        def send():
+            try:
+                self.channel.command(name)
+            except OSError:
+                pass
+        threading.Thread(target=send, daemon=True).start()
+
+
+def decode_frame(frame, width, height):
+    """The frame as an upright PIL image that fits into width x height."""
+    from PIL import Image
+    rotation, jpeg = frame
+    image = Image.open(io.BytesIO(jpeg))
+    if image.width > 4096 or image.height > 4096:
+        raise ValueError("frame too large")
+    if rotation in (90, 180, 270):
+        image = image.rotate(-rotation, expand=True)
+    scale = min(width / image.width, height / image.height)
+    return image.convert("RGB").resize((max(1, int(image.width * scale)), max(1, int(image.height * scale))))
+
+
+def camera_window(tk, root, feed, name, scale, colors, make_button):
+    """A window with the live picture of the phone's camera and its controls."""
+    from PIL import ImageTk
+    bg, fg = colors
+    win = tk.Toplevel(root)
+    win.title(f"Camera - {name}")
+    win.configure(bg=bg)
+    win.geometry(f"{int(560 * scale)}x{int(720 * scale)}")
+    win.minsize(int(420 * scale), int(360 * scale))
+    bar = tk.Frame(win, bg=bg)
+    bar.pack(side="bottom", fill="x", padx=int(8 * scale), pady=int(8 * scale))
+    status = tk.Label(win, text="Waiting for the camera...", bg=bg, fg=fg)
+    status.pack(side="bottom", fill="x")
+    view = tk.Label(win, bg="black")
+    view.pack(fill="both", expand=True)
+    controls = [("Zoom -", "zoom-"), ("Zoom +", "zoom+"), ("Flash", "flash"), ("Switch camera", "switch"),
+                ("Capture", "capture")]
+    for column, (text, command) in enumerate(controls):
+        bar.columnconfigure(column, weight=1, uniform="cam")
+        button = make_button(bar, text, lambda c=command: feed.control(c), command == "capture")
+        button.grid(row=0, column=column, sticky="ew", padx=int(2 * scale))
+    shown = {"photo": None}
+
+    def close():
+        feed.channel.close()
+        if win.winfo_exists():
+            win.destroy()
+
+    def tick():
+        if not win.winfo_exists():
+            return
+        if not feed.alive:
+            close()
+            return
+        frame = feed.take_frame()
+        if frame:
+            try:
+                image = decode_frame(frame, max(64, view.winfo_width()), max(64, view.winfo_height()))
+                shown["photo"] = ImageTk.PhotoImage(image)
+                view.configure(image=shown["photo"])
+                if status.cget("text").startswith("Waiting"):
+                    status.configure(text="Live")
+            except Exception:
+                pass
+        win.after(30, tick)
+
+    win.protocol("WM_DELETE_WINDOW", close)
+    win.lift()
+    tick()
+    return win, status
