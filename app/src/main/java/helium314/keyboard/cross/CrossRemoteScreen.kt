@@ -21,6 +21,9 @@ abstract class CrossRemoteScreen : Activity() {
 
     protected fun dp(v: Int) = (v * resources.displayMetrics.density).roundToInt()
 
+    /** Name shown in the PC notification, null for none. */
+    protected open val toolName: String? get() = null
+
     /** The controls below the status line. */
     abstract fun body(): View
 
@@ -32,7 +35,7 @@ abstract class CrossRemoteScreen : Activity() {
         link = CrossRemoteLink(this, "input", { text, connected ->
             status.text = text
             status.setTextColor(if (connected) 0xFF3CE08E.toInt() else 0xFFF6BD41.toInt())
-        })
+        }, tool = toolName)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true

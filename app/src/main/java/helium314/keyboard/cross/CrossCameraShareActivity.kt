@@ -54,7 +54,7 @@ class CrossCameraShareActivity : Activity(), SurfaceHolder.Callback {
             connected = ok
             status.text = text
             status.setTextColor(if (ok) 0xFF3CE08E.toInt() else 0xFFF6BD41.toInt())
-        }, ::onCommand)
+        }, ::onCommand, "Camera share")
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         preview = SurfaceView(this)
         root.addView(preview, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))

@@ -165,6 +165,8 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
         private var knobX = 0f
         private var knobY = 0f
         private var last = 0f
+        private var level = 0.5f // where the volume knob was left; the PC's real level is not known here
+        private var muting = false
         private val joystickMouse = object : Runnable {
             override fun run() {
                 if (!pressedNow) return
@@ -194,6 +196,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             timer.removeCallbacksAndMessages(null)
             pressedNow = false
             latched = false
+            muting = false
             knobX = 0f
             knobY = 0f
             liftAll()
@@ -205,7 +208,9 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
         override fun onDraw(canvas: Canvas) {
             val box = RectF(2 * density, 2 * density, width - 2 * density, height - 2 * density)
             val radius = 14 * density
-            fill.color = if (pressedNow || latched) 0xFF14507A.toInt() else 0xFF03131C.toInt()
+            // controls with several keys light up only the pressed part, not the whole box
+            val whole = control.type == "button" && (pressedNow || latched)
+            fill.color = if (whole) PRESSED else 0xFF03131C.toInt()
             when (control.type) {
                 "joystick", "dpad" -> {
                     val r = minOf(box.width(), box.height()) / 2
@@ -215,6 +220,12 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                         fill.color = 0xFF27AAF0.toInt()
                         canvas.drawCircle(box.centerX() + knobX * r * 0.55f, box.centerY() + knobY * r * 0.55f, r * 0.36f, fill)
                     } else {
+                        val codes = directionCodes()
+                        listOf(-1f to 0f, 1f to 0f, 0f to -1f, 0f to 1f).forEachIndexed { i, (dx, dy) ->
+                            if ("kd ${codes[i]}" !in down) return@forEachIndexed
+                            fill.color = PRESSED
+                            canvas.drawCircle(box.centerX() + dx * r * 0.62f, box.centerY() + dy * r * 0.62f, r * 0.3f, fill)
+                        }
                         text.textSize = r * 0.34f
                         val mid = box.centerY() + text.textSize * 0.36f
                         canvas.drawText("▲", box.centerX(), mid - r * 0.62f, text)
@@ -235,18 +246,72 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                             else canvas.drawRoundRect(box.left + box.width() * 0.1f, box.centerY() - t,
                                 box.right - box.width() * 0.1f, box.centerY() + t, t, t, fill)
                         }
-                        "volume" -> {
-                            val labels = if (vertical()) listOf("Vol +", "Mute", "Vol −") else listOf("Vol −", "Mute", "Vol +")
-                            text.textSize = minOf(14 * density, minOf(box.width(), box.height()) * 0.3f)
-                            labels.forEachIndexed { i, label ->
-                                val x = if (vertical()) box.centerX() else box.left + box.width() * (i + 0.5f) / 3
-                                val y = if (vertical()) box.top + box.height() * (i + 0.5f) / 3 else box.centerY()
-                                canvas.drawText(label, x, y + text.textSize * 0.36f, text)
-                            }
-                        }
+                        "volume" -> drawVolume(canvas, box)
                         else -> drawButton(canvas, box)
                     }
                 }
+            }
+        }
+
+        /** The mute key sits at the bottom (tall control) or the right end (wide control). */
+        private fun muteBox(box: RectF) = if (vertical()) RectF(box.left, box.bottom - box.height() * 0.25f, box.right, box.bottom)
+            else RectF(box.right - box.width() * 0.25f, box.top, box.right, box.bottom)
+
+        /** Start and end of the volume track, quietest first. */
+        private fun track(box: RectF): Pair<Float, Float> {
+            val mute = muteBox(box)
+            val pad = 14 * density
+            return if (vertical()) mute.top - pad to box.top + pad else box.left + pad to mute.left - pad
+        }
+
+        private fun drawVolume(canvas: Canvas, box: RectF) {
+            val mute = muteBox(box)
+            if (muting) {
+                fill.color = PRESSED
+                canvas.drawRoundRect(mute, 14 * density, 14 * density, fill)
+            }
+            canvas.drawRoundRect(mute, 14 * density, 14 * density, border)
+            text.textSize = minOf(14 * density, minOf(mute.width(), mute.height()) * 0.3f)
+            canvas.drawText("Mute", mute.centerX(), mute.centerY() + text.textSize * 0.36f, text)
+            val (from, to) = track(box)
+            val at = from + (to - from) * level
+            val t = 3 * density
+            val knob = minOf(12 * density, minOf(box.width(), box.height()) * 0.3f)
+            fill.color = 0xFF27506A.toInt()
+            if (vertical()) canvas.drawRoundRect(box.centerX() - t, to, box.centerX() + t, from, t, t, fill)
+            else canvas.drawRoundRect(from, box.centerY() - t, to, box.centerY() + t, t, t, fill)
+            fill.color = 0xFF14B4F0.toInt()
+            if (vertical()) {
+                canvas.drawRoundRect(box.centerX() - t, at, box.centerX() + t, from, t, t, fill)
+                canvas.drawCircle(box.centerX(), at, knob, fill)
+            } else {
+                canvas.drawRoundRect(from, box.centerY() - t, at, box.centerY() + t, t, t, fill)
+                canvas.drawCircle(at, box.centerY(), knob, fill)
+            }
+        }
+
+        /** Dragging sends one volume key for every 2 percent of the track (one Windows volume step). */
+        private fun volume(event: MotionEvent) {
+            val box = RectF(2 * density, 2 * density, width - 2 * density, height - 2 * density)
+            val action = event.actionMasked
+            val (from, to) = track(box)
+            val at = (((if (vertical()) event.y else event.x) - from) / (to - from))
+            if (action == MotionEvent.ACTION_DOWN) {
+                muting = muteBox(box).contains(event.x, event.y)
+                last = at
+                if (muting) tap("kd 173")
+                return
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                muting = false
+                return
+            }
+            if (muting) return
+            while (abs(at - last) >= 0.02f) {
+                val up = at > last
+                last += if (up) 0.02f else -0.02f
+                level = (level + if (up) 0.02f else -0.02f).coerceIn(0f, 1f)
+                tap("kd ${if (up) 175 else 174}")
             }
         }
 
@@ -283,11 +348,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                 "dpad" -> direction(event, finished, keysOnly = true)
                 "joystick" -> direction(event, finished, keysOnly = false)
                 "slider" -> slide(event)
-                "volume" -> if (action == MotionEvent.ACTION_DOWN) {
-                    val part = if (vertical()) 2 - (event.y * 3 / height).toInt().coerceIn(0, 2)
-                        else (event.x * 3 / width).toInt().coerceIn(0, 2)
-                    tap("kd ${intArrayOf(174, 173, 175)[part]}")
-                }
+                "volume" -> volume(event)
                 else -> button(action)
             }
             if (finished) pressedNow = false
@@ -315,10 +376,13 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                 knobX = x
                 knobY = y
             }
-            val codes = if (control.mode == "wasd") intArrayOf(65, 68, 87, 83) else intArrayOf(37, 39, 38, 40)
+            val codes = directionCodes()
             val wanted = booleanArrayOf(x < -0.35f, x > 0.35f, y < -0.35f, y > 0.35f)
             for (i in 0..3) if (wanted[i]) press("kd ${codes[i]}") else lift("kd ${codes[i]}")
         }
+
+        /** Left, right, up, down. */
+        private fun directionCodes() = if (control.mode == "wasd") intArrayOf(65, 68, 87, 83) else intArrayOf(37, 39, 38, 40)
 
         private fun slide(event: MotionEvent) {
             val at = if (vertical()) -event.y else event.x
@@ -379,7 +443,10 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                 delay += 40
             }
             if (!control.useScript) {
-                control.keys.forEach { stroke(it) }
+                control.keys.forEach {
+                    val wait = CrossControl.waitOf(it)
+                    if (wait != null) delay += wait else stroke(it)
+                }
                 return
             }
             var typedBefore = false
@@ -409,5 +476,9 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                 }
             }
         }
+    }
+
+    private companion object {
+        const val PRESSED = 0xFF14507A.toInt()
     }
 }

@@ -3950,11 +3950,14 @@ def main():
                     channel.command("denied")
                     return
             channel.command("ok")
+
+            def notify(tool):  # the phone asks for this only when its setting is on
+                events.put(("remote_notice", f"{name} opened {tool}"))
+
             if kind == "input":
-                events.put(("toast", f"{name} is controlling this PC"))
-                remote.serve_input(channel)
+                remote.serve_input(channel, notify)
             else:
-                feed = remote.CameraFeed(channel, save_folder, lambda path, error: events.put(("camera_photo", path, error)))
+                feed = remote.CameraFeed(channel, save_folder, lambda path, error: events.put(("camera_photo", path, error)), notify)
                 events.put(("camera_open", feed, name))
                 feed.run()
         except OSError:
@@ -6281,6 +6284,7 @@ def main():
         elif kind == "ask_remote":
             _, dev_id, sender, ev, decision = event
             show()
+            remote.bring_to_front(root)
             dlg = make_modal(root)
             body = tk.Frame(dlg, bg=CARD, padx=S(18), pady=S(16))
             body.pack(fill="both", expand=True, padx=1, pady=1)
@@ -6314,8 +6318,13 @@ def main():
             rx = root.winfo_x() + (root.winfo_width() - dw) // 2
             ry = root.winfo_y() + (root.winfo_height() - dh) // 2
             dlg.geometry(f"{dw}x{dh}+{max(0, rx)}+{max(0, ry)}")
-        elif kind == "toast":
-            toast(event[1])
+        elif kind == "remote_notice":
+            status.set(event[1])
+            if tray["icon"]:
+                try:
+                    tray["icon"].notify(event[1], "Cross Clipboard")
+                except Exception:
+                    pass
         elif kind == "camera_open":
             _, feed, sender = event
             old = state.get("camera")

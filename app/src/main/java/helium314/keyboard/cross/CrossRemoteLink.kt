@@ -4,6 +4,7 @@ package helium314.keyboard.cross
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import helium314.keyboard.latin.utils.prefs
 import java.io.IOException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -17,8 +18,12 @@ class CrossRemoteLink(
     context: Context,
     private val kind: String,
     private val onState: (String, Boolean) -> Unit,
-    private val onCommand: (String) -> Unit = {}
+    private val onCommand: (String) -> Unit = {},
+    /** Shown on the PC once when this screen connects, if the setting asks for it. */
+    private val tool: String? = null
 ) {
+    private var announced = false
+
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
 
@@ -111,6 +116,9 @@ class CrossRemoteLink(
                     "ok" -> {
                         current.queue.clear() // nothing pressed while waiting must be replayed
                         writer = Thread { write(current) }.apply { start() }
+                        if (!announced && tool != null && app.prefs().getBoolean(PREF_NOTIFY, true))
+                            current.queue.offer(COMMAND to "notify $tool".toByteArray())
+                        announced = true
                         state("Connected to $name", true)
                     }
                     else -> main.post { if (running) onCommand(text) }
@@ -145,10 +153,11 @@ class CrossRemoteLink(
         }
     }
 
-    private companion object {
-        const val COMMAND: Byte = 1
-        const val FRAME: Byte = 2
-        const val PHOTO: Byte = 3
-        const val PING: Byte = 4
+    companion object {
+        const val PREF_NOTIFY = "cross_remote_notify"
+        private const val COMMAND: Byte = 1
+        private const val FRAME: Byte = 2
+        private const val PHOTO: Byte = 3
+        private const val PING: Byte = 4
     }
 }

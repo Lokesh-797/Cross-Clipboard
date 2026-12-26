@@ -224,7 +224,7 @@ public final class Settings implements SharedPreferences.OnSharedPreferenceChang
     // preferences that are not used in SettingsValues and thus should not trigger reload when changed
     private static boolean reloadOnChanged(String key) {
         // Cross Clipboard data written while typing and copying; reloading all settings for it made the keyboard lag
-        if (key.startsWith("cross_sync_") || key.startsWith("cross_clip_") || key.startsWith("cross_resume_")
+        if (key.startsWith("cross_sync_") || key.startsWith("cross_clip_") || key.startsWith("cross_resume_") || key.startsWith("cross_remote_")
                 || key.equals("cross_snippets") || key.equals("cross_shortcuts") || key.equals("cross_hidden_snippets") || key.equals("cross_default_device"))
             return false;
         return switch (key) {

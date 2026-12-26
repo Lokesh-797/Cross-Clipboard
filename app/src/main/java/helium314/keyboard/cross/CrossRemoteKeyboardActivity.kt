@@ -13,10 +13,12 @@ import android.os.Looper
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 
-/** A PC keyboard: several keys can be held at once, and a tapped Ctrl/Shift/Alt/Win waits for the next key. */
+/** A PC keyboard: several keys can be held at once. Ctrl/Shift/Alt/Win: a tap sends the key, a long press holds it. */
 class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     private var keyboard: PcKeyboardView? = null
+    override val toolName get() = "Keyboard"
 
     override fun body(): View = PcKeyboardView(this) { link.command(it) }.also { keyboard = it }
 
@@ -35,8 +37,8 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     @SuppressLint("ViewConstructor")
     private class PcKeyboardView(context: Context, private val send: (String) -> Unit) : View(context) {
         private val rows: List<Row> = listOf(
-            Row(0.7f, listOf(Key("PRT\nSC", 44), Key("INSERT", 45), Key("HOME", 36), Key("PG\nUP", 33),
-                Key("END", 35), Key("PG\nDN", 34))),
+            Row(0.7f, listOf(Key("PRT\nSC", 44), Key("INSERT", 45), Key("HOME", 36), Key("END", 35),
+                Key("PG\nUP", 33), Key("PG\nDN", 34))),
             Row(0.7f, (1..6).map { Key("F$it", 111 + it) }),
             Row(0.7f, (7..12).map { Key("F$it", 111 + it) }),
             Row(1f, listOf(s("ESC", 27), Key("~\n`", 192), Key("_\n-", 189), Key("+\n=", 187), Key("{\n[", 219),
@@ -46,8 +48,9 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             Row(1f, "QWERTYUIOP".map { Key(it.toString(), it.code) }),
             Row(1f, listOf(s("TAB", 9)) + "ASDFGHJKL".map { Key(it.toString(), it.code) }),
             Row(1f, listOf(s("CAPS\nLOCK", 20)) + "ZXCVBNM".map { Key(it.toString(), it.code) } + s("ENTER", 13, 2f)),
-            Row(1f, listOf(s("SHIFT", 16, 2f), Key(":\n;", 186), Key("\"\n'", 222), Key("|\n\\", 220),
-                Key("<\n,", 188), Key(">\n.", 190), Key("?\n/", 191), s("↑", 38), s("SHIFT", 16))),
+            // one Shift, wide enough to keep ↑ right above ↓
+            Row(1f, listOf(s("SHIFT", 16, 3f), Key(":\n;", 186), Key("\"\n'", 222), Key("|\n\\", 220),
+                Key("<\n,", 188), Key(">\n.", 190), s("↑", 38), Key("?\n/", 191))),
             Row(1f, listOf(s("CTRL", 17), s("WIN", 91), s("ALT", 18), s("SPACE", 32, 4f), s("←", 37), s("↓", 40), s("→", 39)))
         )
         private val keys = rows.flatMap { it.keys }
@@ -60,9 +63,10 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             typeface = Typeface.DEFAULT_BOLD
         }
         private val held = HashMap<Int, Key>() // pointer id -> key
-        private val latched = LinkedHashSet<Int>() // modifiers tapped alone, waiting for a key
+        private val latched = LinkedHashSet<Int>() // modifiers held down by a long press, until tapped again
         private val combined = HashSet<Int>() // held modifiers that were used together with another key
         private val unlatching = HashSet<Int>()
+        private val holds = HashMap<Int, Runnable>() // modifier -> waiting long press
         private val repeats = Handler(Looper.getMainLooper())
         private var repeating: Key? = null
         private val repeat = object : Runnable {
@@ -99,6 +103,17 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 border.color = if (key.special) 0xFFF4F01E.toInt() else 0xFF27AAF0.toInt()
                 canvas.drawRoundRect(box, radius, radius, fill)
                 canvas.drawRoundRect(box, radius, radius, border)
+                if (key.vk == CrossRemoteKeys.WIN) {
+                    // the Windows logo: four squares
+                    val half = minOf(box.width(), box.height()) * 0.17f
+                    val space = half * 0.12f
+                    for (sx in intArrayOf(-1, 1)) for (sy in intArrayOf(-1, 1))
+                        canvas.drawRect(box.centerX() + sx * space - if (sx < 0) half else 0f,
+                            box.centerY() + sy * space - if (sy < 0) half else 0f,
+                            box.centerX() + sx * space + if (sx > 0) half else 0f,
+                            box.centerY() + sy * space + if (sy > 0) half else 0f, text)
+                    return@forEach
+                }
                 val lines = key.label.split('\n')
                 var size = minOf(15f * density, box.height() / (lines.size + 1))
                 text.textSize = size
@@ -138,6 +153,15 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 else {
                     combined.remove(key.vk)
                     send("kd ${key.vk}")
+                    val hold = Runnable {
+                        if (key.vk !in combined) {
+                            latched.add(key.vk)
+                            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                            invalidate()
+                        }
+                    }
+                    holds[key.vk] = hold
+                    repeats.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
                 }
                 return
             }
@@ -154,19 +178,16 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             val key = held.remove(pointer) ?: return
             if (key.modifier) {
                 if (held.values.any { it.vk == key.vk }) return
-                if (unlatching.remove(key.vk) || key.vk in combined) {
+                holds.remove(key.vk)?.let { repeats.removeCallbacks(it) }
+                // long pressed keys stay down; a tap (also on an already held key) releases
+                if (unlatching.remove(key.vk) || key.vk !in latched) {
                     latched.remove(key.vk)
                     send("ku ${key.vk}")
-                } else latched.add(key.vk)
+                }
                 return
             }
             if (repeating === key) stopRepeat()
             send("ku ${key.vk}")
-            val physical = held.values.map { it.vk }.toSet()
-            latched.filter { it !in physical }.forEach {
-                send("ku $it")
-                latched.remove(it)
-            }
         }
 
         private fun stopRepeat() {
@@ -176,6 +197,8 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
 
         fun reset() {
             stopRepeat()
+            holds.values.forEach { repeats.removeCallbacks(it) }
+            holds.clear()
             (held.values.map { it.vk } + latched).toSet().forEach { send("ku $it") }
             held.clear()
             latched.clear()

@@ -2,9 +2,18 @@
 
 ## 2026-12-26
 
+### Changed (Remote: keyboard, shortcuts, camera window, notifications)
+Needs the new build on **both** the phone and the PC.
+- **Camera window opens in front (Windows)** ([windows/remote.py](windows/remote.py), [windows/crossclip.py](windows/crossclip.py)): the camera feed and the Allow prompt are brought above other windows.
+- **Remote keyboard** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): right Shift removed, End now sits before Page Up, the Win key shows the Windows logo. A tap on Ctrl, Shift, Win or Alt sends the key; a long press holds it until it is tapped again.
+- **Remote notifications setting** ([CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt), [CrossRemoteLink.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteLink.kt)): choose in Settings whether the PC shows a notification when a remote tool or shortcut opens (on by default).
+- **Resizable touchpad in shortcuts** ([CrossPadSplit.kt](app/src/main/java/helium314/keyboard/cross/CrossPadSplit.kt)): long press the line above the touchpad and drag it up or down; the size is saved per shortcut.
+- **Shortcut controls** ([CrossShortcutBoard.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutBoard.kt), [CrossShortcutEditorActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutEditorActivity.kt)): Slider and Touchpad are no longer in Add controls; Volume is now a volume slider with Mute; a button with several keystrokes can wait a custom time between them.
+- **Pressed highlight:** D-pad and Volume light up only the part being pressed.
+
 ### Added (Remote tab now works: keyboard, touchpad, camera share, shortcuts)
 Needs the new build on **both** the phone and the PC. The PC asks once per phone before letting it control anything.
-- **Remote keyboard (Android)** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): full PC keyboard with Print Screen, Insert, Home, End, Page Up/Down and F1–F12. Several keys can be held together; a tapped Ctrl, Shift, Alt or Win waits for the next key.
+- **Remote keyboard (Android)** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): full PC keyboard with Print Screen, Insert, Home, End, Page Up/Down and F1–F12. Several keys can be held together.
 - **Touchpad** ([CrossTouchpadView.kt](app/src/main/java/helium314/keyboard/cross/CrossTouchpadView.kt)): mouse pointer, tap / two-finger tap, two-finger and side-bar scrolling, left / middle / right buttons.
 - **Camera share** ([CrossCameraShareActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossCameraShareActivity.kt)): the phone camera opens in a window on the PC; zoom, flash, front/back and capture work from both, and photos are saved on the PC.
 - **Shortcuts** ([CrossShortcutEditorActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutEditorActivity.kt), [CrossShortcutBoard.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutBoard.kt)): button, joystick, D-pad, slider, volume and touchpad controls; drag to place, long press for delete / edit / copy size / paste size; preview, save and close with confirmation; ⋮ menu to edit or delete. Included in the backup ZIP.

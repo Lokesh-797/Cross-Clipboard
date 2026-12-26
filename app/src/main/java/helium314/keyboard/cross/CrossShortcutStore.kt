@@ -59,6 +59,10 @@ class CrossControl(var type: String) {
             confirm = o.optBoolean("confirm")
         }
 
+        /** A pause between two keystrokes is kept in the key list as "wait <ms>". */
+        fun waitOf(entry: String): Long? =
+            if (entry.startsWith("wait ")) entry.substring(5).toLongOrNull()?.coerceIn(0, 30_000) else null
+
         fun encodeIcon(source: Bitmap): String {
             val scale = 128f / maxOf(source.width, source.height)
             val small = if (scale >= 1f) source else Bitmap.createScaledBitmap(source,
@@ -72,6 +76,7 @@ class CrossControl(var type: String) {
 
 class CrossShortcut(val id: String = UUID.randomUUID().toString()) {
     var name = ""
+    var pad = 30 // height of the touchpad below the controls, percent
     val controls = mutableListOf<CrossControl>()
 }
 
@@ -85,6 +90,7 @@ object CrossShortcutStore {
             val o = all.getJSONObject(i)
             CrossShortcut(o.getString("id")).apply {
                 name = o.optString("name")
+                pad = o.optInt("pad", 30).coerceIn(CrossPadSplit.MIN, CrossPadSplit.MAX)
                 val list = o.optJSONArray("controls") ?: JSONArray()
                 for (j in 0 until list.length()) controls.add(CrossControl.from(list.getJSONObject(j)))
             }
@@ -96,7 +102,7 @@ object CrossShortcutStore {
     private fun write(context: Context, all: List<CrossShortcut>) {
         val array = JSONArray()
         all.forEach { s ->
-            array.put(JSONObject().put("id", s.id).put("name", s.name)
+            array.put(JSONObject().put("id", s.id).put("name", s.name).put("pad", s.pad)
                 .put("controls", JSONArray(s.controls.map { it.toJson() })))
         }
         context.prefs().edit { putString(PREF, array.toString()) }

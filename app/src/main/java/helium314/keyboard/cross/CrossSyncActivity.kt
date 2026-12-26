@@ -467,6 +467,21 @@ class CrossSyncActivity : CrossScreen() {
             addView(row)
         }, 12)
 
+        // Remote: tell the connected device when a tool or shortcut opens
+        list.addSpaced(makeCard().apply {
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(LinearLayout(context).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(label("Remote notifications", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+                    addView(label("Notify the connected device when a remote tool or shortcut opens", 12.5f, SECONDARY))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(styledSwitch(prefs.getBoolean(CrossRemoteLink.PREF_NOTIFY, true)) { on ->
+                    prefs.edit().putBoolean(CrossRemoteLink.PREF_NOTIFY, on).apply()
+                })
+            })
+        }, 12)
+
         // 4. Diagnostics
         list.addSpaced(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL

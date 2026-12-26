@@ -123,14 +123,18 @@ class Injector:
             self.run(f"bu {button}")
 
 
-def serve_input(channel):
+def serve_input(channel, notify=lambda tool: None):
     """Handles one remote control session until the phone leaves."""
     injector = Injector()
     try:
         while True:
             kind, body = channel.receive()
             if kind == R_COMMAND:
-                injector.run(body.decode("utf-8", "replace"))
+                line = body.decode("utf-8", "replace")
+                if line.startswith("notify "):
+                    notify(line[7:80])
+                else:
+                    injector.run(line)
     except OSError:
         pass
     finally:
@@ -140,8 +144,8 @@ def serve_input(channel):
 class CameraFeed:
     """Receives the camera session on a network thread; the window picks up the newest frame."""
 
-    def __init__(self, channel, folder, on_saved):
-        self.channel, self.folder, self.on_saved = channel, folder, on_saved
+    def __init__(self, channel, folder, on_saved, notify=lambda tool: None):
+        self.channel, self.folder, self.on_saved, self.notify = channel, folder, on_saved, notify
         self.frame = None  # (rotation, jpeg)
         self.lock = threading.Lock()
         self.alive = True
@@ -155,6 +159,8 @@ class CameraFeed:
                         self.frame = (struct.unpack(">H", body[:2])[0], body[2:])
                 elif kind == R_PHOTO and body:
                     self._save(body)
+                elif kind == R_COMMAND and body.startswith(b"notify "):
+                    self.notify(body[7:80].decode("utf-8", "replace"))
         except OSError:
             pass
         finally:
@@ -206,6 +212,26 @@ def decode_frame(frame, width, height):
     return image.convert("RGB").resize((max(1, int(image.width * scale)), max(1, int(image.height * scale))))
 
 
+def bring_to_front(win):
+    """Shows a window above what the person is using, even while this app sits in the background."""
+    win.deiconify()
+    win.attributes("-topmost", True)  # Windows lets a background app raise a window only this way
+    win.lift()
+    if os.name == "nt":
+        try:
+            import ctypes
+            win.update_idletasks()
+            user32 = ctypes.windll.user32
+            hwnd = user32.GetParent(win.winfo_id()) or win.winfo_id()
+            user32.keybd_event(0x12, 0, 0, 0)  # a tap of Alt lifts Windows' foreground lock
+            user32.keybd_event(0x12, 0, 2, 0)
+            user32.SetForegroundWindow(hwnd)
+        except Exception:
+            pass
+    win.focus_force()
+    win.after(1500, lambda: win.winfo_exists() and win.attributes("-topmost", False))
+
+
 def camera_window(tk, root, feed, name, scale, colors, make_button):
     """A window with the live picture of the phone's camera and its controls."""
     from PIL import ImageTk
@@ -253,6 +279,6 @@ def camera_window(tk, root, feed, name, scale, colors, make_button):
         win.after(30, tick)
 
     win.protocol("WM_DELETE_WINDOW", close)
-    win.lift()
+    bring_to_front(win)
     tick()
     return win, status
