@@ -26,7 +26,7 @@ jobs:
       - name: "Unit tests (retried, Robolectric downloads a jar)"
         run: |
           for i in 1 2 3; do
-            ./gradlew :app:testDebugUnitTest --tests helium314.keyboard.CrossKeyboardTest && exit 0
+            ./gradlew :app:testDebugUnitTest --tests helium314.keyboard.CrossKeyboardTest --tests helium314.keyboard.CrossShortcutTest && exit 0
             echo "attempt $i failed, retrying"; sleep 10
           done
           exit 1

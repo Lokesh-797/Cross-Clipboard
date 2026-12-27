@@ -8,8 +8,7 @@ import android.os.Vibrator
 import helium314.keyboard.latin.utils.prefs
 
 /** The key press vibration of the remote keyboard and shortcut keys. */
-class CrossVibration(context: Context) {
-    private val duration = context.prefs().getInt(PREF, DEFAULT)
+class CrossVibration(context: Context, private val duration: Int = context.prefs().getInt(PREF, DEFAULT)) {
     private val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
 
     @Suppress("DEPRECATION")
