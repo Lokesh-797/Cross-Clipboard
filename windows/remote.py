@@ -70,6 +70,12 @@ class _Windows:
         return pcactions.caps_lock()
 
     def fn(self, name, report, osd=lambda title, value, percent=None: None):
+        if name == "brightness-":
+            pcactions.request_brightness(-10, osd, report)
+            return
+        if name == "brightness+":
+            pcactions.request_brightness(10, osd, report)
+            return
         action, problem = pcactions.FN_ACTIONS[name]
 
         def run():

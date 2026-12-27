@@ -2,6 +2,11 @@
 
 ## 2026-12-27
 
+### Fixed (60fps smooth volume OSD & instant, race-free brightness multi-taps)
+Needs the new PC build.
+- **Smooth 60fps Volume & instant Brightness popups** ([windows/crossclip.py](windows/crossclip.py)): Added a dedicated `osd_events` queue polled by `osd_tick()` every `16 ms` (with per-title coalescing) instead of waiting on the `400 ms` main `tick()` loop. Sliding the Volume slider now moves smoothly on the PC and the Brightness popup appears immediately instead of lagging behind the screen change.
+- **Fixed rapid brightness taps not applying** ([windows/pcactions.py](windows/pcactions.py), [windows/remote.py](windows/remote.py)): Added atomic `_brightness_target` tracking and a single coalescing background worker (`request_brightness()`), so rapid `+`/`−` taps immediately increment the popup (`60 → 70 → 80 → 90`) and always apply the final target instead of repeating the stale cached value.
+
 ### Fixed / Improved (Anti-aliased PIL pill bar, position nudge & faster volume/brightness response)
 Needs the new PC build.
 - **Anti-aliased rounded pill progress bar** ([windows/osd.py](windows/osd.py)): Replaced the aliased Tkinter `Canvas.create_line` bar (which looked flat/clipped on the bottom) with a cached 4× supersampled PIL `rounded_rectangle` image (`render_bar()`), and softened the popup border (`#3E3E3E → #333333`) to match Windows 11's native flyout.

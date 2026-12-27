@@ -183,6 +183,11 @@ def _ps_eval(script, marker="__CROSS_END__"):
 
 
 _brightness_cache = [None]
+_brightness_target = [None]
+_brightness_lock = threading.Lock()
+_brightness_event = threading.Event()
+_brightness_worker = [None]
+_brightness_cb = [lambda problem: None, lambda title, value, percent=None: None]
 _warmed = [False]
 
 
@@ -202,11 +207,105 @@ def warm_up():
             for token in out.splitlines():
                 token = token.strip()
                 if token.isdigit():
-                    _brightness_cache[0] = max(0, min(100, int(token)))
+                    val = max(0, min(100, int(token)))
+                    with _brightness_lock:
+                        _brightness_cache[0] = val
+                        if _brightness_target[0] is None:
+                            _brightness_target[0] = val
         except Exception:
             pass
 
     threading.Thread(target=run, daemon=True).start()
+
+
+def _apply_brightness_value(new_val):
+    new_val = max(0, min(100, int(new_val)))
+    script = (
+        "if(-not $global:_bm){ $global:_bm = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1 }; "
+        f"Invoke-CimMethod -InputObject $global:_bm -MethodName WmiSetBrightness -Arguments @{{Timeout=[uint32]1;Brightness=[byte]{new_val}}} | Out-Null; "
+        f"Write-Output {new_val}"
+    )
+    out = _ps_eval(script)
+    level = None
+    for token in out.splitlines():
+        token = token.strip()
+        if token.isdigit():
+            level = max(0, min(100, int(token)))
+    if level is None:
+        raise OSError("Brightness unavailable")
+    return level
+
+
+def _read_brightness_sync():
+    out = _ps_eval(
+        "$b = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop | Select-Object -First 1; "
+        "if($b){ Write-Output $b.CurrentBrightness }"
+    )
+    for token in out.splitlines():
+        token = token.strip()
+        if token.isdigit():
+            return max(0, min(100, int(token)))
+    raise OSError("Brightness unavailable")
+
+
+def _ensure_brightness_worker():
+    if _brightness_worker[0] is not None and _brightness_worker[0].is_alive():
+        return
+
+    def worker():
+        while True:
+            _brightness_event.wait()
+            _brightness_event.clear()
+            while True:
+                with _brightness_lock:
+                    target = _brightness_target[0]
+                    applied = _brightness_cache[0]
+                if target is None or target == applied:
+                    break
+                try:
+                    level = _apply_brightness_value(target)
+                    with _brightness_lock:
+                        _brightness_cache[0] = level
+                except Exception:
+                    try:
+                        _brightness_cb[0]("Brightness cannot be changed on this screen")
+                    except Exception:
+                        pass
+                    break
+
+    t = threading.Thread(target=worker, daemon=True)
+    _brightness_worker[0] = t
+    t.start()
+
+
+def request_brightness(step, osd=lambda title, value, percent=None: None, report=lambda problem: None):
+    """Immediately updates target & shows OSD popup; single background worker applies latest target."""
+    _brightness_cb[0] = report
+    _brightness_cb[1] = osd
+    with _brightness_lock:
+        if _brightness_target[0] is not None:
+            new_val = max(0, min(100, int(_brightness_target[0]) + int(step)))
+            _brightness_target[0] = new_val
+            osd("Brightness", f"{new_val}%", new_val)
+            _ensure_brightness_worker()
+            _brightness_event.set()
+            return
+    # Cold start fallback: read current brightness, then apply step and show OSD immediately
+    def cold():
+        try:
+            cur = _read_brightness_sync()
+            with _brightness_lock:
+                _brightness_cache[0] = cur
+                base = _brightness_target[0] if _brightness_target[0] is not None else cur
+                new_val = max(0, min(100, int(base) + int(step)))
+                _brightness_target[0] = new_val
+            osd("Brightness", f"{new_val}%", new_val)
+            _ensure_brightness_worker()
+            _brightness_event.set()
+        except Exception:
+            report("Brightness cannot be changed on this screen")
+
+    threading.Thread(target=cold, daemon=True).start()
 
 
 def _powershell(script):
@@ -218,32 +317,16 @@ def _powershell(script):
 
 
 def brightness(step):
-    cached = _brightness_cache[0]
-    if cached is not None:
-        new_val = max(0, min(100, int(cached) + int(step)))
-        script = (
-            "if(-not $global:_bm){ $global:_bm = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1 }; "
-            f"Invoke-CimMethod -InputObject $global:_bm -MethodName WmiSetBrightness -Arguments @{{Timeout=[uint32]1;Brightness=[byte]{new_val}}} | Out-Null; "
-            f"Write-Output {new_val}"
-        )
-    else:
-        script = (
-            "$now=(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop | "
-            "Select-Object -First 1).CurrentBrightness; "
-            f"$new=[Math]::Max(0,[Math]::Min(100,[int]$now+({int(step)}))); "
-            "$global:_bm = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1; "
-            "Invoke-CimMethod -InputObject $global:_bm -MethodName WmiSetBrightness -Arguments @{Timeout=[uint32]1;Brightness=[byte]$new} | Out-Null; "
-            "Write-Output $new"
-        )
-    out = _ps_eval(script)
-    level = None
-    for token in out.splitlines():
-        token = token.strip()
-        if token.isdigit():
-            level = max(0, min(100, int(token)))
-    if level is None:
-        raise OSError("Brightness unavailable")
-    _brightness_cache[0] = level
+    with _brightness_lock:
+        base = _brightness_target[0] if _brightness_target[0] is not None else _brightness_cache[0]
+    if base is None:
+        base = _read_brightness_sync()
+    new_val = max(0, min(100, int(base) + int(step)))
+    with _brightness_lock:
+        _brightness_target[0] = new_val
+    level = _apply_brightness_value(new_val)
+    with _brightness_lock:
+        _brightness_cache[0] = level
     return ("Brightness", f"{level}%", level)
 
 

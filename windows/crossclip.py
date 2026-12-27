@@ -3589,6 +3589,7 @@ def main():
 
     clipboard = WindowsClipboard()
     events = queue.Queue()
+    osd_events = queue.Queue()
     refuse_lock = threading.Lock()
     state = {"core": None, "host": None, "pin": "", "pair_gen": 0, "send_gen": 0,
              "sequence": clipboard.sequence(), "last": None, "last_img_hash": "", "skip_next_img": False,
@@ -3956,7 +3957,7 @@ def main():
                 events.put(("remote_notice", f"{name} opened {tool}"))
 
             def osd(title, value, percent=None):
-                events.put(("remote_osd", title, value, percent))
+                osd_events.put((title, value, percent))
 
             if kind == "input":
                 remote.serve_input(channel, notify, osd)
@@ -6656,6 +6657,29 @@ def main():
         else:
             root.after(150, anim_tick)
 
+    def osd_tick():
+        try:
+            latest = {}
+            order = []
+            while True:
+                try:
+                    title, value, percent = osd_events.get_nowait()
+                except queue.Empty:
+                    break
+                if title not in latest:
+                    order.append(title)
+                latest[title] = (title, value, percent)
+            if order:
+                popup = state.get("osd_popup")
+                if popup is None:
+                    popup = osd.OsdPopup(tk, root, S)
+                    state["osd_popup"] = popup
+                for title in order:
+                    popup.show(*latest[title])
+        except Exception as e:
+            sys.stderr.write(f"osd_tick error: {e}\n")
+        root.after(16, osd_tick)
+
     def _pick_auto_target(core, online_only=True):
         if xf["mode"] == "send" and xf["state"] == "active" and xf.get("peer_ip"):
             return xf["peer_ip"]
@@ -6736,6 +6760,7 @@ def main():
         hide()
     tick()
     anim_tick()
+    osd_tick()
     root.mainloop()
 
 
