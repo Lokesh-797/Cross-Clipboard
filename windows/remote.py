@@ -90,11 +90,8 @@ class _Windows:
     def touchpad_enabled(self):
         return pcactions.touchpad_enabled()
 
-    def volume(self, percent):
-        try:
-            pcactions.set_volume(percent)
-        except Exception as e:  # no speakers, audio service stopped
-            raise OSError(str(e))
+    def volume(self, percent, report=lambda problem: None):
+        pcactions.request_volume(percent, report)
 
     def read_volume(self):
         try:
@@ -152,7 +149,7 @@ class _Recorder:
         elif name == "camera":
             osd("Camera", "Disabled", None)
 
-    def volume(self, percent):
+    def volume(self, percent, report=None):
         self.log.append(("volume", percent))
 
     def read_volume(self):
@@ -224,8 +221,7 @@ class Injector:
             elif op == "vol":
                 try:
                     pct = max(0, min(100, int(arg.strip())))
-                    self.osd("Volume", str(pct), pct)
-                    self.backend.volume(pct)
+                    self.backend.volume(pct, self.report)  # Windows shows its own flyout
                 except OSError as e:
                     self.report(f"Volume could not be changed: {e}")
             elif op == "open" and arg.strip():

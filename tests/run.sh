@@ -35,4 +35,5 @@ sleep 2
 timeout 60 java -cp "$out" SessionTest 48500 "$pk"
 wait "$j4"
 python3 tests/brightness_test.py
+python3 tests/volume_test.py
 echo "run.sh done"

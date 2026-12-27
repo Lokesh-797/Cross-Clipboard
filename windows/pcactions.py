@@ -3,7 +3,10 @@ import ctypes
 import os
 import struct
 import subprocess
+import sys
 import threading
+import time
+import uuid
 
 NO_WINDOW = 0x08000000
 _audio_lock = threading.Lock()
@@ -93,7 +96,59 @@ def set_volume(percent):
         raise last_err
 
 
+_volume_pending = [None]  # the slider value still being applied
+_volume_event = threading.Event()
+_volume_worker = [None]
+_volume_report = [lambda problem: None]
+
+
+def _tap_volume_key(up):
+    vk = 0xAF if up else 0xAE
+    ctypes.windll.user32.keybd_event(vk, 0, 1, 0)
+    ctypes.windll.user32.keybd_event(vk, 0, 3, 0)
+
+
+def show_volume(percent):
+    """Sets the volume so that Windows shows its own flyout: 2% short of it, then one volume key press.
+
+    Setting the level through Core Audio shows nothing; only the keys do. The exact value is written again
+    afterwards, in case the key's step was not exactly 2%.
+    """
+    up = percent >= 2
+    set_volume(percent - 2 if up else percent + 2)
+    _tap_volume_key(up)
+    time.sleep(0.03)  # the key is handled asynchronously
+    set_volume(percent)
+
+
+def request_volume(percent, report=lambda problem: None):
+    """Returns at once; a worker applies the latest slider value, skipping the ones it was too slow for."""
+    _volume_report[0] = report
+    _volume_pending[0] = max(0, min(100, int(percent)))
+    _volume_event.set()
+    if _volume_worker[0] is None or not _volume_worker[0].is_alive():
+        _volume_worker[0] = threading.Thread(target=_volume_loop, daemon=True)
+        _volume_worker[0].start()
+
+
+def _volume_loop():
+    while True:
+        _volume_event.wait()
+        _volume_event.clear()
+        while _volume_pending[0] is not None:
+            target = _volume_pending[0]
+            try:
+                show_volume(target)
+            except Exception as e:
+                _volume_report[0](f"Volume could not be changed: {e}")
+            if _volume_pending[0] == target:
+                _volume_pending[0] = None
+
+
 def get_volume():
+    pending = _volume_pending[0]
+    if pending is not None:  # half way through a change the real level is not the one to report
+        return pending
     last_err = None
     with _audio_lock:
         roles = (_audio_role[0], 1 - _audio_role[0])
@@ -219,6 +274,93 @@ def warm_up():
     threading.Thread(target=run, daemon=True).start()
 
 
+_SUB_VIDEO = uuid.UUID("7516b95f-f776-4464-8c53-06167f40cc99").bytes_le
+_VIDEO_BRIGHTNESS = uuid.UUID("aded5e82-b909-4619-9949-f5d71dac0bcb").bytes_le
+
+
+def _power_plan_brightness(values):
+    """Writes the brightness into the active power plan and applies it, without PowerShell."""
+    powrprof, kernel32 = ctypes.windll.powrprof, ctypes.windll.kernel32
+    powrprof.PowerGetActiveScheme.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+    powrprof.PowerSetActiveScheme.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    power = (ctypes.c_byte * 12)()  # SYSTEM_POWER_STATUS; the first byte is 0 on battery
+    kernel32.GetSystemPowerStatus(power)
+    write = powrprof.PowerWriteDCValueIndex if power[0] == 0 else powrprof.PowerWriteACValueIndex
+    write.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32]
+    scheme = ctypes.c_void_p()
+    if powrprof.PowerGetActiveScheme(None, ctypes.byref(scheme)) != 0:
+        raise OSError("no power plan")
+    try:
+        for index, value in enumerate(values):
+            if index:
+                time.sleep(0.06)
+            if (write(None, scheme, _SUB_VIDEO, _VIDEO_BRIGHTNESS, value) != 0
+                    or powrprof.PowerSetActiveScheme(None, scheme) != 0):
+                raise OSError("power plan refused")
+    finally:
+        kernel32.LocalFree(scheme)
+
+
+def _create_flyout(kind):
+    """Asks the Windows shell to build its flyout window, which does not exist until first used."""
+    ole32 = ctypes.windll.ole32
+    ole32.CoInitializeEx(None, 0)
+    out = ctypes.POINTER(ctypes.c_void_p)
+    shell, services, flyout = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+    unknown = _guid("{00000000-0000-0000-C000-000000000046}")
+    if ole32.CoCreateInstance(ctypes.byref(_guid("{C2F03A33-21F5-47FA-B4BB-156362A2F239}")), None, 4,
+                              ctypes.byref(unknown), ctypes.byref(shell)) < 0:
+        raise OSError("no shell")
+    try:
+        _call(shell, 0, (ctypes.c_void_p, out),  # QueryInterface for IServiceProvider
+              ctypes.byref(_guid("{6D5140C1-7436-11CE-8034-00AA006009FA}")), ctypes.byref(services))
+        try:
+            presenter = _guid("{41F9D2FB-7834-4AB6-8B1B-73E74064B465}")
+            _call(services, 3, (ctypes.c_void_p, ctypes.c_void_p, out),  # QueryService
+                  ctypes.byref(presenter), ctypes.byref(presenter), ctypes.byref(flyout))
+            try:
+                _call(flyout, 3, (ctypes.c_int, ctypes.c_uint32), kind, 0)
+            finally:
+                _call(flyout, 2, ())
+        finally:
+            _call(services, 2, ())
+    finally:
+        _call(shell, 2, ())
+
+
+def show_native_brightness_flyout():
+    """Asks Windows for its own brightness flyout. False when it did not appear, so ours should be shown.
+
+    Undocumented: the shell hook message of github.com/qwerty12's BrightnessSetter, with the values reported
+    for Windows 11 on newer builds.
+    """
+    if os.name != "nt":
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        user32.FindWindowW.restype = ctypes.c_void_p
+        user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+        user32.IsWindowVisible.argtypes = [ctypes.c_void_p]
+        windows11 = sys.getwindowsversion().build >= 22000
+        window = user32.FindWindowW("NativeHWNDHost", "")
+        if not window:
+            _create_flyout(3 if windows11 else 0)
+            window = user32.FindWindowW("NativeHWNDHost", "")
+        if not window:
+            return False
+        user32.PostMessageW(window, user32.RegisterWindowMessageW("SHELLHOOK"), 0x38 if windows11 else 0x37, 0)
+        time.sleep(0.1)
+        return bool(user32.IsWindowVisible(window))
+    except Exception:
+        return False
+
+
+def _brightness_popup(level):
+    if level is not None and not show_native_brightness_flyout():
+        _brightness_cb[1]("Brightness", f"{level}%", level)
+
+
 def _apply_brightness_value(new_val, old_val=None):
     """Writes the brightness in two steps: first 1% short of [new_val], coming from [old_val], then exactly it.
 
@@ -229,6 +371,13 @@ def _apply_brightness_value(new_val, old_val=None):
     values = [new_val]
     if old_val is not None and old_val != new_val:
         values.insert(0, new_val - 1 if new_val > old_val else new_val + 1)
+    try:  # quick way first; WMI below when it did not take
+        _power_plan_brightness(values)
+        time.sleep(0.05)
+        if _read_brightness_sync() == new_val:
+            return new_val
+    except Exception:
+        pass
     write = ("Invoke-CimMethod -InputObject $global:_bm -MethodName WmiSetBrightness "
              "-Arguments @{{Timeout=[uint32]0;Brightness=[byte]{0}}} -ErrorAction Stop | Out-Null")
     writes = "; Start-Sleep -Milliseconds 60; ".join(write.format(value) for value in values)
@@ -271,16 +420,21 @@ def _ensure_brightness_worker():
         while True:
             _brightness_event.wait()
             _brightness_event.clear()
+            shown = False
             while True:
                 with _brightness_lock:
                     target = _brightness_target[0]
                     applied = _brightness_cache[0]
                 if target is None or target == applied:
+                    if not shown:  # pressed at the end of the range
+                        _brightness_popup(applied)
                     break
                 try:
                     level = _apply_brightness_value(target, applied)
                     with _brightness_lock:
                         _brightness_cache[0] = level
+                    _brightness_popup(level)
+                    shown = True
                 except Exception:
                     with _brightness_lock:
                         # Reset target to last confirmed level so UI/reality stay in sync
@@ -308,7 +462,6 @@ def request_brightness(step, osd=lambda title, value, percent=None: None, report
             new_val = max(0, min(100, int(_brightness_target[0]) + int(step)))
             _brightness_target[0] = new_val
             _brightness_last_at[0] = now
-            osd("Brightness", f"{new_val}%", new_val)
             _ensure_brightness_worker()
             _brightness_event.set()
             return
@@ -322,7 +475,6 @@ def request_brightness(step, osd=lambda title, value, percent=None: None, report
                 new_val = max(0, min(100, int(base) + int(step)))
                 _brightness_target[0] = new_val
                 _brightness_last_at[0] = time.monotonic()
-            osd("Brightness", f"{new_val}%", new_val)
             _ensure_brightness_worker()
             _brightness_event.set()
         except Exception:

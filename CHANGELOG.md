@@ -2,6 +2,12 @@
 
 ## 2026-12-27
 
+### Changed (Windows' own volume and brightness popups)
+Needs the new PC build. Not yet checked on a laptop.
+- **Volume slider** ([windows/pcactions.py](windows/pcactions.py)): Windows shows its own volume flyout; the app's volume popup is gone.
+- **Brightness:** set through the active power plan (no PowerShell; WMI remains as the fallback), then Windows is asked for its own flyout. If that does not appear, the app's popup is shown.
+- Camera, keyboard light and touchpad keep the app's popups.
+
 ### Fixed (brightness popup moves but the screen does not)
 Needs the new PC build.
 - **Brightness after changing direction** ([windows/pcactions.py](windows/pcactions.py)): pressing down then up (or up then down) could move only the popup, and the next press then jumped two steps. Each change is now written twice, first 1% short and then the exact value. Checked by [tests/brightness_test.py](tests/brightness_test.py); not yet confirmed on the laptop.
