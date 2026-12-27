@@ -219,14 +219,25 @@ def warm_up():
     threading.Thread(target=run, daemon=True).start()
 
 
-def _apply_brightness_value(new_val):
+def _apply_brightness_value(new_val, old_val=None):
+    """Writes the brightness in two steps: first 1% short of [new_val], coming from [old_val], then exactly it.
+
+    Some laptop drivers accept the first write after a change of direction but leave the screen as it was, so
+    that the next press moves two steps at once. The second write is the one that reaches the screen then.
+    """
     new_val = max(0, min(100, int(new_val)))
+    values = [new_val]
+    if old_val is not None and old_val != new_val:
+        values.insert(0, new_val - 1 if new_val > old_val else new_val + 1)
+    write = ("Invoke-CimMethod -InputObject $global:_bm -MethodName WmiSetBrightness "
+             "-Arguments @{{Timeout=[uint32]0;Brightness=[byte]{0}}} -ErrorAction Stop | Out-Null")
+    writes = "; Start-Sleep -Milliseconds 60; ".join(write.format(value) for value in values)
+    find = ("$global:_bm = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods "
+            "-ErrorAction Stop | Select-Object -First 1")
     script = (
         f"$ok=$false; "
-        f"try {{ if(-not $global:_bm){{ $global:_bm = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1 }}; "
-        f"Invoke-CimMethod -InputObject $global:_bm -MethodName WmiSetBrightness -Arguments @{{Timeout=[uint32]0;Brightness=[byte]{new_val}}} -ErrorAction Stop | Out-Null; $ok=$true }} "
-        f"catch {{ $global:_bm = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1; "
-        f"Invoke-CimMethod -InputObject $global:_bm -MethodName WmiSetBrightness -Arguments @{{Timeout=[uint32]0;Brightness=[byte]{new_val}}} -ErrorAction Stop | Out-Null; $ok=$true }}; "
+        f"try {{ if(-not $global:_bm){{ {find} }}; {writes}; $ok=$true }} "
+        f"catch {{ {find}; {writes}; $ok=$true }}; "
         f"if($ok){{ Write-Output {new_val} }}"
     )
     out = _ps_eval(script)
@@ -267,7 +278,7 @@ def _ensure_brightness_worker():
                 if target is None or target == applied:
                     break
                 try:
-                    level = _apply_brightness_value(target)
+                    level = _apply_brightness_value(target, applied)
                     with _brightness_lock:
                         _brightness_cache[0] = level
                 except Exception:
@@ -336,7 +347,7 @@ def brightness(step):
     new_val = max(0, min(100, int(base) + int(step)))
     with _brightness_lock:
         _brightness_target[0] = new_val
-    level = _apply_brightness_value(new_val)
+    level = _apply_brightness_value(new_val, base)
     with _brightness_lock:
         _brightness_cache[0] = level
     return ("Brightness", f"{level}%", level)

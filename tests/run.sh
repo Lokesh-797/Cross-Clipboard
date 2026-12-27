@@ -34,4 +34,5 @@ timeout 60 python3 -u tests/session_test.py 48500 "$pk" & j4=$!
 sleep 2
 timeout 60 java -cp "$out" SessionTest 48500 "$pk"
 wait "$j4"
+python3 tests/brightness_test.py
 echo "run.sh done"

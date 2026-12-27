@@ -2,6 +2,10 @@
 
 ## 2026-12-27
 
+### Fixed (brightness popup moves but the screen does not)
+Needs the new PC build.
+- **Brightness after changing direction** ([windows/pcactions.py](windows/pcactions.py)): pressing down then up (or up then down) could move only the popup, and the next press then jumped two steps. Each change is now written twice, first 1% short and then the exact value. Checked by [tests/brightness_test.py](tests/brightness_test.py); not yet confirmed on the laptop.
+
 ### Fixed (Intermittent brightness apply & +1 right OSD nudge)
 Needs the new PC build.
 - **Reliable brightness updates** ([windows/pcactions.py](windows/pcactions.py)): Re-fetches `WmiMonitorBrightnessMethods` and retries automatically if the cached `$global:_bm` CIM object goes stale (e.g., after sleep/wake), switched `Timeout` to `0`, re-reads true `CurrentBrightness` whenever idle for more than `3 s`, and resets `_brightness_target` on error so the popup and screen stay in sync.
