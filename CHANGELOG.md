@@ -2,6 +2,11 @@
 
 ## 2026-12-27
 
+### Improved (Pill OSD height/position fine-tune & compact dot brightness icon)
+Needs the new PC build.
+- **Volume & Brightness pill OSD** ([windows/osd.py](windows/osd.py)): Increased height by 5% (`43 → 45`), moved slightly lower (`S(24) → S(16)` above taskbar) and `2×` that distance further right (`+S(12) → +S(28)`).
+- **Brightness icon** ([windows/osd.py](windows/osd.py)): Shrunk icon size by 30% (`20 → 14`) while keeping a consistent `20 px` slot, and brought the 8 circular dots closer to the sun circle (`0.38 → 0.33`).
+
 ### Improved (Pill OSD size, slight right offset, soft pink fill & dot brightness icon)
 Needs the new PC build.
 - **Volume & Brightness pill OSD** ([windows/osd.py](windows/osd.py)): Increased height by 20% (`36 → 43`) and width by 10% (`176 → 194` for Volume, `150 → 165` for Brightness, `96 → 106` track), shifted slightly to the right (`+S(12)`), switched the fill color to soft pale pink (`#E8B7D8`), and replaced the brightness sun icon's line rays with 8 circular dots.

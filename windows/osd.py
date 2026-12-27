@@ -106,13 +106,13 @@ def render_icon(kind, size, color="#FFFFFF", disabled=False, muted=False, bg="#0
                 draw.arc((cx - rad, cy - rad, cx + rad, cy + rad), start=-a, end=a, fill=fg, width=s)
 
     elif kind == "brightness":
-        # Sun circle + 8 circular dots around it
+        # Sun circle + 8 circular dots placed closer to the circle
         s = max(2, int(S * 0.078))
         cx, cy = S * 0.5, S * 0.5
         r_in = S * 0.20
         draw.ellipse((cx - r_in, cy - r_in, cx + r_in, cy + r_in), outline=fg, width=s)
-        dot_dist = S * 0.38
-        dot_r = max(2, S * 0.052)
+        dot_dist = S * 0.33
+        dot_r = max(2, S * 0.048)
         for i in range(8):
             ang = math.radians(i * 45)
             dx = cx + math.cos(ang) * dot_dist
@@ -289,16 +289,16 @@ class OsdPopup:
         track_bg = "#9E9E9E"
         muted = (kind == "volume" and pct == 0)
 
-        # +20% height (36 -> 43) and +10% length (176 -> 194, 150 -> 165)
+        # +5% height (43 -> 45); brightness icon 30% smaller (20 -> 14)
         w = S(194 if show_number else 165)
-        h = S(43)
+        h = S(45)
         bw = S(106)
         bh = S(14)
         th = max(4, S(4))
         y1 = (bh - th) // 2
         y2 = y1 + th
         r = th // 2
-        icon_size = S(20)
+        icon_size = S(14 if kind == "brightness" else 20)
 
         created = self.win is None or not self.win.winfo_exists() or self.mode != ("pill", kind, show_number)
         if created:
@@ -306,7 +306,7 @@ class OsdPopup:
             win = self._make_window(bg, 0.95)
             frame = self.tk.Frame(win, bg=bg, highlightthickness=1, highlightbackground=border, padx=S(12))
             frame.pack(fill="both", expand=True)
-            icon_lbl = self.tk.Label(frame, bg=bg, bd=0)
+            icon_lbl = self.tk.Label(frame, bg=bg, bd=0, width=S(20))
             icon_lbl.pack(side="left", padx=(0, S(9)))
             bar = self.tk.Canvas(frame, width=bw, height=bh, bg=bg, highlightthickness=0, bd=0)
             bar.pack(side="left", fill="x", expand=True)
@@ -329,7 +329,8 @@ class OsdPopup:
             self._num_lbl = num_lbl
             self._pill_fill = (f_left, f_mid, f_right)
             self._pill_muted = None
-            self._place_bottom_center(self.win, w, h, S(24), x_offset=S(12))
+            # Down by 8 (24 -> 16) and right by 2x that (12 -> 28)
+            self._place_bottom_center(self.win, w, h, S(16), x_offset=S(28))
 
         if created or self._pill_muted != muted:
             self._photo = self._get_icon(kind, icon_size, muted=muted, bg=bg)
