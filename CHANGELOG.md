@@ -2,6 +2,15 @@
 
 ## 2026-12-27
 
+### Fixed / Changed (Remote keyboard sync, Caps/FN LOCK, held keys, volume COM & reconnect fix)
+Needs the new build on **both** the phone and the PC.
+- **Instant remote keyboard sync & Caps Lock hold** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt), [CrossRemoteScreen.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteScreen.kt), [windows/remote.py](windows/remote.py), [windows/pcactions.py](windows/pcactions.py)): On connect, the phone asks for `keys?` and the PC replies with live Caps Lock (`caps 0/1`, polled via `GetKeyState`) and session FN LOCK (`fn 0/1`). Tapping **CAPS LOCK** toggles and highlights it while staying synced with the PC's physical Caps Lock.
+- **Lowercase letters by default:** Letter keys (`a`–`z`) now show in lowercase by default and switch to uppercase when **Caps Lock** (or Shift) is active.
+- **FN LOCK position & sync:** Moved **FN LOCK** between **CTRL** and **WIN** in both portrait and landscape layouts and synced its state with the PC session (`fnlock 0/1`). **Project** now uses built-in `DisplaySwitch.exe` (`fn project`), and **MyASUS** tries `myasus:` before PowerShell.
+- **No stray single-click when releasing held modifiers:** Unlatching a held **Ctrl / Shift / Alt / Win** that wasn't combined with another key (or releasing on screen pause) now sends `kuc`, which taps an unassigned mask key (`0xE8`) on Windows before releasing `Win`/`Alt` so the Start Menu or menu bar doesn't pop open.
+- **Volume slider hardening** ([windows/pcactions.py](windows/pcactions.py), [windows/remote.py](windows/remote.py)): Added explicit `argtypes`/`restype`, `CoInitializeEx` + `CoUninitialize` pairing, and thread locking around `IAudioEndpointVolume`, and reported volume errors back to the phone instead of swallowing them.
+- **Fixed random 90s reconnects** ([windows/remote.py](windows/remote.py)): `serve_input()` and `CameraFeed.run()` now echo `R_PING` packets so Android's 90-second socket read timeout doesn't drop idle Remote connections.
+
 ### Changed (shortcut icon, FN LOCK keys, landscape keyboard, exact volume)
 Needs the new build on **both** the phone and the PC.
 - **Shortcut icon:** choose one in the save dialog; without one the tile shows the default icon (no longer a key's picture).

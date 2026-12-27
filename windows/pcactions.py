@@ -1,66 +1,103 @@
 """Windows things the remote control does that have no key: volume, brightness, ASUS laptop switches, MyASUS."""
 import ctypes
+import os
 import struct
 import subprocess
+import threading
 
 NO_WINDOW = 0x08000000
+_audio_lock = threading.Lock()
 
 
 def _guid(text):
+    ole32 = ctypes.windll.ole32
+    ole32.CLSIDFromString.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p]
+    ole32.CLSIDFromString.restype = ctypes.c_long
     guid = (ctypes.c_byte * 16)()
-    ctypes.windll.ole32.CLSIDFromString(text, ctypes.byref(guid))
+    hr = ole32.CLSIDFromString(text, ctypes.byref(guid))
+    if hr < 0:
+        raise OSError(f"CLSIDFromString failed {hr & 0xFFFFFFFF:08X}")
     return guid
 
 
 def _call(obj, index, types, *args):
     """Calls method number [index] of a COM object."""
     table = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
-    result = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)(table[index])(obj, *args)
+    fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, *types)(table[index])
+    result = fn(obj, *args)
     if result < 0:
         raise OSError(f"COM error {result & 0xFFFFFFFF:08X}")
 
 
 def _endpoint():
-    """IAudioEndpointVolume of the default speakers; the caller releases it."""
+    """IAudioEndpointVolume of the default speakers; the caller releases it and uninitializes if returned True."""
     ole32 = ctypes.windll.ole32
-    ole32.CoInitialize(None)
+    ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    ole32.CoInitializeEx.restype = ctypes.c_long
+    ole32.CoCreateInstance.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)
+    ]
+    ole32.CoCreateInstance.restype = ctypes.c_long
+    hr = ole32.CoInitializeEx(None, 0)  # COINIT_APARTMENTTHREADED
+    need_uninit = hr in (0, 1)  # S_OK or S_FALSE
+    if hr < 0 and (hr & 0xFFFFFFFF) != 0x80010106:  # RPC_E_CHANGED_MODE is fine to reuse
+        raise OSError(f"CoInitializeEx failed {hr & 0xFFFFFFFF:08X}")
     out = ctypes.POINTER(ctypes.c_void_p)
     enumerator, device, volume = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
-    result = ole32.CoCreateInstance(
-        ctypes.byref(_guid("{BCDE0395-E52F-467C-8E3D-C4579291692E}")), None, 23,
-        ctypes.byref(_guid("{A95664D2-9614-4F35-A746-DE8DB63617E6}")), ctypes.byref(enumerator))
-    if result < 0:
-        raise OSError("no audio service")
     try:
-        _call(enumerator, 4, (ctypes.c_int, ctypes.c_int, out), 0, 1, ctypes.byref(device))  # speakers
+        result = ole32.CoCreateInstance(
+            ctypes.byref(_guid("{BCDE0395-E52F-467C-8E3D-C4579291692E}")), None, 23,
+            ctypes.byref(_guid("{A95664D2-9614-4F35-A746-DE8DB63617E6}")), ctypes.byref(enumerator))
+        if result < 0:
+            raise OSError(f"no audio service ({result & 0xFFFFFFFF:08X})")
         try:
-            _call(device, 3, (ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, out),
-                  ctypes.byref(_guid("{5CDF2C82-841E-4546-9722-0CF74078229A}")), 23, None, ctypes.byref(volume))
+            _call(enumerator, 4, (ctypes.c_int, ctypes.c_int, out), 0, 1, ctypes.byref(device))  # eRender, eMultimedia
+            try:
+                _call(device, 3, (ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, out),
+                      ctypes.byref(_guid("{5CDF2C82-841E-4546-9722-0CF74078229A}")), 23, None, ctypes.byref(volume))
+            finally:
+                _call(device, 2, ())
         finally:
-            _call(device, 2, ())
-    finally:
-        _call(enumerator, 2, ())
-    return volume
+            _call(enumerator, 2, ())
+        return volume, need_uninit
+    except Exception:
+        if need_uninit:
+            ole32.CoUninitialize()
+        raise
 
 
 def set_volume(percent):
-    endpoint = _endpoint()
-    try:
-        _call(endpoint, 7, (ctypes.c_float, ctypes.c_void_p), percent / 100, None)
-        if percent > 0:  # moving the slider unmutes, like the Windows slider
-            _call(endpoint, 14, (ctypes.c_int, ctypes.c_void_p), 0, None)
-    finally:
-        _call(endpoint, 2, ())
+    percent = max(0, min(100, int(percent)))
+    with _audio_lock:
+        endpoint, need_uninit = _endpoint()
+        try:
+            _call(endpoint, 7, (ctypes.c_float, ctypes.c_void_p), ctypes.c_float(percent / 100.0), None)
+            if percent > 0:  # moving the slider unmutes, like the Windows slider
+                _call(endpoint, 14, (ctypes.c_int, ctypes.c_void_p), 0, None)
+        finally:
+            _call(endpoint, 2, ())
+            if need_uninit:
+                ctypes.windll.ole32.CoUninitialize()
 
 
 def get_volume():
-    endpoint = _endpoint()
-    try:
-        level = ctypes.c_float()
-        _call(endpoint, 9, (ctypes.POINTER(ctypes.c_float),), ctypes.byref(level))
-        return int(round(level.value * 100))
-    finally:
-        _call(endpoint, 2, ())
+    with _audio_lock:
+        endpoint, need_uninit = _endpoint()
+        try:
+            level = ctypes.c_float()
+            _call(endpoint, 9, (ctypes.POINTER(ctypes.c_float),), ctypes.byref(level))
+            return int(round(level.value * 100))
+        finally:
+            _call(endpoint, 2, ())
+            if need_uninit:
+                ctypes.windll.ole32.CoUninitialize()
+
+
+def caps_lock():
+    """True when the PC's Caps Lock is currently toggled ON."""
+    if os.name != "nt":
+        return False
+    return bool(ctypes.windll.user32.GetKeyState(0x14) & 1)
 
 
 def _powershell(script):
@@ -80,7 +117,16 @@ def brightness(step):
         "Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout=[uint32]1;Brightness=[byte]$new}")
 
 
+def project():
+    subprocess.Popen(["DisplaySwitch.exe"], creationflags=NO_WINDOW)
+
+
 def myasus():
+    try:
+        os.startfile("myasus:")
+        return
+    except Exception:
+        pass
     _powershell("$app=Get-StartApps | Where-Object Name -like '*MyASUS*' | Select-Object -First 1;"
                 "if(-not $app){exit 1};Start-Process ('shell:AppsFolder\\' + $app.AppID)")
 
@@ -141,5 +187,6 @@ def camera():
 FN_ACTIONS = {"brightness-": (lambda: brightness(-10), "Brightness cannot be changed on this screen"),
               "brightness+": (lambda: brightness(10), "Brightness cannot be changed on this screen"),
               "kblight": (keyboard_light, "Keyboard light control is not available on this PC"),
+              "project": (project, "Project menu could not be opened"),
               "camera": (camera, "Camera switch is not available on this PC"),
               "myasus": (myasus, "MyASUS is not installed on this PC")}

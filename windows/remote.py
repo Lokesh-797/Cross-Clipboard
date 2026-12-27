@@ -66,6 +66,9 @@ class _Windows:
     def open(self, target):
         os.startfile(target)
 
+    def caps_lock(self):
+        return pcactions.caps_lock()
+
     def fn(self, name, report):
         action, problem = pcactions.FN_ACTIONS[name]
 
@@ -105,9 +108,15 @@ class _Recorder:
 
     def __init__(self):
         self.log = []
+        self._caps = False
 
     def key(self, vk, down):
         self.log.append(("key", vk, down))
+        if vk == 0x14 and down:
+            self._caps = not self._caps
+
+    def caps_lock(self):
+        return self._caps
 
     def char(self, code):
         self.log.append(("char", code))
@@ -132,6 +141,11 @@ class _Recorder:
         return sets[-1] if sets else 40
 
 
+MASK_KEY = 0xE8  # unassigned VK: suppresses lone Win/Alt release triggering Start/menu bar
+MOD_MASK_KEYS = {0x12, 0x5B, 0x5C, 0xA4, 0xA5}  # Alt, LWin, RWin, LAlt, RAlt
+_fn_lock_state = [False]
+
+
 class Injector:
     """Runs the phone's input commands and remembers what is held, so nothing stays stuck."""
 
@@ -143,12 +157,20 @@ class Injector:
     def run(self, line):
         op, _, arg = line.partition(" ")
         try:
-            if op in ("kd", "ku"):
+            if op in ("kd", "ku", "kuc"):
                 vk = int(arg)
                 if not 0 < vk < 256:
                     return
-                (self.keys.add if op == "kd" else self.keys.discard)(vk)
-                self.backend.key(vk, op == "kd")
+                if op == "kd":
+                    self.keys.add(vk)
+                    self.backend.key(vk, True)
+                else:
+                    self.keys.discard(vk)
+                    if op == "kuc" and vk in MOD_MASK_KEYS:
+                        # Tap an unassigned key before releasing Win/Alt so Windows does not fire a single-click
+                        self.backend.key(MASK_KEY, True)
+                        self.backend.key(MASK_KEY, False)
+                    self.backend.key(vk, False)
             elif op == "mm":
                 dx, dy = (max(-3000, min(3000, int(v))) for v in arg.split())
                 self.backend.mouse(0x0001, dx, dy)
@@ -169,7 +191,10 @@ class Injector:
             elif op == "fn" and arg in pcactions.FN_ACTIONS:
                 self.backend.fn(arg, self.report)
             elif op == "vol":
-                self.backend.volume(max(0, min(100, int(arg))))
+                try:
+                    self.backend.volume(max(0, min(100, int(arg))))
+                except OSError as e:
+                    self.report(f"Volume could not be changed: {e}")
             elif op == "open" and arg.strip():
                 self.backend.open(arg.strip())
         except (ValueError, OSError):
@@ -177,7 +202,7 @@ class Injector:
 
     def release_all(self):
         for vk in list(self.keys):
-            self.run(f"ku {vk}")
+            self.run(f"kuc {vk}" if vk in MOD_MASK_KEYS else f"ku {vk}")
         for button in list(self.buttons):
             self.run(f"bu {button}")
 
@@ -193,6 +218,20 @@ def serve_input(channel, notify=lambda tool: None):
     injector = Injector(report=lambda problem: tell("note " + problem))
     left = threading.Event()
     known = [None]  # the volume the phone already shows
+    known_caps = [None]
+    known_fn = [None]
+
+    def send_caps(force=False):
+        caps = bool(injector.backend.caps_lock())
+        if force or caps != known_caps[0]:
+            known_caps[0] = caps
+            tell(f"caps {1 if caps else 0}")
+
+    def send_fn(force=False):
+        fn = bool(_fn_lock_state[0])
+        if force or fn != known_fn[0]:
+            known_fn[0] = fn
+            tell(f"fn {1 if fn else 0}")
 
     def watch_volume():
         """Keeps the phone's slider at the PC's volume, however that was changed."""
@@ -203,10 +242,24 @@ def serve_input(channel, notify=lambda tool: None):
                 tell(f"volume {level}")
             left.wait(0.7)
 
+    def watch_keys():
+        """Keeps the phone's Caps Lock and Fn Lock state synced with the PC."""
+        while not left.is_set():
+            send_caps()
+            send_fn()
+            left.wait(0.25)
+
     watcher = None
+    key_watcher = None
     try:
         while True:
             kind, body = channel.receive()
+            if kind == R_PING:
+                try:
+                    channel.send(R_PING, b"")
+                except OSError:
+                    pass
+                continue
             if kind == R_COMMAND:
                 line = body.decode("utf-8", "replace")
                 if line.startswith("notify "):
@@ -216,10 +269,23 @@ def serve_input(channel, notify=lambda tool: None):
                     if watcher is None:
                         watcher = threading.Thread(target=watch_volume, daemon=True)
                         watcher.start()
+                elif line == "keys?":
+                    known_caps[0] = None
+                    known_fn[0] = None
+                    send_caps(force=True)
+                    send_fn(force=True)
+                    if key_watcher is None:
+                        key_watcher = threading.Thread(target=watch_keys, daemon=True)
+                        key_watcher.start()
+                elif line.startswith("fnlock "):
+                    _fn_lock_state[0] = line[7:].strip() == "1"
+                    send_fn(force=True)
                 else:
                     if line.startswith("vol ") and line[4:].isdigit():
                         known[0] = int(line[4:])
                     injector.run(line)
+                    if line in ("kd 20", "ku 20") and key_watcher is not None:
+                        send_caps()
     except OSError:
         pass
     finally:
@@ -240,7 +306,12 @@ class CameraFeed:
         try:
             while True:
                 kind, body = self.channel.receive()
-                if kind == R_FRAME and len(body) > 2:
+                if kind == R_PING:
+                    try:
+                        self.channel.send(R_PING, b"")
+                    except OSError:
+                        pass
+                elif kind == R_FRAME and len(body) > 2:
                     with self.lock:
                         self.frame = (struct.unpack(">H", body[:2])[0], body[2:])
                 elif kind == R_PHOTO and body:
