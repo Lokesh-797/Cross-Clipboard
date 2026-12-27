@@ -2,6 +2,9 @@
 package helium314.keyboard.cross
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -10,10 +13,12 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
+import android.speech.RecognizerIntent
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.widget.Toast
 
 /** A PC keyboard: several keys can be held at once. Ctrl/Shift/Alt/Win: a tap sends the key, a long press holds it. FN LOCK: F1-F12 work like on an ASUS laptop. */
 class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
@@ -21,11 +26,46 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     override val toolName get() = "Keyboard"
     override val keyboardView get() = keyboard
 
-    override fun body(): View = PcKeyboardView(this, { link.command(it) }).also { keyboard = it }
+    private var spoken: String? = null // waits until the link is back after the speech window
+
+    override fun body(): View = PcKeyboardView(this, { link.command(it) }).also {
+        it.onMic = ::listen
+        keyboard = it
+    }
+
+    /** The phone's own speech to text; what it hears is typed on the PC. */
+    private fun listen() {
+        keyboard?.reset()
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM), SPEECH)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(this, "No voice typing app on this phone", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != SPEECH || resultCode != Activity.RESULT_OK) return
+        spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            ?.replace('\n', ' ')?.take(2000)
+    }
+
+    override fun onConnected() {
+        spoken?.let { link.command("t $it") }
+        spoken = null
+    }
 
     override fun onPause() {
         keyboard?.reset()
         super.onPause()
+    }
+
+    private companion object {
+        const val SPEECH = 41
     }
 
     private class Key(val label: String, val vk: Int, val width: Float = 1f, val special: Boolean = false) {
@@ -40,17 +80,25 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     class PcKeyboardView(context: Context, private val send: (String) -> Unit,
                          private val pick: ((String) -> Unit)? = null) : View(context) {
         private val vibration = CrossVibration(context)
+        var onMic: (() -> Unit)? = null
+        private var preview: Key? = null // the character key shown enlarged above itself
+        private val hidePreview = Runnable {
+            preview = null
+            invalidate()
+        }
+        // the picker has no speech to text, it offers Insert there
+        private val micKey = if (pick == null) Key("MIC", MIC, special = true) else Key("INSERT", 45)
         private var fnLock = false
         private var capsLock = false
         private val sent = HashMap<Int, Int>() // pointer id -> key code that was pressed
         private var repeatingCode = 0
         private val tallRows: List<Row> = listOf(
-            Row(0.7f, listOf(Key("PRT\nSC", 44), Key("INSERT", 45), Key("HOME", 36), Key("END", 35),
+            Row(0.7f, listOf(Key("PRT\nSC", 44), micKey, Key("HOME", 36), Key("END", 35),
                 Key("PG\nUP", 33), Key("PG\nDN", 34))),
             Row(0.7f, (1..6).map { Key("F$it", 111 + it) }),
             Row(0.7f, (7..12).map { Key("F$it", 111 + it) }),
             Row(1f, listOf(s("ESC", 27), Key("~\n`", 192), Key("_\n-", 189), Key("+\n=", 187), Key("{\n[", 219),
-                Key("}\n]", 221), s("DEL", 46, 1.6f), s("BACK\n←", 8, 2.4f))),
+                Key("}\n]", 221), Key("SEARCH", SEARCH, special = true), s("DEL", 46, 1.6f), s("BACK\n←", 8, 2f))),
             Row(1f, listOf("!\n1", "@\n2", "#\n3", "\$\n4", "%\n5", "^\n6", "&\n7", "*\n8", "(\n9", ")\n0")
                 .map { Key(it, it.last().code) }),
             Row(1f, "QWERTYUIOP".map { Key(it.toString(), it.code) }),
@@ -63,7 +111,8 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         )
         /** Landscape: laid out like a laptop keyboard. */
         private val wideRows: List<Row> = listOf(
-            Row(0.8f, listOf(s("ESC", 27)) + (1..12).map { Key("F$it", 111 + it) } + s("DEL", 46)),
+            Row(0.8f, listOf(s("ESC", 27)) + (1..12).map { Key("F$it", 111 + it) } +
+                Key("SEARCH", SEARCH, special = true) + s("DEL", 46)),
             Row(1f, listOf(Key("~\n`", 192)) + listOf("!\n1", "@\n2", "#\n3", "\$\n4", "%\n5", "^\n6", "&\n7", "*\n8",
                 "(\n9", ")\n0").map { Key(it, it.last().code) } +
                 listOf(Key("_\n-", 189), Key("+\n=", 187), s("BACK ←", 8, 2f), s("HOME", 36))),
@@ -74,7 +123,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             Row(1f, listOf(s("SHIFT", 16, 3f)) + "ZXCVBNM".map { Key(it.toString(), it.code) } +
                 listOf(Key("<\n,", 188), Key(">\n.", 190), Key("?\n/", 191), s("↑", 38), s("PG DN", 34))),
             Row(1f, listOf(s("CTRL", 17, 1.4f), s("FN LOCK", FN, 1.3f), s("WIN", 91), s("ALT", 18, 1.3f),
-                s("SPACE", 32, 6f), s("INSERT", 45), s("PRT SC", 44), s("←", 37), s("↓", 40), s("→", 39)))
+                s("SPACE", 32, 6f), micKey, s("PRT SC", 44), s("←", 37), s("↓", 40), s("→", 39)))
         )
         private var rows = tallRows
         private var keys = rows.flatMap { it.keys }
@@ -146,6 +195,10 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 border.color = if (key.special) 0xFFF4F01E.toInt() else 0xFF27AAF0.toInt()
                 canvas.drawRoundRect(box, radius, radius, fill)
                 canvas.drawRoundRect(box, radius, radius, border)
+                if (key.vk == MIC || key.vk == SEARCH) {
+                    drawToolIcon(canvas, box, key.vk)
+                    return@forEach
+                }
                 if (key.vk == CrossRemoteKeys.WIN) {
                     // the Windows logo: four squares
                     val half = minOf(box.width(), box.height()) * 0.17f
@@ -177,6 +230,46 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                     y += size * 1.2f
                 }
             }
+            drawPreview(canvas)
+        }
+
+        private fun drawToolIcon(canvas: Canvas, box: RectF, vk: Int) {
+            val s = minOf(box.width(), box.height()) * 0.30f
+            val cx = box.centerX()
+            val cy = box.centerY()
+            iconPaint.color = Color.WHITE
+            iconPaint.style = Paint.Style.STROKE
+            iconPaint.strokeWidth = maxOf(1.6f * density, s * 0.14f)
+            if (vk == SEARCH) {
+                canvas.drawCircle(cx - s * 0.14f, cy - s * 0.14f, s * 0.46f, iconPaint)
+                canvas.drawLine(cx + s * 0.2f, cy + s * 0.2f, cx + s * 0.66f, cy + s * 0.66f, iconPaint)
+                return
+            }
+            canvas.drawRoundRect(cx - s * 0.24f, cy - s * 0.74f, cx + s * 0.24f, cy + s * 0.14f,
+                s * 0.24f, s * 0.24f, iconPaint)
+            canvas.drawArc(RectF(cx - s * 0.48f, cy - s * 0.48f, cx + s * 0.48f, cy + s * 0.44f), 0f, 180f, false,
+                iconPaint)
+            canvas.drawLine(cx, cy + s * 0.44f, cx, cy + s * 0.74f, iconPaint)
+        }
+
+        /** The pressed character, raised above its key so the finger does not hide it. */
+        private fun drawPreview(canvas: Canvas) {
+            val key = preview ?: return
+            val shift = CrossRemoteKeys.SHIFT in latched || held.values.any { it.vk == CrossRemoteKeys.SHIFT }
+            val label = if (key.vk in 'A'.code..'Z'.code) {
+                if (capsLock xor shift) key.label.uppercase() else key.label.lowercase()
+            } else key.label.split('\n').let { if (shift) it.first() else it.last() }
+            val w = maxOf(key.rect.width() * 1.25f, 44 * density)
+            val h = maxOf(key.rect.height() * 1.2f, 48 * density)
+            val left = (key.rect.centerX() - w / 2).coerceIn(0f, width - w)
+            val top = (key.rect.top - h - 2 * density).coerceAtLeast(0f)
+            val bubble = RectF(left, top, left + w, top + h)
+            fill.color = 0xFF1D6FA8.toInt()
+            border.color = 0xFF9BDcFF.toInt()
+            canvas.drawRoundRect(bubble, 12 * density, 12 * density, fill)
+            canvas.drawRoundRect(bubble, 12 * density, 12 * density, border)
+            text.textSize = h * 0.52f
+            canvas.drawText(label, bubble.centerX(), bubble.centerY() + text.textSize * 0.36f, text)
         }
 
         private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -348,6 +441,19 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
 
         private fun press(pointer: Int, key: Key) {
             vibration.tick()
+            if (key.vk == MIC) {
+                onMic?.invoke()
+                return
+            }
+            if (key.vk == SEARCH) {
+                if (pick != null) pick.invoke("fn search") else send("fn search")
+                return
+            }
+            if (!key.special && key.vk > 0 && !(fnLock && key.vk in 112..123) && key.vk !in 112..123 && key.vk != 45
+                && key.vk != 44 && key.vk !in 33..36) {
+                removeCallbacks(hidePreview)
+                preview = key
+            }
             if (key.vk == FN) {
                 fnLock = !fnLock
                 if (pick == null) send("fnlock ${if (fnLock) 1 else 0}")
@@ -413,6 +519,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
 
         private fun release(pointer: Int) {
             val key = held.remove(pointer) ?: return
+            if (key === preview) postDelayed(hidePreview, 120) // long enough to be seen after a quick tap
             if (key.modifier) {
                 if (held.values.any { it.vk == key.vk }) return
                 holds.remove(key.vk)?.let { repeats.removeCallbacks(it) }
@@ -439,6 +546,8 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
 
         fun reset() {
             stopRepeat()
+            removeCallbacks(hidePreview)
+            preview = null
             holds.values.forEach { repeats.removeCallbacks(it) }
             holds.clear()
             (held.entries.map { sent[it.key] ?: it.value.vk } + latched).toSet().filter { it != 0 }.forEach {
@@ -456,6 +565,8 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         private companion object {
             const val FN = -1 // synced with the PC app session; hardware Fn+Esc cannot be injected via SendInput
             const val CAPS = 20
+            const val MIC = -2
+            const val SEARCH = -3
             /** What F1-F12 do while FN LOCK is on: label to show, and what is sent. */
             val FN_KEYS = mapOf(112 to ("MUTE" to "Mute"), 113 to ("VOL −" to "Volume down"),
                 114 to ("VOL +" to "Volume up"), 115 to ("BRIGHT\n−" to "fn brightness-"),

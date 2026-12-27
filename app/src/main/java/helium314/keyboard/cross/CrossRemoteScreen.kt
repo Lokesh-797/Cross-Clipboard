@@ -31,6 +31,9 @@ abstract class CrossRemoteScreen : Activity() {
     /** A remote keyboard whose Caps Lock and Fn Lock states should stay synced with the PC. */
     protected open val keyboardView: CrossRemoteKeyboardActivity.PcKeyboardView? get() = null
 
+    /** The PC has accepted the session. */
+    protected open fun onConnected() {}
+
     private fun onPcCommand(text: String) {
         when {
             text.startsWith("volume ") -> text.substring(7).toIntOrNull()?.let { volumeBoard?.setVolume(it) }
@@ -56,6 +59,7 @@ abstract class CrossRemoteScreen : Activity() {
             if (connected) {
                 if (volumeBoard != null) link.command("vol?")
                 if (keyboardView != null) link.command("keys?")
+                onConnected()
             }
         }, ::onPcCommand, toolName)
         val root = LinearLayout(this).apply {

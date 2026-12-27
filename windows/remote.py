@@ -71,10 +71,10 @@ class _Windows:
 
     def fn(self, name, report, osd=lambda title, value, percent=None: None):
         if name == "brightness-":
-            pcactions.request_brightness(-10, osd, report)
+            pcactions.request_brightness(-10, report)
             return
         if name == "brightness+":
-            pcactions.request_brightness(10, osd, report)
+            pcactions.request_brightness(10, report)
             return
         action, problem = pcactions.FN_ACTIONS[name]
 
@@ -144,9 +144,7 @@ class _Recorder:
 
     def fn(self, name, report, osd=lambda title, value, percent=None: None):
         self.log.append(("fn", name))
-        if name in ("brightness-", "brightness+"):
-            osd("Brightness", "60%", 60)
-        elif name == "camera":
+        if name == "camera":
             osd("Camera", "Disabled", None)
 
     def volume(self, percent, report=None):

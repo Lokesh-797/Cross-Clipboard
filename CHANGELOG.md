@@ -2,6 +2,14 @@
 
 ## 2026-12-27
 
+### Changed (mic, search key, key preview, MyASUS, popups)
+Needs the new build on **both** the phone and the PC.
+- **No volume or brightness popup of our own** ([windows/osd.py](windows/osd.py)): only Windows' flyouts.
+- **Mic key** in place of Insert on the remote keyboard: speak, and the phone's voice typing result is typed on the PC.
+- **Search key** before Del: puts the cursor in the chat or search box of the app in front on the PC, else presses Ctrl+F (Ctrl+L in browsers).
+- **Key preview:** the pressed character is shown raised above its key.
+- **MyASUS** opens the installed app by its package name instead of a `myasus:` link.
+
 ### Changed (Windows' own volume and brightness popups)
 Needs the new PC build. Not yet checked on a laptop.
 - **Volume slider** ([windows/pcactions.py](windows/pcactions.py)): Windows shows its own volume flyout; the app's volume popup is gone.

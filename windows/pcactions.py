@@ -243,7 +243,7 @@ _brightness_last_at = [0.0]
 _brightness_lock = threading.Lock()
 _brightness_event = threading.Event()
 _brightness_worker = [None]
-_brightness_cb = [lambda problem: None, lambda title, value, percent=None: None]
+_brightness_cb = [lambda problem: None]
 _warmed = [False]
 
 
@@ -330,7 +330,7 @@ def _create_flyout(kind):
 
 
 def show_native_brightness_flyout():
-    """Asks Windows for its own brightness flyout. False when it did not appear, so ours should be shown.
+    """Asks Windows for its own brightness flyout. Returns False when it is certain that none appeared.
 
     Undocumented: the shell hook message of github.com/qwerty12's BrightnessSetter, with the values reported
     for Windows 11 on newer builds.
@@ -354,11 +354,6 @@ def show_native_brightness_flyout():
         return bool(user32.IsWindowVisible(window))
     except Exception:
         return False
-
-
-def _brightness_popup(level):
-    if level is not None and not show_native_brightness_flyout():
-        _brightness_cb[1]("Brightness", f"{level}%", level)
 
 
 def _apply_brightness_value(new_val, old_val=None):
@@ -427,13 +422,13 @@ def _ensure_brightness_worker():
                     applied = _brightness_cache[0]
                 if target is None or target == applied:
                     if not shown:  # pressed at the end of the range
-                        _brightness_popup(applied)
+                        show_native_brightness_flyout()
                     break
                 try:
                     level = _apply_brightness_value(target, applied)
                     with _brightness_lock:
                         _brightness_cache[0] = level
-                    _brightness_popup(level)
+                    show_native_brightness_flyout()
                     shown = True
                 except Exception:
                     with _brightness_lock:
@@ -450,11 +445,10 @@ def _ensure_brightness_worker():
     t.start()
 
 
-def request_brightness(step, osd=lambda title, value, percent=None: None, report=lambda problem: None):
-    """Immediately updates target & shows OSD popup; single background worker applies latest target."""
+def request_brightness(step, report=lambda problem: None):
+    """Updates the target; one background worker applies the latest one and shows Windows' flyout."""
     import time
     _brightness_cb[0] = report
-    _brightness_cb[1] = osd
     now = time.monotonic()
     with _brightness_lock:
         # Only trust cached target during active tapping; if idle >3s, re-read true screen brightness first
@@ -502,21 +496,74 @@ def brightness(step):
     level = _apply_brightness_value(new_val, base)
     with _brightness_lock:
         _brightness_cache[0] = level
-    return ("Brightness", f"{level}%", level)
 
 
 def project():
     subprocess.Popen(["DisplaySwitch.exe"], creationflags=NO_WINDOW)
 
 
+MYASUS_PACKAGE = "B9ECED6F.ASUSPCAssistant"
+
+
+def _myasus_output():
+    return _ps_eval(
+        f"$p=Get-AppxPackage {MYASUS_PACKAGE} | Select-Object -First 1; "
+        "if($p){$id=@((Get-AppxPackageManifest $p).Package.Applications.Application.Id)[0]; "
+        "Start-Process explorer.exe ('shell:AppsFolder\\' + $p.PackageFamilyName + '!' + $id); "
+        "Write-Output 'ok'} else {Write-Output 'none'}")
+
+
 def myasus():
-    try:
-        os.startfile("myasus:")
-        return
-    except Exception:
-        pass
-    _ps_eval("$app=Get-StartApps | Where-Object Name -like '*MyASUS*' | Select-Object -First 1; "
-             "if($app){Start-Process ('shell:AppsFolder\\' + $app.AppID)}")
+    if "ok" not in _myasus_output().split():
+        raise OSError("MyASUS is not installed")
+
+
+# One line: the persistent PowerShell reads its commands line by line.
+_FOCUS_SEARCH = "; ".join([
+    "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes",
+    "if(-not ('CrossWin' -as [type])){Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;"
+    "public static class CrossWin{[DllImport(\"user32.dll\")]public static extern IntPtr GetForegroundWindow();"
+    "[DllImport(\"user32.dll\")]public static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);}'}",
+    "$h=[CrossWin]::GetForegroundWindow()",
+    "$owner=[uint32]0",
+    "[void][CrossWin]::GetWindowThreadProcessId($h,[ref]$owner)",
+    "$A=[System.Windows.Automation.AutomationElement]",
+    "$T=[System.Windows.Automation.ControlType]",
+    "$cond=New-Object System.Windows.Automation.OrCondition("
+    "(New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty,$T::Edit)),"
+    "(New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty,$T::ComboBox)))",
+    # a chat's message box first, then a search box, then a browser's address bar
+    "$find={$best=$null;$score=0;try{foreach($e in $A::FromHandle($h).FindAll("
+    "[System.Windows.Automation.TreeScope]::Descendants,$cond)){$c=$e.Current;"
+    "if($c.IsOffscreen -or -not $c.IsEnabled -or -not $c.IsKeyboardFocusable -or $c.IsPassword){continue};"
+    "$n=$c.Name+' '+$c.AutomationId;$s=0;"
+    "if($n -match 'address and search|address bar|urlbar'){$s=1}elseif($n -match 'search|find'){$s=2}"
+    "elseif($n -match 'message|chat|reply|prompt|ask |compose|type a|write'){$s=3};"
+    "if($s -gt $score){$best=$e;$score=$s}}}catch{};@($best,$score)}",
+    "$r=& $find",
+    # Chromium and Electron apps only build their tree once somebody has asked for it
+    "if($r[1] -lt 2){Start-Sleep -Milliseconds 400;$r=& $find}",
+    "$done=$false",
+    "if($r[0]){try{$r[0].SetFocus();$done=$true}catch{}}",
+    "if($done){Write-Output 'focused'}else{Write-Output ('key '+(Get-Process -Id $owner).ProcessName)}"])
+
+BROWSERS = ("chrome", "msedge", "firefox", "brave", "opera", "vivaldi")
+
+
+def _press(*keys):
+    for vk in keys:
+        ctypes.windll.user32.keybd_event(vk, 0, 0, 0)
+    for vk in reversed(keys):
+        ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
+
+
+def focus_search():
+    """Puts the cursor in the chat or search box of the app in front; else presses its search shortcut."""
+    answer = _ps_eval(_FOCUS_SEARCH).strip()
+    if answer != "focused":
+        browser = answer[4:].lower() in BROWSERS
+        _press(0x11, ord("L") if browser else ord("F"))
+    return answer
 
 
 class _Asus:
@@ -582,4 +629,5 @@ FN_ACTIONS = {"brightness-": (lambda: brightness(-10), "Brightness cannot be cha
               "kblight": (keyboard_light, "Keyboard light control is not available on this PC"),
               "project": (project, "Project menu could not be opened"),
               "camera": (camera, "Camera switch is not available on this PC"),
-              "myasus": (myasus, "MyASUS is not installed on this PC")}
+              "myasus": (myasus, "MyASUS is not installed on this PC"),
+              "search": (focus_search, "No search box could be opened")}

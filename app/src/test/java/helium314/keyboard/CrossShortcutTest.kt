@@ -4,6 +4,7 @@ package helium314.keyboard
 import android.app.AlertDialog
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -56,7 +57,17 @@ class CrossShortcutTest {
         view.measure(View.MeasureSpec.makeMeasureSpec(2200, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY))
         view.layout(0, 0, 2200, 1080)
-        view.draw(Canvas(Bitmap.createBitmap(2200, 1080, Bitmap.Config.ARGB_8888)))
+        val canvas = Canvas(Bitmap.createBitmap(2200, 1080, Bitmap.Config.ARGB_8888))
+        view.draw(canvas)
+        // press keys all over the keyboard, so their raised previews are drawn too
+        for (x in 50 until 2200 step 150) for (y in 150 until 1080 step 150) {
+            for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(0, 0, action, x.toFloat(), y.toFloat(), 0)
+                view.dispatchTouchEvent(event)
+                view.draw(canvas)
+                event.recycle()
+            }
+        }
     }
 
     /** Every group under "Add controls", with everything ticked, through the real editor screen. */

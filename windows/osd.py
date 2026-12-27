@@ -1,4 +1,4 @@
-"""Windows 11 / ASUS-style bottom-center OSD popups for Volume, Brightness, Touchpad, Keyboard Light, and Camera."""
+"""Windows 11 / ASUS-style bottom-center OSD popups for Touchpad, Keyboard Light, and Camera."""
 import math
 import os
 
@@ -68,7 +68,7 @@ def _draw_disabled_badge(draw, S, bg_rgba, fg_rgba):
     draw.line((cx - d, cy - d, cx + d, cy + d), fill=fg_rgba, width=stroke)
 
 
-def render_icon(kind, size, color="#FFFFFF", disabled=False, muted=False, bg="#0A0A0A"):
+def render_icon(kind, size, color="#FFFFFF", disabled=False, bg="#0A0A0A"):
     """Draws a crisp 4x supersampled PIL RGBA icon matching Windows 11 / ASUS OSD artwork."""
     from PIL import Image, ImageDraw
     S = max(32, int(size) * 4)
@@ -83,43 +83,7 @@ def render_icon(kind, size, color="#FFFFFF", disabled=False, muted=False, bg="#0
     bg_c = hex_rgba(bg, 255)
     sw = max(2, int(S * 0.068))
 
-    if kind == "volume":
-        # Speaker silhouette (crisp outline matching native Windows 11 flyout)
-        s = max(2, int(S * 0.075))
-        body = [
-            (S * 0.10, S * 0.36),
-            (S * 0.28, S * 0.36),
-            (S * 0.50, S * 0.15),
-            (S * 0.50, S * 0.85),
-            (S * 0.28, S * 0.64),
-            (S * 0.10, S * 0.64),
-        ]
-        draw.polygon(body, outline=fg, width=s)
-        if muted:
-            x1, x2, y1, y2 = S * 0.64, S * 0.88, S * 0.37, S * 0.63
-            draw.line((x1, y1, x2, y2), fill=fg, width=s)
-            draw.line((x2, y1, x1, y2), fill=fg, width=s)
-        else:
-            for r, a in ((0.18, 48), (0.34, 52)):
-                cx, cy = S * 0.52, S * 0.50
-                rad = S * r
-                draw.arc((cx - rad, cy - rad, cx + rad, cy + rad), start=-a, end=a, fill=fg, width=s)
-
-    elif kind == "brightness":
-        # Sun circle + 8 circular dots placed closer to the circle
-        s = max(2, int(S * 0.078))
-        cx, cy = S * 0.5, S * 0.5
-        r_in = S * 0.20
-        draw.ellipse((cx - r_in, cy - r_in, cx + r_in, cy + r_in), outline=fg, width=s)
-        dot_dist = S * 0.33
-        dot_r = max(2, S * 0.048)
-        for i in range(8):
-            ang = math.radians(i * 45)
-            dx = cx + math.cos(ang) * dot_dist
-            dy = cy + math.sin(ang) * dot_dist
-            draw.ellipse((dx - dot_r, dy - dot_r, dx + dot_r, dy + dot_r), fill=fg)
-
-    elif kind == "touchpad":
+    if kind == "touchpad":
         # Touchpad outline with bottom split buttons (matching Images 3 & 4)
         l, t, r, b = int(S * 0.16), int(S * 0.14), int(S * 0.84), int(S * 0.86)
         rad = int(S * 0.06)
@@ -190,29 +154,6 @@ def render_icon(kind, size, color="#FFFFFF", disabled=False, muted=False, bg="#0
     return img.resize((size, size), Image.LANCZOS)
 
 
-def render_bar(width, height, track_h, pct, track_color="#9E9E9E", fill_color="#E8B7D8"):
-    """Draws a smooth 4x supersampled anti-aliased capsule progress bar with zero clipping."""
-    from PIL import Image, ImageDraw
-    S = 4
-    W, H = max(8, int(width)) * S, max(6, int(height)) * S
-    TH = max(4, int(track_h)) * S
-    pad = max(S, int(TH * 0.25))
-    y1 = (H - TH) // 2
-    y2 = y1 + TH
-    x1 = pad
-    x2 = W - pad
-    rad = TH // 2
-    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(img)
-    draw.rounded_rectangle((x1, y1, x2, y2), radius=rad, fill=track_color)
-    pct = max(0, min(100, int(pct)))
-    if pct > 0:
-        fx = x1 + max(TH, int((x2 - x1) * pct / 100.0))
-        fx = min(x2, fx)
-        draw.rounded_rectangle((x1, y1, fx, y2), radius=rad, fill=fill_color)
-    return img.resize((max(2, int(width)), max(2, int(height))), Image.LANCZOS)
-
-
 class OsdPopup:
     """Shows native-looking bottom-center OSD popups on Windows."""
 
@@ -224,27 +165,15 @@ class OsdPopup:
         self.job = None
         self.mode = None
         self._photo = None
-        self._bar_photo = None
         self._icon_cache = {}
-        self._bar_cache = {}
-        self._pill_muted = None
 
-    def _get_icon(self, kind, size, disabled=False, muted=False, bg="#0A0A0A"):
+    def _get_icon(self, kind, size, disabled=False, bg="#0A0A0A"):
         from PIL import ImageTk
-        key = (kind, size, disabled, muted, bg)
+        key = (kind, size, disabled, bg)
         photo = self._icon_cache.get(key)
         if photo is None:
-            photo = ImageTk.PhotoImage(render_icon(kind, size, color="#FFFFFF", disabled=disabled, muted=muted, bg=bg))
+            photo = ImageTk.PhotoImage(render_icon(kind, size, color="#FFFFFF", disabled=disabled, bg=bg))
             self._icon_cache[key] = photo
-        return photo
-
-    def _get_bar(self, width, height, track_h, pct, track_color, fill_color):
-        from PIL import ImageTk
-        key = (width, height, track_h, int(pct), track_color, fill_color)
-        photo = self._bar_cache.get(key)
-        if photo is None:
-            photo = ImageTk.PhotoImage(render_bar(width, height, track_h, pct, track_color, fill_color))
-            self._bar_cache[key] = photo
         return photo
 
     def _destroy(self):
@@ -258,7 +187,6 @@ class OsdPopup:
             self.win.destroy()
         self.win = None
         self.mode = None
-        self._pill_muted = None
 
     def _make_window(self, bg, alpha):
         win = self.tk.Toplevel(self.root)
@@ -294,11 +222,9 @@ class OsdPopup:
         """Displays a pill OSD (Volume/Brightness) or square card OSD (Touchpad/Keyboard Light/Camera)."""
         t_low = str(title).strip().lower()
         v_low = str(value).strip().lower()
-        if "volume" in t_low:
-            self._show_pill("volume", percent if percent is not None else 0, show_number=True)
-        elif "bright" in t_low:
-            self._show_pill("brightness", percent if percent is not None else 0, show_number=False)
-        elif "touchpad" in t_low:
+        if "volume" in t_low or "bright" in t_low:
+            return  # Windows shows its own flyout for these
+        if "touchpad" in t_low:
             disabled = "disabl" in v_low or "off" in v_low
             self._show_card("touchpad", f"Touchpad {value}", disabled=disabled, bar_pct=None)
         elif "keyboard" in t_low:
@@ -310,58 +236,6 @@ class OsdPopup:
             self._show_card("camera", "Camera Off" if disabled else "Camera On", disabled=disabled, bar_pct=None)
         else:
             self._show_card("touchpad", f"{title}: {value}", disabled=False, bar_pct=percent)
-
-    def _show_pill(self, kind, percent, show_number):
-        S = self.S
-        pct = max(0, min(100, int(percent)))
-        bg = "#2C2C2C"
-        border = "#333333"
-        accent = "#E8B7D8"  # soft pale pink
-        track_bg = "#9E9E9E"
-        muted = (kind == "volume" and pct == 0)
-
-        w = S(194 if show_number else 173)
-        h = S(45)
-        bw = S(106 if show_number else 114)
-        bh = S(12)
-        th = max(4, S(4))
-        icon_size = S(14 if kind == "brightness" else 20)
-
-        created = self.win is None or not self.win.winfo_exists() or self.mode != ("pill", kind, show_number)
-        if created:
-            self._destroy()
-            win = self._make_window(bg, 0.95)
-            frame = self.tk.Frame(win, bg=bg, highlightthickness=1, highlightbackground=border, padx=S(12))
-            frame.pack(fill="both", expand=True)
-            icon_lbl = self.tk.Label(frame, bg=bg, bd=0, width=S(20))
-            icon_lbl.pack(side="left", padx=(0, S(9)))
-            bar_lbl = self.tk.Label(frame, bg=bg, bd=0)
-            bar_lbl.pack(side="left", expand=True)
-            num_lbl = None
-            if show_number:
-                num_lbl = self.tk.Label(frame, text="", bg=bg, fg="#FFFFFF", font=("Segoe UI", 10), width=3, anchor="e")
-                num_lbl.pack(side="right", padx=(S(6), 0))
-            self.win = win
-            self.mode = ("pill", kind, show_number)
-            self._icon_lbl = icon_lbl
-            self._bar_lbl = bar_lbl
-            self._num_lbl = num_lbl
-            self._pill_muted = None
-            # Moved +1 right (22 -> 23)
-            self._place_bottom_center(self.win, w, h, S(15), x_offset=S(23))
-
-        if created or self._pill_muted != muted:
-            self._photo = self._get_icon(kind, icon_size, muted=muted, bg=bg)
-            self._icon_lbl.configure(image=self._photo)
-            self._pill_muted = muted
-
-        self._bar_photo = self._get_bar(bw, bh, th, pct, track_bg, accent)
-        self._bar_lbl.configure(image=self._bar_photo)
-
-        if self._num_lbl is not None:
-            self._num_lbl.configure(text=str(pct))
-
-        self._schedule_hide(1800)
 
     def _show_card(self, kind, label, disabled, bar_pct):
         S = self.S

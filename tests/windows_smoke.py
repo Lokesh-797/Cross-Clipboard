@@ -19,4 +19,11 @@ attempt("power plan brightness", lambda: pcactions._power_plan_brightness([49, 5
 attempt("flyout window", lambda: pcactions._create_flyout(3))
 attempt("native brightness flyout", pcactions.show_native_brightness_flyout)
 attempt("volume", lambda: pcactions.show_volume(40))
+# the PowerShell scripts must at least be valid: each always answers something
+answer = pcactions.focus_search()
+print("focus search ->", answer, flush=True)
+assert answer == "focused" or answer.startswith("key "), answer
+answer = pcactions._myasus_output()
+print("myasus ->", answer, flush=True)
+assert answer in ("ok", "none"), answer
 print("windows smoke ok")
