@@ -292,6 +292,7 @@ def serve_input(channel, notify=lambda tool: None, osd=lambda title, value, perc
 
     watcher = None
     key_watcher = None
+    pcactions.warm_apps()
     try:
         while True:
             kind, body = channel.receive()

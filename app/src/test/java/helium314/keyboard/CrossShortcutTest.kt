@@ -20,9 +20,11 @@ import helium314.keyboard.cross.CrossShortcutPresets
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -71,6 +73,42 @@ class CrossShortcutTest {
     private fun clickButton(dialog: Dialog, label: String) {
         find(dialog.window!!.decorView, label.uppercase())!!.performClick()
         ShadowLooper.idleMainLooper()
+    }
+
+    /** Draws a window the size of a phone screen and keeps the picture (build/screens, uploaded by CI). */
+    private fun picture(view: View, name: String, width: Int, height: Int, mode: Int = View.MeasureSpec.EXACTLY) {
+        view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, mode))
+        view.layout(0, 0, width, view.measuredHeight)
+        val bitmap = Bitmap.createBitmap(width, view.measuredHeight, Bitmap.Config.ARGB_8888)
+        view.draw(Canvas(bitmap))
+        File("build/screens").mkdirs()
+        File("build/screens/$name.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun keyboardAndClipboardPictures() {
+        val activity = Robolectric.buildActivity(CrossRemoteKeyboardActivity::class.java).setup().get()
+        ShadowLooper.idleMainLooper()
+        picture(activity.window.decorView, "keyboard", 1600, 720)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h780dp-xhdpi")
+    fun popupPictures() {
+        val activity = Robolectric.buildActivity(CrossShortcutEditorActivity::class.java).setup().get()
+        val root = activity.window.decorView
+        draw(root)
+        fun popup(name: String) {
+            val window = ShadowDialog.getLatestDialog().window!!
+            picture(window.decorView, name, window.attributes.width, 1560, View.MeasureSpec.AT_MOST)
+        }
+        find(root, "Add")!!.performClick()
+        ShadowLooper.idleMainLooper()
+        popup("add-controls")
+        tap(ShadowDialog.getLatestDialog(), 0)
+        popup("edit-button")
     }
 
     @Test

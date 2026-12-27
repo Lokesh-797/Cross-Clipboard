@@ -114,7 +114,7 @@ object CrossCustomApps {
                 setPadding(side, side / 2, side, side / 2)
                 addView(search)
                 addView(message)
-                addView(list, LinearLayout.LayoutParams(MATCH_PARENT, activity.resources.displayMetrics.heightPixels / 2))
+                addView(list, LinearLayout.LayoutParams(MATCH_PARENT, activity.resources.displayMetrics.heightPixels * 45 / 100))
             }
             val dialog = CrossRemoteDialogs.buildDialog(
                 activity,

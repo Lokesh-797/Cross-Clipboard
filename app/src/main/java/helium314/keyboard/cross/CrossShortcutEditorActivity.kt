@@ -92,7 +92,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
             textSize = 15.5f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(dp(20), dp(22), dp(20), dp(22))
+            setPadding(dp(16), dp(16), dp(16), dp(16))
         }
         CrossRemoteDialogs.buildDialog(
             this,
@@ -138,7 +138,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(14), dp(20), dp(10))
+            setPadding(dp(14), dp(8), dp(14), dp(6))
             addView(name)
             addView(iconRow)
         }
@@ -306,7 +306,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     private fun edit(control: CrossControl, done: (CrossControl) -> Unit) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(14), dp(20), dp(10))
+            setPadding(dp(14), dp(8), dp(14), dp(6))
         }
         fun caption(text: String) = TextView(this).apply {
             this.text = text
@@ -576,7 +576,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         val box = LinearLayout(this).apply {
             setBackgroundColor(BACKGROUND)
             setPadding(dp(4), dp(6), dp(4), dp(6))
-            addView(keyboard, LinearLayout.LayoutParams(MATCH_PARENT, resources.displayMetrics.heightPixels * 55 / 100))
+            addView(keyboard, LinearLayout.LayoutParams(MATCH_PARENT, minOf(resources.displayMetrics.heightPixels * 55 / 100, resources.displayMetrics.widthPixels * 3 / 4)))
         }
         dialog = CrossRemoteDialogs.buildDialog(
             this,

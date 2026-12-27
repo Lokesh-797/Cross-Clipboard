@@ -2,6 +2,18 @@
 
 ## 2026-12-27
 
+### Instant app and clipboard opening, suggestions in the header, 3D keys, smaller popups
+Needs the new build on **both** the phone and the PC.
+- **Custom app (PC)** opens at once: Start menu apps are launched by asking the running shell directly (no new
+  `explorer.exe`, no PowerShell), and the app list is read as soon as a remote screen connects.
+- **Remote Keyboard clipboard** opens at once: history and screenshots are read in the background, only the visible
+  cards are built, thumbnails are kept.
+- **Suggestions** moved into the header next to the connection state; the keys use the freed height.
+- **3D keys**: thin coloured rim, raised keycap with its dark side and top-right light, white legends and symbols with
+  a drop shadow; a pressed key sinks.
+- **Shortcut popups** are narrower and tighter and never taller than the screen (the middle scrolls); the "Send?"
+  confirmation has the same style.
+
 ### Fixed (Android build error)
 - **Fixed `CrossShortcutTest` unit test failures** ([CrossShortcutTest.kt](app/src/test/java/helium314/keyboard/CrossShortcutTest.kt)): Updated `customPcAppBecomesAButton` and `readyMadeButtonsAreAddedAndDrawn` to interact with custom `Dialog` views from `CrossRemoteDialogs` (`ScrollView` rows, `CheckBox` items, and uppercase cyan action buttons) instead of casting to `AlertDialog`.
 - **Fixed `:app:compileDebugKotlin` error** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): Fixed 3 `CrossPrefs.saveLearned(this, false)` calls to `CrossPrefs.saveLearned(false)` matching its `saveLearned(force: Boolean)` signature.

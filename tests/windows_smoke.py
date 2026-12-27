@@ -3,6 +3,7 @@ fail with an OSError; a wrong argument or a crash of the process is a bug and fa
 import ctypes
 import os
 import sys
+import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "windows"))
 import pcactions
@@ -36,4 +37,9 @@ assert answer is False, answer
 answer = pcactions.open_app("whoami")  # a program name, gone again at once
 print("open whoami ->", answer, flush=True)
 assert answer is True, answer
+# once the list is read, an app from it opens without PowerShell
+started = time.monotonic()
+assert pcactions._lookup_cached_app(apps[0]["n"]) == apps[0]["i"]
+assert pcactions.open_app("Notepad") is True
+print("cached launch took", round(time.monotonic() - started, 3), "s", flush=True)
 print("windows smoke ok")

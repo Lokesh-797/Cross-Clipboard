@@ -583,33 +583,52 @@ def _cache_apps_json(raw_json):
 
 
 def _lookup_cached_app(target):
-    t = target.strip()
-    tl = t.lower()
+    wanted = target.lower()
     with _apps_lock:
-        for app in _apps_cache:
-            if app.get("i") == t or app.get("n") == t:
-                return app["i"]
-        for app in _apps_cache:
-            name = str(app.get("n", "")).lower()
-            app_id = str(app.get("i", "")).lower()
-            if name == tl or tl in name or tl in app_id:
-                return app["i"]
+        apps = [(str(a.get("n", "")).lower(), str(a["i"])) for a in _apps_cache]
+    for test in (lambda n, i: i.lower() == wanted or n == wanted,
+                 lambda n, i: i.lower().startswith(wanted + "_"),  # a package name
+                 lambda n, i: wanted in n):
+        for name, app_id in apps:
+            if test(name, app_id):
+                return app_id
     return None
 
 
+_LIST_APPS = (
+    "$a=@(Get-StartApps | Sort-Object Name | ForEach-Object {@{n=$_.Name;i=$_.AppID}}); "
+    "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $a)))")
+
+
 def installed_apps():
-    """The apps of the Start menu as JSON [{"n": name, "i": app id}], for the phone's "Custom app" list."""
+    """The apps of the Start menu as JSON [{"n": name, "i": app id}], for the phone's "Custom app" list.
+    Read by a PowerShell of its own: it takes seconds, and the shared one must stay free for the keys."""
     if os.name != "nt":
         return "[]"
-    answer = _ps_eval(
-        "$a=@(Get-StartApps | Sort-Object Name | ForEach-Object {@{n=$_.Name;i=$_.AppID}}); "
-        "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $a)))").strip()
     try:
+        answer = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _LIST_APPS],
+                                capture_output=True, text=True, timeout=60, creationflags=NO_WINDOW).stdout.strip()
         decoded = base64.b64decode(answer).decode("utf-8") or "[]"
-        _cache_apps_json(decoded)
-        return decoded
-    except ValueError:
+    except (ValueError, subprocess.SubprocessError):
         return "[]"
+    _cache_apps_json(decoded)
+    return decoded
+
+
+def warm_apps():
+    """Reads the app list ahead of the first "Custom app" press, so that one opens at once too."""
+    if os.name == "nt":
+        threading.Thread(target=installed_apps, daemon=True).start()
+
+
+def _launch_app_id(app_id):
+    """Asks the running shell directly; starting another explorer.exe for this takes a second or more."""
+    try:
+        # an unused key: Windows lets the program that sent the last input bring its app to the front
+        _press(0xE8)
+        os.startfile("shell:AppsFolder\\" + app_id)
+    except OSError:
+        subprocess.Popen(["explorer.exe", "shell:AppsFolder\\" + app_id], creationflags=NO_WINDOW)
 
 
 # One line, like every script here. $t arrives as base64, so no name can break out of the script.
@@ -628,28 +647,22 @@ _OPEN_APP = "; ".join([
 
 
 def open_app(target):
-    """Opens PC software instantly using cached AppIDs, paths, or PowerShell fallback."""
+    """Opens PC software by app id, name, package name, program name or path. False when there is none."""
     target = target.strip()
     if not target:
         return False
     if os.path.exists(target):
         os.startfile(target)
         return True
-    # Fast path: launch directly from cached Start Menu AppID without PowerShell (~20ms)
-    cached_id = _lookup_cached_app(target)
-    if cached_id and os.name == "nt":
-        try:
-            subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{cached_id}"], creationflags=NO_WINDOW)
+    if os.name == "nt":
+        # an id with "!" (Store apps) or a known-folder "{GUID}\\…" id needs no looking up at all
+        app_id = target if "!" in target or target.startswith("{") else _lookup_cached_app(target)
+        if app_id:
+            _launch_app_id(app_id)
             return True
-        except Exception:
-            pass
     packed = base64.b64encode(target.encode("utf-8")).decode("ascii")
     script = f"$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{packed}')); " + _OPEN_APP
-    ok = _ps_eval(script).strip().endswith("ok")
-    if ok:
-        # Refresh cache asynchronously for future instant launches
-        threading.Thread(target=installed_apps, daemon=True).start()
-    return ok
+    return _ps_eval(script).strip().endswith("ok")
 
 
 def focus_search():

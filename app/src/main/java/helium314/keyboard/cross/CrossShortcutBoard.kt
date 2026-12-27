@@ -2,7 +2,6 @@
 package helium314.keyboard.cross
 
 import android.annotation.SuppressLint
-import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -18,6 +17,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.widget.TextView
 import android.widget.FrameLayout
 import helium314.keyboard.latin.R
 import kotlin.math.abs
@@ -462,11 +462,20 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                 MotionEvent.ACTION_UP -> {
                     stopRepeat()
                     when {
-                        control.confirm -> AlertDialog.Builder(context)
-                            .setMessage("Send \"${control.name.ifEmpty { "this shortcut" }}\"?")
-                            .setPositiveButton("Send") { _, _ -> run() }
-                            .setNegativeButton("Cancel", null)
-                            .show()
+                        control.confirm -> CrossRemoteDialogs.buildDialog(
+                            context,
+                            body = TextView(context).apply {
+                                text = "Send \"${control.name.ifEmpty { "this shortcut" }}\"?"
+                                textSize = 15f
+                                setTextColor(Color.WHITE)
+                                gravity = android.view.Gravity.CENTER
+                                val pad = (16 * resources.displayMetrics.density).toInt()
+                                setPadding(pad, pad, pad, pad)
+                            },
+                            positiveText = "Send",
+                            onPositive = { d -> d.dismiss(); run() },
+                            negativeText = "Cancel"
+                        )
                         simpleHold() -> liftAll()
                         else -> run()
                     }

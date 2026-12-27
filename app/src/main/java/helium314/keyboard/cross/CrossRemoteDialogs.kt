@@ -87,11 +87,11 @@ object CrossRemoteDialogs {
 
     fun cyanButton(ctx: Context, text: String, onClick: () -> Unit) = TextView(ctx).apply {
         this.text = text.uppercase()
-        textSize = 15f
+        textSize = 13.5f
         setTextColor(CYAN)
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.CENTER
-        setPadding(dp(ctx, 18), dp(ctx, 12), dp(ctx, 18), dp(ctx, 12))
+        setPadding(dp(ctx, 10), dp(ctx, 9), dp(ctx, 10), dp(ctx, 9))
         background = rowBg(ctx)
         isClickable = true
         setOnClickListener { onClick() }
@@ -111,29 +111,39 @@ object CrossRemoteDialogs {
     ): Dialog {
         val dlg = Dialog(ctx)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val root = LinearLayout(ctx).apply {
+        val screen = ctx.resources.displayMetrics
+        // never taller than the screen: the middle scrolls and the buttons stay in sight
+        val root = object : LinearLayout(ctx) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val limit = (screen.heightPixels * 0.82f).toInt()
+                val size = View.MeasureSpec.getSize(heightMeasureSpec)
+                val max = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) limit
+                    else minOf(limit, size)
+                super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(max, View.MeasureSpec.AT_MOST))
+            }
+        }.apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg(ctx, 16)
+            background = cardBg(ctx, 14)
         }
         if (!title.isNullOrEmpty()) {
             root.addView(TextView(ctx).apply {
                 text = title
-                textSize = 18f
+                textSize = 16f
                 setTextColor(CYAN_SOFT)
                 setTypeface(typeface, Typeface.BOLD)
                 gravity = Gravity.CENTER
-                setPadding(dp(ctx, 18), dp(ctx, 14), dp(ctx, 18), dp(ctx, 12))
+                setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 9))
             })
             root.addView(divider(ctx))
         }
-        root.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        root.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1f))
 
         if (positiveText != null || negativeText != null || neutralText != null) {
             root.addView(divider(ctx))
             val btnRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
-                setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
+                setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2))
             }
             if (negativeText != null) {
                 btnRow.addView(cyanButton(ctx, negativeText) {
@@ -155,8 +165,8 @@ object CrossRemoteDialogs {
         dlg.setContentView(root)
         dlg.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            val w = if (fullWidth) (ctx.resources.displayMetrics.widthPixels * 0.96f).toInt()
-            else (ctx.resources.displayMetrics.widthPixels * 0.90f).toInt().coerceAtMost(dp(ctx, 420))
+            val w = if (fullWidth) (screen.widthPixels * 0.96f).toInt()
+            else (screen.widthPixels * 0.82f).toInt().coerceAtMost(dp(ctx, 320))
             setLayout(w, WRAP_CONTENT)
         }
         dlg.show()
@@ -171,10 +181,10 @@ object CrossRemoteDialogs {
             if (idx > 0) list.addView(divider(ctx))
             list.addView(TextView(ctx).apply {
                 text = label
-                textSize = 16.5f
+                textSize = 15f
                 setTextColor(Color.WHITE)
                 gravity = Gravity.CENTER
-                setPadding(dp(ctx, 18), dp(ctx, 14), dp(ctx, 18), dp(ctx, 14))
+                setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10))
                 background = rowBg(ctx)
                 isClickable = true
                 setOnClickListener {
@@ -196,8 +206,8 @@ object CrossRemoteDialogs {
             if (idx > 0) list.addView(divider(ctx))
             list.addView(styleCheck(CheckBox(ctx)).apply {
                 text = label
-                textSize = 15.5f
-                setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 12))
+                textSize = 14f
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
                 setOnCheckedChangeListener { _, checked -> ticked[idx] = checked }
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
@@ -229,7 +239,7 @@ object CrossRemoteDialogs {
                 textSize = 15f
                 setTextColor(if (label.equals("Delete", true)) 0xFFFF6B6B.toInt() else Color.WHITE)
                 gravity = Gravity.CENTER
-                setPadding(dp(ctx, 20), dp(ctx, 12), dp(ctx, 20), dp(ctx, 12))
+                setPadding(dp(ctx, 18), dp(ctx, 10), dp(ctx, 18), dp(ctx, 10))
                 background = rowBg(ctx)
                 isClickable = true
                 setOnClickListener {
