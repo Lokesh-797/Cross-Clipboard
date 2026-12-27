@@ -6729,6 +6729,7 @@ def main():
         state["visible"] = False
     go("files")
     start_core()
+    remote.pcactions.warm_up()
     if send_args:
         events.put(("ipc_send", send_args))
     if start_minimized:

@@ -66,38 +66,44 @@ def _endpoint(role=0):
         raise
 
 
+_audio_role = [0]
+
+
 def set_volume(percent):
     percent = max(0, min(100, int(percent)))
     last_err = None
-    succeeded = False
     with _audio_lock:
-        for role in (0, 1):  # eConsole and eMultimedia so the active output always updates
+        roles = (_audio_role[0], 1 - _audio_role[0])
+        for role in roles:
             try:
                 endpoint, need_uninit = _endpoint(role)
                 try:
                     _call(endpoint, 7, (ctypes.c_float, ctypes.c_void_p), ctypes.c_float(percent / 100.0), None)
                     if percent > 0:  # moving the slider unmutes, like the Windows slider
                         _call(endpoint, 14, (ctypes.c_int, ctypes.c_void_p), 0, None)
-                    succeeded = True
+                    _audio_role[0] = role
+                    return
                 finally:
                     _call(endpoint, 2, ())
                     if need_uninit:
                         ctypes.windll.ole32.CoUninitialize()
             except Exception as e:
                 last_err = e
-    if not succeeded and last_err is not None:
+    if last_err is not None:
         raise last_err
 
 
 def get_volume():
     last_err = None
     with _audio_lock:
-        for role in (0, 1):
+        roles = (_audio_role[0], 1 - _audio_role[0])
+        for role in roles:
             try:
                 endpoint, need_uninit = _endpoint(role)
                 try:
                     level = ctypes.c_float()
                     _call(endpoint, 9, (ctypes.POINTER(ctypes.c_float),), ctypes.byref(level))
+                    _audio_role[0] = role
                     return int(round(level.value * 100))
                 finally:
                     _call(endpoint, 2, ())
@@ -176,11 +182,31 @@ def _ps_eval(script, marker="__CROSS_END__"):
                     raise
 
 
+_brightness_cache = [None]
+_warmed = [False]
+
+
 def warm_up():
-    """Pre-warms the background PowerShell worker so the first brightness tap is fast."""
-    if os.name != "nt":
+    """Pre-warms PowerShell and loads CIM/WMI brightness modules so even the first tap is instant."""
+    if os.name != "nt" or _warmed[0]:
         return
-    threading.Thread(target=lambda: _ps_eval("$null"), daemon=True).start()
+    _warmed[0] = True
+
+    def run():
+        try:
+            out = _ps_eval(
+                "$global:_bm = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1; "
+                "$b = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop | Select-Object -First 1; "
+                "if($b){ Write-Output $b.CurrentBrightness }"
+            )
+            for token in out.splitlines():
+                token = token.strip()
+                if token.isdigit():
+                    _brightness_cache[0] = max(0, min(100, int(token)))
+        except Exception:
+            pass
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 def _powershell(script):
@@ -192,14 +218,24 @@ def _powershell(script):
 
 
 def brightness(step):
-    out = _ps_eval(
-        "$now=(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop | "
-        "Select-Object -First 1).CurrentBrightness; "
-        f"$new=[Math]::Max(0,[Math]::Min(100,[int]$now+({int(step)}))); "
-        "Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | "
-        "Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout=[uint32]1;Brightness=[byte]$new} | Out-Null; "
-        "Write-Output $new"
-    )
+    cached = _brightness_cache[0]
+    if cached is not None:
+        new_val = max(0, min(100, int(cached) + int(step)))
+        script = (
+            "if(-not $global:_bm){ $global:_bm = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1 }; "
+            f"Invoke-CimMethod -InputObject $global:_bm -MethodName WmiSetBrightness -Arguments @{{Timeout=[uint32]1;Brightness=[byte]{new_val}}} | Out-Null; "
+            f"Write-Output {new_val}"
+        )
+    else:
+        script = (
+            "$now=(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop | "
+            "Select-Object -First 1).CurrentBrightness; "
+            f"$new=[Math]::Max(0,[Math]::Min(100,[int]$now+({int(step)}))); "
+            "$global:_bm = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1; "
+            "Invoke-CimMethod -InputObject $global:_bm -MethodName WmiSetBrightness -Arguments @{Timeout=[uint32]1;Brightness=[byte]$new} | Out-Null; "
+            "Write-Output $new"
+        )
+    out = _ps_eval(script)
     level = None
     for token in out.splitlines():
         token = token.strip()
@@ -207,6 +243,7 @@ def brightness(step):
             level = max(0, min(100, int(token)))
     if level is None:
         raise OSError("Brightness unavailable")
+    _brightness_cache[0] = level
     return ("Brightness", f"{level}%", level)
 
 

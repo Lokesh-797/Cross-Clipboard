@@ -2,6 +2,12 @@
 
 ## 2026-12-27
 
+### Fixed / Improved (Anti-aliased PIL pill bar, position nudge & faster volume/brightness response)
+Needs the new PC build.
+- **Anti-aliased rounded pill progress bar** ([windows/osd.py](windows/osd.py)): Replaced the aliased Tkinter `Canvas.create_line` bar (which looked flat/clipped on the bottom) with a cached 4× supersampled PIL `rounded_rectangle` image (`render_bar()`), and softened the popup border (`#3E3E3E → #333333`) to match Windows 11's native flyout.
+- **Fine position nudge** ([windows/osd.py](windows/osd.py)): Moved both Volume and Brightness popups `+2` right (`+S(20) → +S(22)`) and `1` down (`S(16) → S(15)`).
+- **Faster Volume & first-click Brightness** ([windows/pcactions.py](windows/pcactions.py), [windows/remote.py](windows/remote.py), [windows/crossclip.py](windows/crossclip.py)): Pre-warmed the persistent PowerShell CIM/WMI brightness worker on app startup (`remote.pcactions.warm_up()`) and cached `WmiMonitorBrightnessMethods` + current brightness so even the first brightness click responds fast. Cached the working audio endpoint role (`eConsole`/`eMultimedia`) to cut COM calls in half, and emitted the Volume OSD immediately before the COM call.
+
 ### Fixed / Improved (Seamless pill progress bar, brightness width +5% & slight left shift)
 Needs the new PC build.
 - **Fixed pill bar clipping/notches** ([windows/osd.py](windows/osd.py)): Replaced `create_oval` + `create_rectangle` on the Tkinter canvas with single round-capped `create_line(..., capstyle="round")` shapes for both the track and pink fill (`#E8B7D8`), eliminating the endcap bumps/clipping at every level.

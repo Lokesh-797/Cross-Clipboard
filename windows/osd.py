@@ -190,6 +190,29 @@ def render_icon(kind, size, color="#FFFFFF", disabled=False, muted=False, bg="#0
     return img.resize((size, size), Image.LANCZOS)
 
 
+def render_bar(width, height, track_h, pct, track_color="#9E9E9E", fill_color="#E8B7D8"):
+    """Draws a smooth 4x supersampled anti-aliased capsule progress bar with zero clipping."""
+    from PIL import Image, ImageDraw
+    S = 4
+    W, H = max(8, int(width)) * S, max(6, int(height)) * S
+    TH = max(4, int(track_h)) * S
+    pad = max(S, int(TH * 0.25))
+    y1 = (H - TH) // 2
+    y2 = y1 + TH
+    x1 = pad
+    x2 = W - pad
+    rad = TH // 2
+    img = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.rounded_rectangle((x1, y1, x2, y2), radius=rad, fill=track_color)
+    pct = max(0, min(100, int(pct)))
+    if pct > 0:
+        fx = x1 + max(TH, int((x2 - x1) * pct / 100.0))
+        fx = min(x2, fx)
+        draw.rounded_rectangle((x1, y1, fx, y2), radius=rad, fill=fill_color)
+    return img.resize((max(2, int(width)), max(2, int(height))), Image.LANCZOS)
+
+
 class OsdPopup:
     """Shows native-looking bottom-center OSD popups on Windows."""
 
@@ -201,10 +224,10 @@ class OsdPopup:
         self.job = None
         self.mode = None
         self._photo = None
+        self._bar_photo = None
         self._icon_cache = {}
-        self._pill_fill = None
+        self._bar_cache = {}
         self._pill_muted = None
-        self._pill_geo = None
 
     def _get_icon(self, kind, size, disabled=False, muted=False, bg="#0A0A0A"):
         from PIL import ImageTk
@@ -213,6 +236,15 @@ class OsdPopup:
         if photo is None:
             photo = ImageTk.PhotoImage(render_icon(kind, size, color="#FFFFFF", disabled=disabled, muted=muted, bg=bg))
             self._icon_cache[key] = photo
+        return photo
+
+    def _get_bar(self, width, height, track_h, pct, track_color, fill_color):
+        from PIL import ImageTk
+        key = (width, height, track_h, int(pct), track_color, fill_color)
+        photo = self._bar_cache.get(key)
+        if photo is None:
+            photo = ImageTk.PhotoImage(render_bar(width, height, track_h, pct, track_color, fill_color))
+            self._bar_cache[key] = photo
         return photo
 
     def _destroy(self):
@@ -227,7 +259,6 @@ class OsdPopup:
         self.win = None
         self.mode = None
         self._pill_muted = None
-        self._pill_geo = None
 
     def _make_window(self, bg, alpha):
         win = self.tk.Toplevel(self.root)
@@ -284,21 +315,16 @@ class OsdPopup:
         S = self.S
         pct = max(0, min(100, int(percent)))
         bg = "#2C2C2C"
-        border = "#3E3E3E"
+        border = "#333333"
         accent = "#E8B7D8"  # soft pale pink
         track_bg = "#9E9E9E"
         muted = (kind == "volume" and pct == 0)
 
-        # Brightness width +5% (165 -> 173); seamless round-capped lines avoid Tk oval/rect notches
         w = S(194 if show_number else 173)
         h = S(45)
         bw = S(106 if show_number else 114)
-        bh = S(14)
+        bh = S(12)
         th = max(4, S(4))
-        cy = bh / 2.0
-        pad = th / 2.0 + 1.0
-        x0 = pad
-        x1 = max(x0 + 1.0, bw - pad)
         icon_size = S(14 if kind == "brightness" else 20)
 
         created = self.win is None or not self.win.winfo_exists() or self.mode != ("pill", kind, show_number)
@@ -309,11 +335,8 @@ class OsdPopup:
             frame.pack(fill="both", expand=True)
             icon_lbl = self.tk.Label(frame, bg=bg, bd=0, width=S(20))
             icon_lbl.pack(side="left", padx=(0, S(9)))
-            bar = self.tk.Canvas(frame, width=bw, height=bh, bg=bg, highlightthickness=0, bd=0)
-            bar.pack(side="left", fill="x", expand=True)
-            # Single round-capped line for seamless capsule ends
-            bar.create_line(x0, cy, x1, cy, fill=track_bg, width=th, capstyle="round")
-            fill_line = bar.create_line(x0, cy, x0, cy, fill=accent, width=th, capstyle="round", state="hidden")
+            bar_lbl = self.tk.Label(frame, bg=bg, bd=0)
+            bar_lbl.pack(side="left", expand=True)
             num_lbl = None
             if show_number:
                 num_lbl = self.tk.Label(frame, text="", bg=bg, fg="#FFFFFF", font=("Segoe UI", 10), width=3, anchor="e")
@@ -321,26 +344,19 @@ class OsdPopup:
             self.win = win
             self.mode = ("pill", kind, show_number)
             self._icon_lbl = icon_lbl
-            self._bar = bar
+            self._bar_lbl = bar_lbl
             self._num_lbl = num_lbl
-            self._pill_fill = fill_line
             self._pill_muted = None
-            # Nudged slightly left (28 -> 20)
-            self._place_bottom_center(self.win, w, h, S(16), x_offset=S(20))
+            # Moved +2 right (20 -> 22) and 1 down (16 -> 15)
+            self._place_bottom_center(self.win, w, h, S(15), x_offset=S(22))
 
         if created or self._pill_muted != muted:
             self._photo = self._get_icon(kind, icon_size, muted=muted, bg=bg)
             self._icon_lbl.configure(image=self._photo)
             self._pill_muted = muted
 
-        bar = self._bar
-        fill_line = self._pill_fill
-        if pct > 0:
-            fx = x0 + (x1 - x0) * pct / 100.0
-            bar.itemconfigure(fill_line, state="normal")
-            bar.coords(fill_line, x0, cy, fx, cy)
-        else:
-            bar.itemconfigure(fill_line, state="hidden")
+        self._bar_photo = self._get_bar(bw, bh, th, pct, track_bg, accent)
+        self._bar_lbl.configure(image=self._bar_photo)
 
         if self._num_lbl is not None:
             self._num_lbl.configure(text=str(pct))
