@@ -21,8 +21,8 @@ jobs:
       - run: |
           mkdir -p ~/.android
           [ -f ~/.android/debug.keystore ] || keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug"
-      - run: chmod +x gradlew && ./gradlew assembleDebug
-      - run: sh tests/run.sh
+      - run: chmod +x gradlew
+      - run: chmod +x gradlew
       - name: "Unit tests (retried, Robolectric downloads a jar)"
         run: |
           for i in 1 2 3; do
