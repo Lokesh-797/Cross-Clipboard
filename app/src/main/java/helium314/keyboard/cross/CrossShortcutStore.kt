@@ -35,12 +35,7 @@ class CrossControl(var type: String) {
 
     fun copy() = from(toJson())
 
-    fun bitmap(): Bitmap? = if (icon.isEmpty()) null else try {
-        val bytes = Base64.decode(icon, Base64.NO_WRAP)
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-    } catch (_: IllegalArgumentException) {
-        null
-    }
+    fun bitmap() = decodeIcon(icon)
 
     companion object {
         fun from(o: JSONObject) = CrossControl(o.optString("type", "button")).apply {
@@ -63,6 +58,13 @@ class CrossControl(var type: String) {
         fun waitOf(entry: String): Long? =
             if (entry.startsWith("wait ")) entry.substring(5).toLongOrNull()?.coerceIn(0, 30_000) else null
 
+        fun decodeIcon(data: String): Bitmap? = if (data.isEmpty()) null else try {
+            val bytes = Base64.decode(data, Base64.NO_WRAP)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+
         fun encodeIcon(source: Bitmap): String {
             val scale = 128f / maxOf(source.width, source.height)
             val small = if (scale >= 1f) source else Bitmap.createScaledBitmap(source,
@@ -76,6 +78,10 @@ class CrossControl(var type: String) {
 
 class CrossShortcut(val id: String = UUID.randomUUID().toString()) {
     var name = ""
+    var icon = "" // picture chosen when saving, small PNG, base64
+
+    fun bitmap() = CrossControl.decodeIcon(icon)
+
     var pad = CrossPadSplit.AUTO // largest touchpad height, percent; AUTO fills below the controls
     val controls = mutableListOf<CrossControl>()
 }
@@ -90,6 +96,7 @@ object CrossShortcutStore {
             val o = all.getJSONObject(i)
             CrossShortcut(o.getString("id")).apply {
                 name = o.optString("name")
+                icon = o.optString("icon")
                 pad = o.optInt("padLimit", CrossPadSplit.AUTO).coerceIn(CrossPadSplit.MIN, CrossPadSplit.AUTO)
                 val list = o.optJSONArray("controls") ?: JSONArray()
                 for (j in 0 until list.length()) controls.add(CrossControl.from(list.getJSONObject(j)))
@@ -110,7 +117,7 @@ object CrossShortcutStore {
     private fun write(context: Context, all: List<CrossShortcut>) {
         val array = JSONArray()
         all.forEach { s ->
-            array.put(JSONObject().put("id", s.id).put("name", s.name).put("padLimit", s.pad)
+            array.put(JSONObject().put("id", s.id).put("name", s.name).put("icon", s.icon).put("padLimit", s.pad)
                 .put("controls", JSONArray(s.controls.map { it.toJson() })))
         }
         context.prefs().edit { putString(PREF, array.toString()) }

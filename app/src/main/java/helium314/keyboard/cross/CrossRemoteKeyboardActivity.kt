@@ -15,7 +15,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 
-/** A PC keyboard: several keys can be held at once. Ctrl/Shift/Alt/Win: a tap sends the key, a long press holds it. FN LOCK: F1-F12 become media keys. */
+/** A PC keyboard: several keys can be held at once. Ctrl/Shift/Alt/Win: a tap sends the key, a long press holds it. FN LOCK: F1-F12 work like on an ASUS laptop. */
 class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     private var keyboard: PcKeyboardView? = null
     override val toolName get() = "Keyboard"
@@ -42,7 +42,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         private var fnLock = false
         private val sent = HashMap<Int, Int>() // pointer id -> key code that was pressed
         private var repeatingCode = 0
-        private val rows: List<Row> = listOf(
+        private val tallRows: List<Row> = listOf(
             Row(0.7f, listOf(Key("PRT\nSC", 44), Key("INSERT", 45), Key("HOME", 36), Key("END", 35),
                 Key("PG\nUP", 33), Key("PG\nDN", 34))),
             Row(0.7f, (1..6).map { Key("F$it", 111 + it) }),
@@ -58,7 +58,23 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 Key("<\n,", 188), Key(">\n.", 190), Key("?\n/", 191), s("↑", 38), s("FN\nLOCK", FN))),
             Row(1f, listOf(s("CTRL", 17), s("WIN", 91), s("ALT", 18), s("SPACE", 32, 4f), s("←", 37), s("↓", 40), s("→", 39)))
         )
-        private val keys = rows.flatMap { it.keys }
+        /** Landscape: laid out like a laptop keyboard. */
+        private val wideRows: List<Row> = listOf(
+            Row(0.8f, listOf(s("ESC", 27)) + (1..12).map { Key("F$it", 111 + it) } + s("DEL", 46)),
+            Row(1f, listOf(Key("~\n`", 192)) + listOf("!\n1", "@\n2", "#\n3", "\$\n4", "%\n5", "^\n6", "&\n7", "*\n8",
+                "(\n9", ")\n0").map { Key(it, it.last().code) } +
+                listOf(Key("_\n-", 189), Key("+\n=", 187), s("BACK ←", 8, 2f), s("HOME", 36))),
+            Row(1f, listOf(s("TAB", 9, 1.5f)) + "QWERTYUIOP".map { Key(it.toString(), it.code) } +
+                listOf(Key("{\n[", 219), Key("}\n]", 221), Key("|\n\\", 220, 1.5f), s("END", 35))),
+            Row(1f, listOf(s("CAPS LOCK", 20, 2f)) + "ASDFGHJKL".map { Key(it.toString(), it.code) } +
+                listOf(Key(":\n;", 186), Key("\"\n'", 222), s("ENTER", 13, 2f), s("PG UP", 33))),
+            Row(1f, listOf(s("SHIFT", 16, 3f)) + "ZXCVBNM".map { Key(it.toString(), it.code) } +
+                listOf(Key("<\n,", 188), Key(">\n.", 190), Key("?\n/", 191), s("↑", 38), s("FN LOCK", FN), s("PG DN", 34))),
+            Row(1f, listOf(s("CTRL", 17, 1.5f), s("WIN", 91), s("ALT", 18, 1.5f), s("SPACE", 32, 7f), s("PRT SC", 44),
+                s("←", 37), s("↓", 40), s("→", 39), s("INSERT", 45)))
+        )
+        private var rows = tallRows
+        private var keys = rows.flatMap { it.keys }
         private val density = resources.displayMetrics.density
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * density }
@@ -83,6 +99,8 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            rows = if (pick == null && w > h) wideRows else tallRows
+            keys = rows.flatMap { it.keys }
             val unit = h / rows.sumOf { it.height.toDouble() }.toFloat()
             var top = 0f
             rows.forEach { row ->
@@ -150,7 +168,11 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             return true
         }
 
-        private fun codeOf(key: Key) = (if (fnLock) FN_KEYS[key.vk]?.second else null) ?: key.vk
+        /** What the key does under FN LOCK: a combination or a PC command, null when it is unchanged. */
+        private fun fnEntry(key: Key) = if (fnLock) FN_KEYS[key.vk]?.second else null
+
+        /** The single key behind it, so that it can be held and repeated; null for combinations and commands. */
+        private fun codeOf(key: Key) = fnEntry(key).let { if (it == null) key.vk else CrossRemoteKeys.NAMED[it] }
 
         /** The modifiers that are switched on, in the order shortcuts are written. */
         fun modifierNames() = listOf("Ctrl" to CrossRemoteKeys.CTRL, "Shift" to CrossRemoteKeys.SHIFT,
@@ -166,8 +188,9 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 if (key.modifier) {
                     if (!latched.remove(key.vk)) latched.add(key.vk)
                 } else {
-                    val code = codeOf(key)
-                    val name = CrossRemoteKeys.NAMED.entries.firstOrNull { it.value == code }?.key ?: return
+                    val entry = fnEntry(key)
+                    if (entry != null && CrossRemoteKeys.isPcCommand(entry)) return pick.invoke(entry)
+                    val name = entry ?: CrossRemoteKeys.NAMED.entries.firstOrNull { it.value == key.vk }?.key ?: return
                     pick.invoke((modifierNames() + name).joinToString("+"))
                 }
                 return
@@ -192,6 +215,14 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             }
             held.values.filter { it.modifier }.forEach { combined.add(it.vk) }
             val code = codeOf(key)
+            if (code == null) {
+                // a combination or a PC command: done once, at once
+                val entry = fnEntry(key) ?: return
+                if (CrossRemoteKeys.isPcCommand(entry)) send(entry)
+                else CrossRemoteKeys.commands(entry).let { (down, up) -> (down + up).forEach { send(it) } }
+                sent[pointer] = 0
+                return
+            }
             sent[pointer] = code
             send("kd $code")
             stopRepeat()
@@ -215,7 +246,8 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 return
             }
             if (repeating === key) stopRepeat()
-            send("ku ${sent.remove(pointer) ?: key.vk}")
+            val code = sent.remove(pointer) ?: key.vk
+            if (code != 0) send("ku $code")
         }
 
         private fun stopRepeat() {
@@ -227,7 +259,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             stopRepeat()
             holds.values.forEach { repeats.removeCallbacks(it) }
             holds.clear()
-            (held.entries.map { sent[it.key] ?: it.value.vk } + latched).toSet().forEach { send("ku $it") }
+            (held.entries.map { sent[it.key] ?: it.value.vk } + latched).toSet().filter { it != 0 }.forEach { send("ku $it") }
             sent.clear()
             held.clear()
             latched.clear()
@@ -238,11 +270,12 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
 
         private companion object {
             const val FN = -1 // handled on the phone: a PC's own Fn key cannot be sent
-            /** What F1-F12 do while FN LOCK is on. */
-            val FN_KEYS = mapOf(112 to ("MUTE" to 173), 113 to ("VOL −" to 174), 114 to ("VOL +" to 175),
-                115 to ("PREV" to 177), 116 to ("PLAY" to 179), 117 to ("NEXT" to 176), 118 to ("STOP" to 178),
-                119 to ("WEB\nHOME" to 172), 120 to ("SEARCH" to 170), 121 to ("MAIL" to 180),
-                122 to ("REFRESH" to 168), 123 to ("CALC" to 183))
+            /** What F1-F12 do while FN LOCK is on: label to show, and what is sent. */
+            val FN_KEYS = mapOf(112 to ("MUTE" to "Mute"), 113 to ("VOL −" to "Volume down"),
+                114 to ("VOL +" to "Volume up"), 115 to ("BRIGHT\n−" to "fn brightness-"),
+                116 to ("BRIGHT\n+" to "fn brightness+"), 117 to ("TOUCH\nPAD" to "Ctrl+Win+F24"),
+                118 to ("KEY\nLIGHT" to "fn kblight"), 119 to ("PROJECT" to "Win+P"), 120 to ("LOCK" to "power lock"),
+                121 to ("CAMERA" to "fn camera"), 122 to ("SNIP" to "Win+Shift+S"), 123 to ("MY\nASUS" to "fn myasus"))
             fun s(label: String, vk: Int, width: Float = 1f) = Key(label, vk, width, true)
         }
     }

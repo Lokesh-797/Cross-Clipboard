@@ -22,6 +22,7 @@ import android.widget.FrameLayout
 import helium314.keyboard.latin.R
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.roundToInt
 
 /**
  * The controls of one shortcut. While [editing] they can be dragged and long pressed; otherwise they send
@@ -45,6 +46,13 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
         controls.clear()
         controls.addAll(items)
         items.forEach { addView(Holder(context, it)) }
+    }
+
+    private var pcVolume = 50 // the PC's volume, as far as it is known
+
+    fun setVolume(percent: Int) {
+        pcVolume = percent.coerceIn(0, 100)
+        for (i in 0 until childCount) (getChildAt(i) as Holder).refresh()
     }
 
     /** How far down the controls reach, percent of the canvas. */
@@ -102,6 +110,8 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
         init {
             addView(inner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
+
+        fun refresh() = inner.invalidate()
 
         fun release() {
             removeCallbacks(longPress)
@@ -180,7 +190,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
         private var knobX = 0f
         private var knobY = 0f
         private var last = 0f
-        private var level = 0.5f // where the volume knob was left; the PC's real level is not known here
+        private var sentVolume = -1
         private var muting = false
         private val joystickMouse = object : Runnable {
             override fun run() {
@@ -303,7 +313,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             canvas.drawRoundRect(mute, 14 * density, 14 * density, border)
             drawSymbol(canvas, muteSymbol, mute, 0.6f)
             val (from, to) = track(box)
-            val at = from + (to - from) * level
+            val at = from + (to - from) * pcVolume / 100f
             val t = 3 * density
             val knob = minOf(12 * density, minOf(box.width(), box.height()) * 0.3f)
             fill.color = 0xFF27506A.toInt()
@@ -319,29 +329,26 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             }
         }
 
-        /** Dragging sends one volume key for every 2 percent of the track (one Windows volume step). */
+        /** A tap or drag sets the PC's volume to exactly where the knob is. */
         private fun volume(event: MotionEvent) {
             val box = RectF(2 * density, 2 * density, width - 2 * density, height - 2 * density)
             val action = event.actionMasked
-            val (from, to) = track(box)
-            val at = (((if (vertical()) event.y else event.x) - from) / (to - from))
             if (action == MotionEvent.ACTION_DOWN) {
                 muting = muteBox(box).contains(event.x, event.y)
-                last = at
+                sentVolume = -1
                 if (muting) tap("kd 173")
-                return
             }
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                muting = false
-                return
+            if (!muting && action != MotionEvent.ACTION_CANCEL) {
+                val (from, to) = track(box)
+                val at = ((if (vertical()) event.y else event.x) - from) / (to - from)
+                val percent = (at * 100).roundToInt().coerceIn(0, 100)
+                if (percent != sentVolume) {
+                    sentVolume = percent
+                    this@CrossShortcutBoard.pcVolume = percent
+                    send("vol $percent")
+                }
             }
-            if (muting) return
-            while (abs(at - last) >= 0.02f) {
-                val up = at > last
-                last += if (up) 0.02f else -0.02f
-                level = (level + if (up) 0.02f else -0.02f).coerceIn(0f, 1f)
-                tap("kd ${if (up) 175 else 174}")
-            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) muting = false
         }
 
         private fun drawSymbol(canvas: Canvas, drawable: Drawable?, box: RectF, part: Float) {
@@ -485,7 +492,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
 
         /** One keystroke without timing or confirmation follows the finger like a real key. */
         private fun simpleHold() = !control.useScript && control.keys.size == 1 && control.duration == 0 && !control.confirm &&
-            !control.keys[0].startsWith("power ")
+            !CrossRemoteKeys.isPcCommand(control.keys[0])
 
         /** Sends the script or the keystrokes one after the other. */
         private fun run() {
@@ -505,7 +512,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                     val wait = CrossControl.waitOf(it)
                     when {
                         wait != null -> delay += wait
-                        it.startsWith("power ") -> {
+                        CrossRemoteKeys.isPcCommand(it) -> {
                             later { send(it) }
                             delay += 300
                         }

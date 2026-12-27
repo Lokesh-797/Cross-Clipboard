@@ -28,21 +28,24 @@ object CrossRemoteKeys {
         put("Volume up", 175); put("Volume down", 174); put("Mute", 173)
         put("Browser back", 166); put("Browser forward", 167); put("Browser refresh", 168); put("Browser stop", 169)
         put("Browser search", 170); put("Browser favorites", 171); put("Browser home", 172)
+        put("F24", 135)
         put("Mail", 180); put("Media player", 181); put("My computer", 182); put("Calculator", 183)
     }
     val MOUSE = linkedMapOf("Left click" to "l", "Right click" to "r", "Middle click" to "m")
+
+    /** Entries the PC app carries out itself, sent as they are. */
+    fun isPcCommand(entry: String) = entry.startsWith("power ") || entry.startsWith("fn ")
 
     /** "Ctrl+Shift+I" (or a mouse action) as the commands that press and release it. */
     fun commands(combo: String): Pair<List<String>, List<String>> {
         MOUSE[combo]?.let { return listOf("bd $it") to listOf("bu $it") }
         val codes = mutableListOf<Int>()
         var rest = combo
-        for ((name, code) in listOf("Ctrl" to CTRL, "Shift" to SHIFT, "Alt" to ALT, "Win" to WIN)) {
-            if (rest == name) break
-            if (rest.startsWith("$name+")) {
-                codes.add(code)
-                rest = rest.substring(name.length + 1)
-            }
+        val modifiers = listOf("Ctrl" to CTRL, "Shift" to SHIFT, "Alt" to ALT, "Win" to WIN)
+        while (true) {
+            val (name, code) = modifiers.firstOrNull { rest.startsWith(it.first + "+") } ?: break
+            codes.add(code)
+            rest = rest.substring(name.length + 1)
         }
         val last = when (rest) {
             "Ctrl" -> CTRL

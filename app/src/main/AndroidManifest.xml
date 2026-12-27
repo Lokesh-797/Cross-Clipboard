@@ -120,6 +120,7 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
                 android:windowSoftInputMode="adjustResize"
                 android:exported="false" />
         <activity android:name="helium314.keyboard.cross.CrossRemoteKeyboardActivity"
+                android:screenOrientation="sensorLandscape"
                 android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
                 android:exported="false" />
         <activity android:name="helium314.keyboard.cross.CrossTouchpadActivity"

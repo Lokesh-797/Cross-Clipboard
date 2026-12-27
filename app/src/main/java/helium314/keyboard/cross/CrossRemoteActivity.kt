@@ -74,7 +74,7 @@ class CrossRemoteActivity : CrossScreen() {
         val tile = toolTile(shortcut.name, R.drawable.ic_cross_remote) {
             startActivity(Intent(context, CrossShortcutActivity::class.java).putExtra("id", shortcut.id))
         } as LinearLayout
-        shortcut.controls.firstNotNullOfOrNull { it.bitmap() }?.let { picture ->
+        shortcut.bitmap()?.let { picture ->
             val image = tile.getChildAt(0) as ImageView
             image.imageTintList = null
             image.setImageBitmap(picture)

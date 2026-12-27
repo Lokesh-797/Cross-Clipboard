@@ -2,6 +2,15 @@
 
 ## 2026-12-27
 
+### Changed (shortcut icon, FN LOCK keys, landscape keyboard, exact volume)
+Needs the new build on **both** the phone and the PC.
+- **Shortcut icon:** choose one in the save dialog; without one the tile shows the default icon (no longer a key's picture).
+- **No empty buttons:** OK is refused until the button has a key or a script.
+- **FN LOCK** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt), [windows/pcactions.py](windows/pcactions.py)): F1-F12 = mute, volume down / up, brightness down / up, touchpad on/off, keyboard light, project screen, lock, camera on/off, screenshot, MyASUS. Keyboard light and camera use the ASUS driver.
+- **Remote keyboard opens in landscape** with a laptop style layout.
+- **Volume slider:** sends the exact percentage, one tap jumps there, and it follows the PC's volume.
+- **Fixed:** Win+Shift+S (Screenshot) only sent the Win key.
+
 ### Fixed (icons crash, camera waiting, mouse button vibration)
 Needs the new build on **both** the phone and the PC.
 - **Crash when adding media, power or default shortcut buttons:** the icon files had a wrong XML namespace. A test ([CrossShortcutTest.kt](app/src/test/java/helium314/keyboard/CrossShortcutTest.kt)) now adds every ready made button in CI.

@@ -25,6 +25,7 @@ import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import helium314.keyboard.latin.R
 
 /** Builds a shortcut: add controls, drag them into place, try them, then save. */
 class CrossShortcutEditorActivity : CrossRemoteScreen() {
@@ -32,6 +33,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     private lateinit var board: CrossShortcutBoard
     private lateinit var preview: TextView
     private var iconPicked: ((String) -> Unit)? = null
+    override val volumeBoard get() = if (::board.isInitialized) board else null
 
     override fun body(): View {
         val id = intent.getStringExtra("id")
@@ -98,11 +100,39 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
             setSingleLine()
             setText(shortcut.name)
         }
+        var icon = shortcut.icon
+        val picture = ImageView(this)
+        fun showIcon() {
+            val chosen = CrossControl.decodeIcon(icon)
+            if (chosen != null) picture.setImageBitmap(chosen)
+            else picture.setImageResource(R.drawable.ic_cross_remote)
+        }
+        showIcon()
+        val iconRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(context).apply { text = "Icon" }, LinearLayout.LayoutParams(dp(56), WRAP_CONTENT))
+            addView(picture, LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(Button(context).apply {
+                text = "Add icon"
+                setOnClickListener { pickIcon { icon = it; showIcon() } }
+            })
+            addView(Button(context).apply {
+                text = "Default"
+                setOnClickListener { icon = ""; showIcon() }
+            })
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(name)
+            addView(iconRow)
+        }
         AlertDialog.Builder(this)
             .setTitle("Save this shortcut?")
-            .setView(name)
+            .setView(box)
             .setPositiveButton("Save") { _, _ ->
                 shortcut.name = name.text.toString().trim().ifEmpty { "Shortcut" }.take(30)
+                shortcut.icon = icon
                 CrossShortcutStore.save(this, shortcut)
                 toast("Shortcut saved")
                 finish()
@@ -286,6 +316,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
                         text = when {
                             wait != null -> "      ⏱ Wait $wait ms      🗑"
                             key.startsWith("power ") -> "Power: ${key.substring(6)}      🗑"
+                            key.startsWith("fn ") -> "Fn: ${key.substring(3)}      🗑"
                             else -> "$key      🗑"
                         }
                         textSize = 16f
@@ -356,9 +387,17 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
             box.addView(confirm)
         }
 
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setView(ScrollView(this).apply { addView(box) })
-            .setPositiveButton("OK") { _, _ ->
+            .setPositiveButton("OK", null)
+            .setNegativeButton("Cancel", null)
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (control.type == "button") {
+                    val empty = if (useScript?.isChecked == true) script?.text.isNullOrBlank()
+                        else control.keys.none { CrossControl.waitOf(it) == null }
+                    if (empty) return@setOnClickListener toast("Add a key first")
+                }
                 control.name = name.text.toString().trim().take(30)
                 control.useScript = useScript?.isChecked == true
                 control.script = script?.text?.toString().orEmpty().take(2000)
@@ -373,10 +412,9 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
                 // a wait only makes sense between two keystrokes
                 while (control.keys.firstOrNull()?.let { CrossControl.waitOf(it) } != null) control.keys.removeAt(0)
                 while (control.keys.lastOrNull()?.let { CrossControl.waitOf(it) } != null) control.keys.removeAt(control.keys.lastIndex)
+                dialog.dismiss()
                 done(control)
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
     }
 
     private fun addStroke(keys: MutableList<String>, changed: () -> Unit) {

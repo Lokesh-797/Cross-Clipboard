@@ -7,6 +7,8 @@ import android.graphics.Canvas
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import helium314.keyboard.cross.CrossRemoteKeyboardActivity
+import helium314.keyboard.cross.CrossRemoteKeys
 import helium314.keyboard.cross.CrossShortcutEditorActivity
 import helium314.keyboard.cross.CrossShortcutPresets
 import org.junit.runner.RunWith
@@ -16,6 +18,7 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
 import kotlin.test.Test
+import kotlin.test.assertEquals
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -37,6 +40,23 @@ class CrossShortcutTest {
         val list = dialog.listView
         list.performItemClick(list.adapter.getView(position, null, list), position, position.toLong())
         ShadowLooper.idleMainLooper()
+    }
+
+    @Test
+    fun combinationsKeepEveryKey() {
+        assertEquals(listOf("kd 91", "kd 16", "kd 83"), CrossRemoteKeys.commands("Win+Shift+S").first)
+        CrossShortcutPresets.GROUPS.flatMap { it.second }.filterNot { CrossRemoteKeys.isPcCommand(it.keys) }.forEach {
+            assertEquals(it.keys.split('+').size, CrossRemoteKeys.commands(it.keys).first.size, it.keys)
+        }
+    }
+
+    @Test
+    fun keyboardIsDrawnInLandscape() {
+        val view = Robolectric.buildActivity(CrossRemoteKeyboardActivity::class.java).setup().get().window.decorView
+        view.measure(View.MeasureSpec.makeMeasureSpec(2200, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY))
+        view.layout(0, 0, 2200, 1080)
+        view.draw(Canvas(Bitmap.createBitmap(2200, 1080, Bitmap.Config.ARGB_8888)))
     }
 
     /** Every group under "Add controls", with everything ticked, through the real editor screen. */

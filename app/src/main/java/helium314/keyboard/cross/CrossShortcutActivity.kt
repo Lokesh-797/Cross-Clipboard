@@ -7,6 +7,7 @@ import android.view.View
 class CrossShortcutActivity : CrossRemoteScreen() {
     private var board: CrossShortcutBoard? = null
     private var touchpad: CrossTouchpadView? = null
+    override val volumeBoard get() = board
     override val toolName: String
         get() = "shortcut " + CrossShortcutStore.load(this).firstOrNull { it.id == intent.getStringExtra("id") }?.name.orEmpty()
 

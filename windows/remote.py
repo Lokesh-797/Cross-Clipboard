@@ -5,6 +5,8 @@ import struct
 import threading
 import time
 
+import pcactions
+
 R_COMMAND, R_FRAME, R_PHOTO, R_PING = 1, 2, 3, 4
 
 BUTTON_FLAGS = {"l": (0x0002, 0x0004), "r": (0x0008, 0x0010), "m": (0x0020, 0x0040)}  # down, up
@@ -64,6 +66,28 @@ class _Windows:
     def open(self, target):
         os.startfile(target)
 
+    def fn(self, name, report):
+        action, problem = pcactions.FN_ACTIONS[name]
+
+        def run():
+            try:
+                action()
+            except Exception:
+                report(problem)
+        threading.Thread(target=run, daemon=True).start()
+
+    def volume(self, percent):
+        try:
+            pcactions.set_volume(percent)
+        except Exception as e:  # no speakers, audio service stopped
+            raise OSError(str(e))
+
+    def read_volume(self):
+        try:
+            return pcactions.get_volume()
+        except Exception:
+            return None
+
     def power(self, action):
         if action == "lock":  # Win+L cannot be injected
             self.user32.LockWorkStation()
@@ -97,11 +121,22 @@ class _Recorder:
     def power(self, action):
         self.log.append(("power", action))
 
+    def fn(self, name, report):
+        self.log.append(("fn", name))
+
+    def volume(self, percent):
+        self.log.append(("volume", percent))
+
+    def read_volume(self):
+        sets = [entry[1] for entry in self.log if entry[0] == "volume"]
+        return sets[-1] if sets else 40
+
 
 class Injector:
     """Runs the phone's input commands and remembers what is held, so nothing stays stuck."""
 
-    def __init__(self, backend=None):
+    def __init__(self, backend=None, report=lambda problem: None):
+        self.report = report
         self.backend = backend or (_Windows() if os.name == "nt" else _Recorder())
         self.keys, self.buttons = set(), set()
 
@@ -131,6 +166,10 @@ class Injector:
             elif op == "power" and arg in POWER_ACTIONS:
                 self.release_all()
                 self.backend.power(arg)
+            elif op == "fn" and arg in pcactions.FN_ACTIONS:
+                self.backend.fn(arg, self.report)
+            elif op == "vol":
+                self.backend.volume(max(0, min(100, int(arg))))
             elif op == "open" and arg.strip():
                 self.backend.open(arg.strip())
         except (ValueError, OSError):
@@ -145,7 +184,26 @@ class Injector:
 
 def serve_input(channel, notify=lambda tool: None):
     """Handles one remote control session until the phone leaves."""
-    injector = Injector()
+    def tell(text):
+        try:
+            channel.command(text)
+        except OSError:
+            pass
+
+    injector = Injector(report=lambda problem: tell("note " + problem))
+    left = threading.Event()
+    known = [None]  # the volume the phone already shows
+
+    def watch_volume():
+        """Keeps the phone's slider at the PC's volume, however that was changed."""
+        while not left.is_set():
+            level = injector.backend.read_volume()
+            if level is not None and level != known[0]:
+                known[0] = level
+                tell(f"volume {level}")
+            left.wait(0.7)
+
+    watcher = None
     try:
         while True:
             kind, body = channel.receive()
@@ -153,11 +211,19 @@ def serve_input(channel, notify=lambda tool: None):
                 line = body.decode("utf-8", "replace")
                 if line.startswith("notify "):
                     notify(line[7:80])
+                elif line == "vol?":
+                    known[0] = None
+                    if watcher is None:
+                        watcher = threading.Thread(target=watch_volume, daemon=True)
+                        watcher.start()
                 else:
+                    if line.startswith("vol ") and line[4:].isdigit():
+                        known[0] = int(line[4:])
                     injector.run(line)
     except OSError:
         pass
     finally:
+        left.set()
         injector.release_all()
 
 

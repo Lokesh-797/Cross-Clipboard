@@ -11,6 +11,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import kotlin.math.roundToInt
 
 /** Full screen remote control: a status line, the controls, and the link that lives while visible. */
@@ -24,6 +25,16 @@ abstract class CrossRemoteScreen : Activity() {
     /** Name shown in the PC notification, null for none. */
     protected open val toolName: String? get() = null
 
+    /** A board whose volume slider should follow the PC's volume. */
+    protected open val volumeBoard: CrossShortcutBoard? get() = null
+
+    private fun onPcCommand(text: String) {
+        when {
+            text.startsWith("volume ") -> text.substring(7).toIntOrNull()?.let { volumeBoard?.setVolume(it) }
+            text.startsWith("note ") -> Toast.makeText(this, text.substring(5), Toast.LENGTH_LONG).show()
+        }
+    }
+
     /** The controls below the status line. */
     abstract fun body(): View
 
@@ -35,7 +46,8 @@ abstract class CrossRemoteScreen : Activity() {
         link = CrossRemoteLink(this, "input", { text, connected ->
             status.text = text
             status.setTextColor(if (connected) 0xFF3CE08E.toInt() else 0xFFF6BD41.toInt())
-        }, tool = toolName)
+            if (connected && volumeBoard != null) link.command("vol?")
+        }, ::onPcCommand, toolName)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
