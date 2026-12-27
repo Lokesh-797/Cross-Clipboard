@@ -49,8 +49,10 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
     }
 
     private var pcVolume = 50 // the PC's volume, as far as it is known
+    private var lastVolumeDragAt = 0L
 
     fun setVolume(percent: Int) {
+        if (System.currentTimeMillis() - lastVolumeDragAt < 900L) return
         pcVolume = percent.coerceIn(0, 100)
         for (i in 0 until childCount) (getChildAt(i) as Holder).refresh()
     }
@@ -344,6 +346,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                 val percent = (at * 100).roundToInt().coerceIn(0, 100)
                 if (percent != sentVolume) {
                     sentVolume = percent
+                    this@CrossShortcutBoard.lastVolumeDragAt = System.currentTimeMillis()
                     this@CrossShortcutBoard.pcVolume = percent
                     send("vol $percent")
                 }

@@ -29,8 +29,8 @@ def _call(obj, index, types, *args):
         raise OSError(f"COM error {result & 0xFFFFFFFF:08X}")
 
 
-def _endpoint():
-    """IAudioEndpointVolume of the default speakers; the caller releases it and uninitializes if returned True."""
+def _endpoint(role=0):
+    """IAudioEndpointVolume of the default speakers; role 0=eConsole, 1=eMultimedia."""
     ole32 = ctypes.windll.ole32
     ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
     ole32.CoInitializeEx.restype = ctypes.c_long
@@ -51,7 +51,7 @@ def _endpoint():
         if result < 0:
             raise OSError(f"no audio service ({result & 0xFFFFFFFF:08X})")
         try:
-            _call(enumerator, 4, (ctypes.c_int, ctypes.c_int, out), 0, 1, ctypes.byref(device))  # eRender, eMultimedia
+            _call(enumerator, 4, (ctypes.c_int, ctypes.c_int, out), 0, role, ctypes.byref(device))  # eRender
             try:
                 _call(device, 3, (ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, out),
                       ctypes.byref(_guid("{5CDF2C82-841E-4546-9722-0CF74078229A}")), 23, None, ctypes.byref(volume))
@@ -68,29 +68,46 @@ def _endpoint():
 
 def set_volume(percent):
     percent = max(0, min(100, int(percent)))
+    last_err = None
+    succeeded = False
     with _audio_lock:
-        endpoint, need_uninit = _endpoint()
-        try:
-            _call(endpoint, 7, (ctypes.c_float, ctypes.c_void_p), ctypes.c_float(percent / 100.0), None)
-            if percent > 0:  # moving the slider unmutes, like the Windows slider
-                _call(endpoint, 14, (ctypes.c_int, ctypes.c_void_p), 0, None)
-        finally:
-            _call(endpoint, 2, ())
-            if need_uninit:
-                ctypes.windll.ole32.CoUninitialize()
+        for role in (0, 1):  # eConsole and eMultimedia so the active output always updates
+            try:
+                endpoint, need_uninit = _endpoint(role)
+                try:
+                    _call(endpoint, 7, (ctypes.c_float, ctypes.c_void_p), ctypes.c_float(percent / 100.0), None)
+                    if percent > 0:  # moving the slider unmutes, like the Windows slider
+                        _call(endpoint, 14, (ctypes.c_int, ctypes.c_void_p), 0, None)
+                    succeeded = True
+                finally:
+                    _call(endpoint, 2, ())
+                    if need_uninit:
+                        ctypes.windll.ole32.CoUninitialize()
+            except Exception as e:
+                last_err = e
+    if not succeeded and last_err is not None:
+        raise last_err
 
 
 def get_volume():
+    last_err = None
     with _audio_lock:
-        endpoint, need_uninit = _endpoint()
-        try:
-            level = ctypes.c_float()
-            _call(endpoint, 9, (ctypes.POINTER(ctypes.c_float),), ctypes.byref(level))
-            return int(round(level.value * 100))
-        finally:
-            _call(endpoint, 2, ())
-            if need_uninit:
-                ctypes.windll.ole32.CoUninitialize()
+        for role in (0, 1):
+            try:
+                endpoint, need_uninit = _endpoint(role)
+                try:
+                    level = ctypes.c_float()
+                    _call(endpoint, 9, (ctypes.POINTER(ctypes.c_float),), ctypes.byref(level))
+                    return int(round(level.value * 100))
+                finally:
+                    _call(endpoint, 2, ())
+                    if need_uninit:
+                        ctypes.windll.ole32.CoUninitialize()
+            except Exception as e:
+                last_err = e
+    if last_err is not None:
+        raise last_err
+    return 0
 
 
 def caps_lock():
@@ -100,21 +117,43 @@ def caps_lock():
     return bool(ctypes.windll.user32.GetKeyState(0x14) & 1)
 
 
+def touchpad_enabled():
+    """Returns True/False for Windows Precision Touchpad state, or None if unavailable."""
+    if os.name != "nt":
+        return None
+    try:
+        import winreg
+        path = r"Software\Microsoft\Windows\CurrentVersion\PrecisionTouchPad\Status"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_READ) as key:
+            val, _ = winreg.QueryValueEx(key, "Enabled")
+            return bool(val)
+    except Exception:
+        return None
+
+
 def _powershell(script):
     done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
-                          stdin=subprocess.DEVNULL, capture_output=True, timeout=30, creationflags=NO_WINDOW)
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
     if done.returncode != 0:
         raise OSError("PowerShell failed")
+    return done.stdout.strip()
 
 
 def brightness(step):
-    _powershell(
+    out = _powershell(
         "$ErrorActionPreference='Stop';"
         "$now=(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Select-Object -First 1)"
         ".CurrentBrightness;"
         f"$new=[Math]::Max(0,[Math]::Min(100,[int]$now+({int(step)})));"
         "Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | "
-        "Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout=[uint32]1;Brightness=[byte]$new}")
+        "Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout=[uint32]1;Brightness=[byte]$new} | Out-Null;"
+        "Write-Output $new")
+    level = None
+    for token in out.splitlines():
+        token = token.strip()
+        if token.isdigit():
+            level = max(0, min(100, int(token)))
+    return ("Brightness", f"{level}%" if level is not None else "Updated", level)
 
 
 def project():
@@ -135,7 +174,6 @@ class _Asus:
     """The ASUS system control driver (ATKACPI), present on ASUS laptops."""
     DSTS, DEVS = 0x53545344, 0x53564544
     KEYBOARD_LIGHT = 0x00050021
-    CAMERA = (0x00060078, 0x00060013)  # shutter, or the webcam switch
 
     def __enter__(self):
         self.kernel32 = ctypes.windll.kernel32
@@ -171,17 +209,23 @@ def keyboard_light():
         level = asus.state(asus.KEYBOARD_LIGHT)
         if level is None:
             raise OSError("no keyboard light control")
-        asus.set(asus.KEYBOARD_LIGHT, 0x80 | ((level & 0x7F) + 1) % 4)
+        nxt = ((level & 0x7F) + 1) % 4
+        asus.set(asus.KEYBOARD_LIGHT, 0x80 | nxt)
+        return ("Keyboard Light", f"Level {nxt}/3" if nxt > 0 else "Off", int(round(nxt * 100 / 3)))
 
 
 def camera():
-    with _Asus() as asus:
-        for device in asus.CAMERA:
-            value = asus.state(device)
-            if value is not None:
-                asus.set(device, 0 if value & 1 else 1)
-                return
-    raise OSError("no camera switch")
+    """Toggles Windows' built-in software-level camera privacy switch (no driver or admin needed)."""
+    import winreg
+    path = r"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam"
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, path, 0, winreg.KEY_READ | winreg.KEY_WRITE) as key:
+        try:
+            current, _ = winreg.QueryValueEx(key, "Value")
+        except FileNotFoundError:
+            current = "Allow"
+        enable = str(current).lower() == "deny"
+        winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, "Allow" if enable else "Deny")
+    return ("Camera", "Enabled" if enable else "Disabled", None)
 
 
 FN_ACTIONS = {"brightness-": (lambda: brightness(-10), "Brightness cannot be changed on this screen"),

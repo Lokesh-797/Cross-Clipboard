@@ -69,15 +69,20 @@ class _Windows:
     def caps_lock(self):
         return pcactions.caps_lock()
 
-    def fn(self, name, report):
+    def fn(self, name, report, osd=lambda title, value, percent=None: None):
         action, problem = pcactions.FN_ACTIONS[name]
 
         def run():
             try:
-                action()
+                result = action()
+                if isinstance(result, tuple) and len(result) == 3:
+                    osd(*result)
             except Exception:
                 report(problem)
         threading.Thread(target=run, daemon=True).start()
+
+    def touchpad_enabled(self):
+        return pcactions.touchpad_enabled()
 
     def volume(self, percent):
         try:
@@ -109,6 +114,7 @@ class _Recorder:
     def __init__(self):
         self.log = []
         self._caps = False
+        self._touchpad = True
 
     def key(self, vk, down):
         self.log.append(("key", vk, down))
@@ -117,6 +123,9 @@ class _Recorder:
 
     def caps_lock(self):
         return self._caps
+
+    def touchpad_enabled(self):
+        return self._touchpad
 
     def char(self, code):
         self.log.append(("char", code))
@@ -130,8 +139,12 @@ class _Recorder:
     def power(self, action):
         self.log.append(("power", action))
 
-    def fn(self, name, report):
+    def fn(self, name, report, osd=lambda title, value, percent=None: None):
         self.log.append(("fn", name))
+        if name in ("brightness-", "brightness+"):
+            osd("Brightness", "60%", 60)
+        elif name == "camera":
+            osd("Camera", "Disabled", None)
 
     def volume(self, percent):
         self.log.append(("volume", percent))
@@ -149,10 +162,19 @@ _fn_lock_state = [False]
 class Injector:
     """Runs the phone's input commands and remembers what is held, so nothing stays stuck."""
 
-    def __init__(self, backend=None, report=lambda problem: None):
+    def __init__(self, backend=None, report=lambda problem: None, osd=lambda title, value, percent=None: None):
         self.report = report
+        self.osd = osd
         self.backend = backend or (_Windows() if os.name == "nt" else _Recorder())
         self.keys, self.buttons = set(), set()
+
+    def _notify_touchpad(self):
+        def check():
+            time.sleep(0.18)
+            state = self.backend.touchpad_enabled()
+            text = "Enabled" if state is True else "Disabled" if state is False else "Toggled"
+            self.osd("Touchpad", text, None)
+        threading.Thread(target=check, daemon=True).start()
 
     def run(self, line):
         op, _, arg = line.partition(" ")
@@ -162,8 +184,11 @@ class Injector:
                 if not 0 < vk < 256:
                     return
                 if op == "kd":
+                    touchpad_combo = vk == 135 and 17 in self.keys and 91 in self.keys
                     self.keys.add(vk)
                     self.backend.key(vk, True)
+                    if touchpad_combo:
+                        self._notify_touchpad()
                 else:
                     self.keys.discard(vk)
                     if op == "kuc" and vk in MOD_MASK_KEYS:
@@ -189,10 +214,10 @@ class Injector:
                 self.release_all()
                 self.backend.power(arg)
             elif op == "fn" and arg in pcactions.FN_ACTIONS:
-                self.backend.fn(arg, self.report)
+                self.backend.fn(arg, self.report, self.osd)
             elif op == "vol":
                 try:
-                    self.backend.volume(max(0, min(100, int(arg))))
+                    self.backend.volume(max(0, min(100, int(arg.strip()))))
                 except OSError as e:
                     self.report(f"Volume could not be changed: {e}")
             elif op == "open" and arg.strip():
@@ -207,7 +232,7 @@ class Injector:
             self.run(f"bu {button}")
 
 
-def serve_input(channel, notify=lambda tool: None):
+def serve_input(channel, notify=lambda tool: None, osd=lambda title, value, percent=None: None):
     """Handles one remote control session until the phone leaves."""
     def tell(text):
         try:
@@ -215,7 +240,7 @@ def serve_input(channel, notify=lambda tool: None):
         except OSError:
             pass
 
-    injector = Injector(report=lambda problem: tell("note " + problem))
+    injector = Injector(report=lambda problem: tell("note " + problem), osd=osd)
     left = threading.Event()
     known = [None]  # the volume the phone already shows
     known_caps = [None]
@@ -281,8 +306,9 @@ def serve_input(channel, notify=lambda tool: None):
                     _fn_lock_state[0] = line[7:].strip() == "1"
                     send_fn(force=True)
                 else:
-                    if line.startswith("vol ") and line[4:].isdigit():
-                        known[0] = int(line[4:])
+                    vol_arg = line[4:].strip() if line.startswith("vol ") else ""
+                    if vol_arg.isdigit():
+                        known[0] = max(0, min(100, int(vol_arg)))
                     injector.run(line)
                     if line in ("kd 20", "ku 20") and key_watcher is not None:
                         send_caps()

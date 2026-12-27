@@ -3954,8 +3954,11 @@ def main():
             def notify(tool):  # the phone asks for this only when its setting is on
                 events.put(("remote_notice", f"{name} opened {tool}"))
 
+            def osd(title, value, percent=None):
+                events.put(("remote_osd", title, value, percent))
+
             if kind == "input":
-                remote.serve_input(channel, notify)
+                remote.serve_input(channel, notify, osd)
             else:
                 feed = remote.CameraFeed(channel, save_folder, lambda path, error: events.put(("camera_photo", path, error)), notify)
                 events.put(("camera_open", feed, name))
@@ -6325,6 +6328,58 @@ def main():
                     tray["icon"].notify(event[1], "Cross Clipboard")
                 except Exception:
                     pass
+        elif kind == "remote_osd":
+            _, title, value, percent = event
+            osd_state = state.setdefault("osd", {"win": None, "job": None})
+            win = osd_state["win"]
+            if win is None or not win.winfo_exists():
+                win = tk.Toplevel(root)
+                win.overrideredirect(True)
+                win.attributes("-topmost", True)
+                win.configure(bg="#0A101F")
+                frame = tk.Frame(win, bg="#0A101F", highlightthickness=1, highlightbackground="#24B4F2",
+                                 padx=S(16), pady=S(10))
+                frame.pack(fill="both", expand=True)
+                t_lbl = tk.Label(frame, text="", bg="#0A101F", fg="#9CC8FF", font=("Segoe UI", 9, "bold"))
+                t_lbl.pack(anchor="w")
+                v_lbl = tk.Label(frame, text="", bg="#0A101F", fg="#FFFFFF", font=("Segoe UI", 12, "bold"))
+                v_lbl.pack(anchor="w", pady=(S(1), S(4)))
+                bar = tk.Canvas(frame, width=S(190), height=S(6), bg="#18243D", highlightthickness=0)
+                osd_state.update({"win": win, "title": t_lbl, "value": v_lbl, "bar": bar})
+                win.update_idletasks()
+                if os.name == "nt":
+                    try:
+                        import ctypes
+                        win.update_idletasks()
+                        hwnd = ctypes.windll.user32.GetParent(win.winfo_id()) or win.winfo_id()
+                        val = ctypes.c_int(2)  # DWMWCP_ROUND
+                        ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(val), ctypes.sizeof(val))
+                    except Exception:
+                        pass
+            osd_state["title"].configure(text=str(title))
+            osd_state["value"].configure(text=str(value))
+            bar = osd_state["bar"]
+            if percent is not None:
+                pct = max(0, min(100, int(percent)))
+                bar.pack(fill="x", pady=(S(2), 0))
+                bar.delete("all")
+                bw, bh = S(190), S(6)
+                bar.create_rectangle(0, 0, bw, bh, fill="#18243D", outline="")
+                bar.create_rectangle(0, 0, max(0, int(bw * pct / 100)), bh, fill="#24B4F2", outline="")
+            else:
+                bar.pack_forget()
+            win.update_idletasks()
+            ow, oh = max(S(200), win.winfo_reqwidth()), win.winfo_reqheight()
+            sw = win.winfo_screenwidth()
+            win.geometry(f"{ow}x{oh}+{(sw - ow) // 2}+{S(36)}")
+            win.deiconify()
+            win.lift()
+            if osd_state["job"]:
+                try:
+                    root.after_cancel(osd_state["job"])
+                except Exception:
+                    pass
+            osd_state["job"] = root.after(1800, lambda w=win: w.winfo_exists() and w.destroy())
         elif kind == "camera_open":
             _, feed, sender = event
             old = state.get("camera")

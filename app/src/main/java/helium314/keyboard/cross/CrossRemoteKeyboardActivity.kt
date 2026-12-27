@@ -74,7 +74,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             Row(1f, listOf(s("SHIFT", 16, 3f)) + "ZXCVBNM".map { Key(it.toString(), it.code) } +
                 listOf(Key("<\n,", 188), Key(">\n.", 190), Key("?\n/", 191), s("↑", 38), s("PG DN", 34))),
             Row(1f, listOf(s("CTRL", 17, 1.4f), s("FN LOCK", FN, 1.3f), s("WIN", 91), s("ALT", 18, 1.3f),
-                s("SPACE", 32, 6f), s("PRT SC", 44), s("←", 37), s("↓", 40), s("→", 39), s("INSERT", 45)))
+                s("SPACE", 32, 6f), s("INSERT", 45), s("PRT SC", 44), s("←", 37), s("↓", 40), s("→", 39)))
         )
         private var rows = tallRows
         private var keys = rows.flatMap { it.keys }

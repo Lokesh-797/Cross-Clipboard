@@ -2,6 +2,13 @@
 
 ## 2026-12-27
 
+### Added / Fixed (PC OSD popups, software camera toggle, volume endpoints & Insert key position)
+Needs the new build on **both** the phone and the PC.
+- **PC on-screen popups (OSD)** ([windows/crossclip.py](windows/crossclip.py), [windows/remote.py](windows/remote.py), [windows/pcactions.py](windows/pcactions.py)): Added a sleek, borderless, auto-dismissing top-center dark popup on Windows for **Brightness** (with slider bar and `%`), **Keyboard Light**, **Touchpad** (**Enabled / Disabled / Toggled** after `Ctrl+Win+F24`), and **Camera** (**Enabled / Disabled**).
+- **Software-level camera enable/disable** ([windows/pcactions.py](windows/pcactions.py)): Replaced the ASUS hardware camera shutter call with Windows' built-in software privacy toggle (`HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\webcam`), requiring no driver or admin rights.
+- **Volume slider updates** ([windows/pcactions.py](windows/pcactions.py), [CrossShortcutBoard.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutBoard.kt)): `set_volume()`/`get_volume()` now handle both `eConsole` and `eMultimedia` default audio endpoints, `vol` parsing strips whitespace, and the Android slider ignores stale PC polls for `900 ms` while dragging.
+- **Remote keyboard Insert position** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): Moved **INSERT** between **SPACE** and **PRT SC** in the landscape layout.
+
 ### Fixed / Changed (Remote keyboard sync, Caps/FN LOCK, held keys, volume COM & reconnect fix)
 Needs the new build on **both** the phone and the PC.
 - **Instant remote keyboard sync & Caps Lock hold** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt), [CrossRemoteScreen.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteScreen.kt), [windows/remote.py](windows/remote.py), [windows/pcactions.py](windows/pcactions.py)): On connect, the phone asks for `keys?` and the PC replies with live Caps Lock (`caps 0/1`, polled via `GetKeyState`) and session FN LOCK (`fn 0/1`). Tapping **CAPS LOCK** toggles and highlights it while staying synced with the PC's physical Caps Lock.
