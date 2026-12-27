@@ -131,6 +131,58 @@ def touchpad_enabled():
         return None
 
 
+_ps_lock = threading.Lock()
+_ps_proc = None
+
+
+def _start_ps():
+    global _ps_proc
+    _ps_proc = subprocess.Popen(
+        ["powershell", "-NoProfile", "-NonInteractive", "-NoLogo", "-Command", "-"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        text=True, bufsize=1, creationflags=NO_WINDOW
+    )
+    return _ps_proc
+
+
+def _ps_eval(script, marker="__CROSS_END__"):
+    """Runs a command in a persistent PowerShell process so repeated calls take ~30ms instead of ~1s."""
+    global _ps_proc
+    with _ps_lock:
+        for attempt in range(2):
+            try:
+                proc = _ps_proc
+                if proc is None or proc.poll() is not None:
+                    proc = _start_ps()
+                proc.stdin.write(script + f"\nWrite-Output '{marker}'\n")
+                proc.stdin.flush()
+                lines = []
+                while True:
+                    line = proc.stdout.readline()
+                    if not line:
+                        raise OSError("PowerShell closed")
+                    line = line.strip()
+                    if line == marker:
+                        return "\n".join(lines)
+                    lines.append(line)
+            except Exception:
+                try:
+                    if _ps_proc is not None:
+                        _ps_proc.kill()
+                except Exception:
+                    pass
+                _ps_proc = None
+                if attempt == 1:
+                    raise
+
+
+def warm_up():
+    """Pre-warms the background PowerShell worker so the first brightness tap is fast."""
+    if os.name != "nt":
+        return
+    threading.Thread(target=lambda: _ps_eval("$null"), daemon=True).start()
+
+
 def _powershell(script):
     done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, creationflags=NO_WINDOW)
@@ -140,20 +192,22 @@ def _powershell(script):
 
 
 def brightness(step):
-    out = _powershell(
-        "$ErrorActionPreference='Stop';"
-        "$now=(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Select-Object -First 1)"
-        ".CurrentBrightness;"
-        f"$new=[Math]::Max(0,[Math]::Min(100,[int]$now+({int(step)})));"
-        "Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | "
-        "Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout=[uint32]1;Brightness=[byte]$new} | Out-Null;"
-        "Write-Output $new")
+    out = _ps_eval(
+        "$now=(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness -ErrorAction Stop | "
+        "Select-Object -First 1).CurrentBrightness; "
+        f"$new=[Math]::Max(0,[Math]::Min(100,[int]$now+({int(step)}))); "
+        "Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | "
+        "Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{Timeout=[uint32]1;Brightness=[byte]$new} | Out-Null; "
+        "Write-Output $new"
+    )
     level = None
     for token in out.splitlines():
         token = token.strip()
         if token.isdigit():
             level = max(0, min(100, int(token)))
-    return ("Brightness", f"{level}%" if level is not None else "Updated", level)
+    if level is None:
+        raise OSError("Brightness unavailable")
+    return ("Brightness", f"{level}%", level)
 
 
 def project():
@@ -166,8 +220,8 @@ def myasus():
         return
     except Exception:
         pass
-    _powershell("$app=Get-StartApps | Where-Object Name -like '*MyASUS*' | Select-Object -First 1;"
-                "if(-not $app){exit 1};Start-Process ('shell:AppsFolder\\' + $app.AppID)")
+    _ps_eval("$app=Get-StartApps | Where-Object Name -like '*MyASUS*' | Select-Object -First 1; "
+             "if($app){Start-Process ('shell:AppsFolder\\' + $app.AppID)}")
 
 
 class _Asus:

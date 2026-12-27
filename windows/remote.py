@@ -170,7 +170,7 @@ class Injector:
 
     def _notify_touchpad(self):
         def check():
-            time.sleep(0.18)
+            time.sleep(0.06)
             state = self.backend.touchpad_enabled()
             text = "Enabled" if state is True else "Disabled" if state is False else "Toggled"
             self.osd("Touchpad", text, None)
@@ -297,6 +297,7 @@ def serve_input(channel, notify=lambda tool: None, osd=lambda title, value, perc
                         watcher = threading.Thread(target=watch_volume, daemon=True)
                         watcher.start()
                 elif line == "keys?":
+                    pcactions.warm_up()
                     known_caps[0] = None
                     known_fn[0] = None
                     send_caps(force=True)

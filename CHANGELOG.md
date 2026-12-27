@@ -2,6 +2,11 @@
 
 ## 2026-12-27
 
+### Improved (Faster FN lock keys & matched native Windows 11 OSD size/icons)
+Needs the new PC build.
+- **Much faster FN lock response** ([windows/pcactions.py](windows/pcactions.py), [windows/remote.py](windows/remote.py)): Replaced per-click `powershell.exe` startup (~1000 ms lag) with a persistent pre-warmed PowerShell worker (`warm_up()` runs on `keys?` connect), and shortened the touchpad OSD check delay (`180 ms` → `60 ms`).
+- **Matched native Windows 11 pill OSD size, icons & position** ([windows/osd.py](windows/osd.py)): Increased pill dimensions (`224×54` for Brightness, `264×54` for Volume), enlarged/thickened the speaker and sun icons (`S(28)`), thickened the progress track (`5 px`), bumped the volume readout font (`Segoe UI 12`), and raised the popup offset above the taskbar (`S(28)`) to line up with the built-in Windows flyout.
+
 ### Added / Improved (Native-style bottom-center PC OSD popups & Volume slider popup)
 Needs the new PC build.
 - **Native-style bottom-center OSD popups (Windows)** ([windows/osd.py](windows/osd.py), [windows/crossclip.py](windows/crossclip.py), [windows/pcactions.py](windows/pcactions.py)): Replaced the top-center popup with crisp 4× supersampled PIL icon popups anchored at the bottom-center above the Windows taskbar (`SPI_GETWORKAREA`), non-focus-stealing (`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`), and matching the built-in Windows 11 / ASUS style:

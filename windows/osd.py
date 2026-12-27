@@ -84,39 +84,39 @@ def render_icon(kind, size, color="#FFFFFF", disabled=False, muted=False, bg="#0
     sw = max(2, int(S * 0.068))
 
     if kind == "volume":
-        # Speaker silhouette (outline style matching Windows 11)
-        s = max(2, int(S * 0.065))
+        # Speaker silhouette (crisp outline matching native Windows 11 flyout)
+        s = max(2, int(S * 0.075))
         body = [
-            (S * 0.14, S * 0.38),
-            (S * 0.30, S * 0.38),
-            (S * 0.50, S * 0.20),
-            (S * 0.50, S * 0.80),
-            (S * 0.30, S * 0.62),
-            (S * 0.14, S * 0.62),
+            (S * 0.10, S * 0.36),
+            (S * 0.28, S * 0.36),
+            (S * 0.50, S * 0.15),
+            (S * 0.50, S * 0.85),
+            (S * 0.28, S * 0.64),
+            (S * 0.10, S * 0.64),
         ]
         draw.polygon(body, outline=fg, width=s)
         if muted:
-            x1, x2, y1, y2 = S * 0.64, S * 0.86, S * 0.39, S * 0.61
+            x1, x2, y1, y2 = S * 0.64, S * 0.88, S * 0.37, S * 0.63
             draw.line((x1, y1, x2, y2), fill=fg, width=s)
             draw.line((x2, y1, x1, y2), fill=fg, width=s)
         else:
-            for r, a in ((0.16, 48), (0.30, 52)):
+            for r, a in ((0.18, 48), (0.34, 52)):
                 cx, cy = S * 0.52, S * 0.50
                 rad = S * r
                 draw.arc((cx - rad, cy - rad, cx + rad, cy + rad), start=-a, end=a, fill=fg, width=s)
 
     elif kind == "brightness":
-        # Sun circle + 8 short rays (matching Windows 11)
-        s = max(2, int(S * 0.065))
+        # Sun circle + 8 rays (larger & crisper to match native Windows 11 flyout)
+        s = max(2, int(S * 0.078))
         cx, cy = S * 0.5, S * 0.5
-        r_in = S * 0.19
+        r_in = S * 0.20
         draw.ellipse((cx - r_in, cy - r_in, cx + r_in, cy + r_in), outline=fg, width=s)
         for i in range(8):
             ang = math.radians(i * 45)
-            x1 = cx + math.cos(ang) * S * 0.31
-            y1 = cy + math.sin(ang) * S * 0.31
-            x2 = cx + math.cos(ang) * S * 0.42
-            y2 = cy + math.sin(ang) * S * 0.42
+            x1 = cx + math.cos(ang) * S * 0.32
+            y1 = cy + math.sin(ang) * S * 0.32
+            x2 = cx + math.cos(ang) * S * 0.45
+            y2 = cy + math.sin(ang) * S * 0.45
             draw.line((x1, y1, x2, y2), fill=fg, width=s)
 
     elif kind == "touchpad":
@@ -277,36 +277,36 @@ class OsdPopup:
         track_bg = "#9E9E9E"
         muted = (kind == "volume" and pct == 0)
 
-        w = S(236 if show_number else 200)
-        h = S(48)
+        w = S(264 if show_number else 224)
+        h = S(54)
         if self.win is None or not self.win.winfo_exists() or self.mode != ("pill", kind, show_number):
             self._destroy()
             win = self._make_window(bg, 0.95)
-            frame = self.tk.Frame(win, bg=bg, highlightthickness=1, highlightbackground=border, padx=S(14))
+            frame = self.tk.Frame(win, bg=bg, highlightthickness=1, highlightbackground=border, padx=S(16))
             frame.pack(fill="both", expand=True)
             icon_lbl = self.tk.Label(frame, bg=bg, bd=0)
-            icon_lbl.pack(side="left", padx=(0, S(12)))
-            bar = self.tk.Canvas(frame, width=S(120), height=S(16), bg=bg, highlightthickness=0, bd=0)
+            icon_lbl.pack(side="left", padx=(0, S(14)))
+            bar = self.tk.Canvas(frame, width=S(142), height=S(18), bg=bg, highlightthickness=0, bd=0)
             bar.pack(side="left", fill="x", expand=True)
             num_lbl = None
             if show_number:
-                num_lbl = self.tk.Label(frame, text="", bg=bg, fg="#FFFFFF", font=("Segoe UI", 11), width=3, anchor="e")
-                num_lbl.pack(side="right", padx=(S(8), 0))
+                num_lbl = self.tk.Label(frame, text="", bg=bg, fg="#FFFFFF", font=("Segoe UI", 12), width=3, anchor="e")
+                num_lbl.pack(side="right", padx=(S(10), 0))
             self.win = win
             self.mode = ("pill", kind, show_number)
             self._icon_lbl = icon_lbl
             self._bar = bar
             self._num_lbl = num_lbl
 
-        icon_img = render_icon(kind, S(22), color="#FFFFFF", muted=muted, bg=bg)
+        icon_img = render_icon(kind, S(28), color="#FFFFFF", muted=muted, bg=bg)
         self._photo = ImageTk.PhotoImage(icon_img)
         self._icon_lbl.configure(image=self._photo)
 
         bar = self._bar
         bar.delete("all")
-        bw = S(120)
-        bh = S(16)
-        th = max(4, S(4))
+        bw = S(142)
+        bh = S(18)
+        th = max(5, S(5))
         y1 = (bh - th) // 2
         y2 = y1 + th
         r = th // 2
@@ -323,7 +323,7 @@ class OsdPopup:
         if self._num_lbl is not None:
             self._num_lbl.configure(text=str(pct))
 
-        self._place_bottom_center(self.win, w, h, S(18))
+        self._place_bottom_center(self.win, w, h, S(28))
         self._schedule_hide(1800)
 
     def _show_card(self, kind, label, disabled, bar_pct, ImageTk):
