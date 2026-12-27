@@ -483,11 +483,11 @@ class CrossSyncActivity : CrossScreen() {
         }, 12)
 
         list.addSpaced(makeCard().apply {
-            val key = CrossRemoteKeyboardActivity.PREF_VIBRATION
-            var ms = prefs.getInt(key, CrossRemoteKeyboardActivity.DEFAULT_VIBRATION)
-            fun shown() = if (ms == 0) "Off" else "$ms ms"
+            val key = CrossVibration.PREF
+            var ms = prefs.getInt(key, CrossVibration.DEFAULT)
+            fun shown() = "Keyboard and shortcut keys · " + if (ms == 0) "Off" else "$ms ms"
             val value = label(shown(), 12.5f, SECONDARY)
-            addView(label("Remote keyboard vibration duration", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+            addView(label("Remote keys vibration duration", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
             addView(value)
             addView(android.widget.SeekBar(context).apply {
                 max = 100

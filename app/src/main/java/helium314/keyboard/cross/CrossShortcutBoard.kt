@@ -10,6 +10,7 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.view.HapticFeedbackConstants
@@ -18,6 +19,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import helium314.keyboard.latin.R
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -160,6 +162,16 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
         }
         private val icon = control.bitmap()
+        private val symbol = CrossShortcutPresets.iconFor(control)?.let { context.getDrawable(it) }
+        private val muteSymbol = if (control.type == "volume") context.getDrawable(R.drawable.ic_cross_sc_volume_off) else null
+        private val vibration = CrossVibration(context)
+        private var repeating: String? = null // "kd" command sent again while the finger stays down
+        private val repeat = object : Runnable {
+            override fun run() {
+                send(repeating ?: return)
+                timer.postDelayed(this, 45)
+            }
+        }
         private val timer = Handler(Looper.getMainLooper())
         private var pressedNow = false
         private var latched = false
@@ -190,6 +202,20 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
 
         private fun liftAll() = down.toList().asReversed().forEach { lift(it) }
 
+        /** Holding a key sends it again and again, like on a real keyboard. */
+        private fun startRepeat(command: String) {
+            stopRepeat()
+            val code = if (command.startsWith("kd ")) command.substring(3).toInt() else return
+            if (!CrossRemoteKeys.repeats(code)) return
+            repeating = command
+            timer.postDelayed(repeat, 450)
+        }
+
+        private fun stopRepeat() {
+            repeating = null
+            timer.removeCallbacks(repeat)
+        }
+
         private fun tap(command: String) {
             press(command)
             lift(command)
@@ -197,6 +223,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
 
         fun release() {
             timer.removeCallbacksAndMessages(null)
+            repeating = null
             pressedNow = false
             latched = false
             muting = false
@@ -274,8 +301,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                 canvas.drawRoundRect(mute, 14 * density, 14 * density, fill)
             }
             canvas.drawRoundRect(mute, 14 * density, 14 * density, border)
-            text.textSize = minOf(14 * density, minOf(mute.width(), mute.height()) * 0.3f)
-            canvas.drawText("Mute", mute.centerX(), mute.centerY() + text.textSize * 0.36f, text)
+            drawSymbol(canvas, muteSymbol, mute, 0.6f)
             val (from, to) = track(box)
             val at = from + (to - from) * level
             val t = 3 * density
@@ -318,6 +344,15 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             }
         }
 
+        private fun drawSymbol(canvas: Canvas, drawable: Drawable?, box: RectF, part: Float) {
+            drawable ?: return
+            val half = (minOf(box.width(), box.height(), 80 * density) * part / 2).toInt()
+            val x = box.centerX().toInt()
+            val y = box.centerY().toInt()
+            drawable.setBounds(x - half, y - half, x + half, y + half)
+            drawable.draw(canvas)
+        }
+
         private fun drawButton(canvas: Canvas, box: RectF) {
             val picture = icon
             if (picture != null) {
@@ -329,6 +364,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                     box.centerX() + w / 2, box.centerY() + h / 2), Paint(Paint.FILTER_BITMAP_FLAG))
                 return
             }
+            if (symbol != null) return drawSymbol(canvas, symbol, box, 0.62f)
             var size = minOf(16 * density, box.height() * 0.4f)
             text.textSize = size
             val wide = text.measureText(control.name)
@@ -345,7 +381,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             val finished = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
             if (action == MotionEvent.ACTION_DOWN) {
                 pressedNow = true
-                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                vibration.tick()
             }
             when (control.type) {
                 "dpad" -> direction(event, finished, keysOnly = true)
@@ -381,7 +417,16 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             }
             val codes = directionCodes()
             val wanted = booleanArrayOf(x < -0.35f, x > 0.35f, y < -0.35f, y > 0.35f)
-            for (i in 0..3) if (wanted[i]) press("kd ${codes[i]}") else lift("kd ${codes[i]}")
+            for (i in 0..3) {
+                val command = "kd ${codes[i]}"
+                if (!wanted[i]) {
+                    lift(command)
+                    if (repeating == command) stopRepeat()
+                } else if (command !in down) {
+                    press(command)
+                    startRepeat(command)
+                }
+            }
         }
 
         /** Left, right, up, down. */
@@ -405,9 +450,15 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                 MotionEvent.ACTION_DOWN -> {
                     downAt = System.currentTimeMillis()
                     if (latched) return
-                    if (simpleHold()) CrossRemoteKeys.commands(control.keys[0]).first.forEach { press(it) }
+                    if (simpleHold()) {
+                        val presses = CrossRemoteKeys.commands(control.keys[0]).first
+                        presses.forEach { press(it) }
+                        // a button that latches on long press keeps the key down instead
+                        if (!control.hold) presses.lastOrNull()?.let { startRepeat(it) }
+                    }
                 }
                 MotionEvent.ACTION_UP -> {
+                    stopRepeat()
                     when {
                         latched -> {
                             latched = false
@@ -425,7 +476,10 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                         else -> run()
                     }
                 }
-                MotionEvent.ACTION_CANCEL -> if (!latched) liftAll()
+                MotionEvent.ACTION_CANCEL -> {
+                    stopRepeat()
+                    if (!latched) liftAll()
+                }
             }
         }
 

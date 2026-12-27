@@ -180,7 +180,9 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     private fun controlMenu(control: CrossControl) {
         AlertDialog.Builder(this)
             .setTitle(control.name.ifEmpty { control.type })
-            .setItems(arrayOf("Delete", "Edit", "Copy size", "Paste size")) { _, i ->
+            .setItems((listOf("Delete", "Edit", "Copy size", "Paste size") +
+                // joystick, D-pad and volume are drawn, they have no icon to change
+                if (control.type == "button") listOf("Change icon") else emptyList()).toTypedArray()) { _, i ->
                 when (i) {
                     0 -> shortcut.controls.remove(control)
                     1 -> edit(control.copy()) {
@@ -198,10 +200,31 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
                         control.x = control.x.coerceAtMost(100 - w)
                         control.y = control.y.coerceAtMost(100 - h)
                     } ?: toast("Copy a size first")
+                    4 -> changeIcon(control)
                 }
                 refresh()
             }
             .show()
+    }
+
+    private fun changeIcon(control: CrossControl) {
+        fun fromGallery() = pickIcon { control.icon = it; refresh() }
+        if (control.icon.isEmpty()) return fromGallery()
+        AlertDialog.Builder(this)
+            .setItems(arrayOf("Choose from gallery", "Remove my picture")) { _, i ->
+                if (i == 0) fromGallery() else {
+                    control.icon = ""
+                    refresh()
+                }
+            }
+            .show()
+    }
+
+    private fun pickIcon(done: (String) -> Unit) {
+        iconPicked = done
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*")
+            .addCategory(Intent.CATEGORY_OPENABLE), PICK_ICON)
     }
 
     /** The settings of one control; [done] gets it when OK is pressed. */
@@ -225,12 +248,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         iconRow.addView(picture, LinearLayout.LayoutParams(dp(44), dp(44)))
         iconRow.addView(Button(this).apply {
             text = "+"
-            setOnClickListener {
-                iconPicked = { control.icon = it; showIcon() }
-                @Suppress("DEPRECATION")
-                startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).setType("image/*")
-                    .addCategory(Intent.CATEGORY_OPENABLE), PICK_ICON)
-            }
+            setOnClickListener { pickIcon { control.icon = it; showIcon() } }
         })
         iconRow.addView(Button(this).apply {
             text = "Remove"
@@ -323,8 +341,6 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
             box.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
             return { bar.progress + min }
         }
-        val x = slider("X", 0, control.x)
-        val y = slider("Y", 0, control.y)
         val w = slider("Width", 5, control.w)
         val h = slider("Height", 4, control.h)
 
@@ -349,8 +365,8 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
                 mode?.let { control.mode = modes[it.selectedItemPosition].second }
                 control.w = w()
                 control.h = h()
-                control.x = x().coerceAtMost(100 - control.w)
-                control.y = y().coerceAtMost(100 - control.h)
+                control.x = control.x.coerceAtMost(100 - control.w)
+                control.y = control.y.coerceAtMost(100 - control.h)
                 control.hold = hold?.isChecked == true
                 control.duration = duration?.text?.toString()?.toIntOrNull()?.coerceIn(0, 60_000) ?: 0
                 control.confirm = confirm?.isChecked == true

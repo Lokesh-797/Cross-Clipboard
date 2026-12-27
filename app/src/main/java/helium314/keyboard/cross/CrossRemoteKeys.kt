@@ -9,6 +9,10 @@ object CrossRemoteKeys {
     const val WIN = 91
     val MODIFIERS = setOf(SHIFT, CTRL, ALT, WIN)
 
+    /** Whether holding the key should repeat it: not Esc, Caps, Print Screen, F keys, toggles or app keys. */
+    fun repeats(code: Int) = code !in MODIFIERS && code !in 112..123 &&
+        code !in setOf(20, 27, 44, 168, 170, 171, 172, 173, 178, 179, 180, 181, 182, 183)
+
     /** Keys a shortcut can use, in the order of the picker. */
     val NAMED: LinkedHashMap<String, Int> = linkedMapOf<String, Int>().apply {
         ('A'..'Z').forEach { put(it.toString(), it.code) }

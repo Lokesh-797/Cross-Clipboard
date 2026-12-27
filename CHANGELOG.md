@@ -2,6 +2,14 @@
 
 ## 2026-12-27
 
+### Changed (Remote shortcuts: icons, long press, vibration)
+Phone only; the PC build does not change.
+- **Icons on ready made buttons** ([CrossShortcutPresets.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutPresets.kt)): media, browser, power and default shortcut buttons, and the Mute key of the volume control, show an icon instead of text (Material Design Icons, Apache 2.0).
+- **Change icon:** new entry in the long press menu of a button.
+- **Long press** ([CrossShortcutBoard.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutBoard.kt)): holding a shortcut button or a D-pad direction repeats the key.
+- **Vibration** ([CrossVibration.kt](app/src/main/java/helium314/keyboard/cross/CrossVibration.kt)): shortcut keys vibrate too; one setting, "Remote keys vibration duration".
+- The control popup no longer has X and Y; place controls by dragging.
+
 ### Changed (Remote: shortcuts and keyboard)
 Needs the new build on **both** the phone and the PC.
 - **Control size stays fixed** ([CrossPadSplit.kt](app/src/main/java/helium314/keyboard/cross/CrossPadSplit.kt)): the touchpad now starts just below the lowest control and resizing it no longer resizes the controls. Its minimum size is unchanged; when the screen is full, adding shows "No space". Saved shortcuts are converted.

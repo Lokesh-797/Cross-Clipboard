@@ -8,16 +8,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.VibrationEffect
-import android.os.Vibrator
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import helium314.keyboard.latin.utils.prefs
 
 /** A PC keyboard: several keys can be held at once. Ctrl/Shift/Alt/Win: a tap sends the key, a long press holds it. FN LOCK: F1-F12 become media keys. */
 class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
@@ -31,11 +27,6 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         super.onPause()
     }
 
-    companion object {
-        const val PREF_VIBRATION = "cross_remote_vibration" // ms, 0 = off
-        const val DEFAULT_VIBRATION = 20
-    }
-
     private class Key(val label: String, val vk: Int, val width: Float = 1f, val special: Boolean = false) {
         val rect = RectF()
         val modifier get() = vk in CrossRemoteKeys.MODIFIERS
@@ -47,8 +38,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     @SuppressLint("ViewConstructor")
     class PcKeyboardView(context: Context, private val send: (String) -> Unit,
                          private val pick: ((String) -> Unit)? = null) : View(context) {
-        private val vibration = context.prefs().getInt(PREF_VIBRATION, DEFAULT_VIBRATION)
-        private val vibrator = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        private val vibration = CrossVibration(context)
         private var fnLock = false
         private val sent = HashMap<Int, Int>() // pointer id -> key code that was pressed
         private var repeatingCode = 0
@@ -160,14 +150,6 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             return true
         }
 
-        @Suppress("DEPRECATION")
-        private fun vibrate() {
-            if (vibration <= 0) return
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                vibrator?.vibrate(VibrationEffect.createOneShot(vibration.toLong(), VibrationEffect.DEFAULT_AMPLITUDE))
-            else vibrator?.vibrate(vibration.toLong())
-        }
-
         private fun codeOf(key: Key) = (if (fnLock) FN_KEYS[key.vk]?.second else null) ?: key.vk
 
         /** The modifiers that are switched on, in the order shortcuts are written. */
@@ -175,7 +157,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             "Alt" to CrossRemoteKeys.ALT, "Win" to CrossRemoteKeys.WIN).filter { it.second in latched }.map { it.first }
 
         private fun press(pointer: Int, key: Key) {
-            vibrate()
+            vibration.tick()
             if (key.vk == FN) {
                 fnLock = !fnLock
                 return
@@ -199,7 +181,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                     val hold = Runnable {
                         if (key.vk !in combined) {
                             latched.add(key.vk)
-                            vibrate()
+                            vibration.tick()
                             invalidate()
                         }
                     }
@@ -213,8 +195,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             sent[pointer] = code
             send("kd $code")
             stopRepeat()
-            // only keys where repeating helps: not Esc, Caps, Print Screen, F keys or keys that open apps
-            if (code != 27 && code != 20 && code != 44 && code !in 112..123 && code !in LAUNCH_KEYS) {
+            if (CrossRemoteKeys.repeats(code)) {
                 repeating = key
                 repeatingCode = code
                 repeats.postDelayed(repeat, 450)
@@ -262,7 +243,6 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 115 to ("PREV" to 177), 116 to ("PLAY" to 179), 117 to ("NEXT" to 176), 118 to ("STOP" to 178),
                 119 to ("WEB\nHOME" to 172), 120 to ("SEARCH" to 170), 121 to ("MAIL" to 180),
                 122 to ("REFRESH" to 168), 123 to ("CALC" to 183))
-            val LAUNCH_KEYS = setOf(168, 170, 172, 178, 179, 180, 183, 173)
             fun s(label: String, vk: Int, width: Float = 1f) = Key(label, vk, width, true)
         }
     }
