@@ -201,6 +201,19 @@ class OsdPopup:
         self.job = None
         self.mode = None
         self._photo = None
+        self._icon_cache = {}
+        self._pill_fill = None
+        self._pill_muted = None
+        self._pill_geo = None
+
+    def _get_icon(self, kind, size, disabled=False, muted=False, bg="#0A0A0A"):
+        from PIL import ImageTk
+        key = (kind, size, disabled, muted, bg)
+        photo = self._icon_cache.get(key)
+        if photo is None:
+            photo = ImageTk.PhotoImage(render_icon(kind, size, color="#FFFFFF", disabled=disabled, muted=muted, bg=bg))
+            self._icon_cache[key] = photo
+        return photo
 
     def _destroy(self):
         if self.job is not None:
@@ -213,6 +226,8 @@ class OsdPopup:
             self.win.destroy()
         self.win = None
         self.mode = None
+        self._pill_muted = None
+        self._pill_geo = None
 
     def _make_window(self, bg, alpha):
         win = self.tk.Toplevel(self.root)
@@ -246,29 +261,26 @@ class OsdPopup:
 
     def show(self, title, value, percent=None):
         """Displays a pill OSD (Volume/Brightness) or square card OSD (Touchpad/Keyboard Light/Camera)."""
-        from PIL import ImageTk
         t_low = str(title).strip().lower()
         v_low = str(value).strip().lower()
         if "volume" in t_low:
-            self._show_pill("volume", percent if percent is not None else 0, show_number=True, ImageTk=ImageTk)
+            self._show_pill("volume", percent if percent is not None else 0, show_number=True)
         elif "bright" in t_low:
-            self._show_pill("brightness", percent if percent is not None else 0, show_number=False, ImageTk=ImageTk)
+            self._show_pill("brightness", percent if percent is not None else 0, show_number=False)
         elif "touchpad" in t_low:
             disabled = "disabl" in v_low or "off" in v_low
-            label = f"Touchpad {value}"
-            self._show_card("touchpad", label, disabled=disabled, bar_pct=None, ImageTk=ImageTk)
+            self._show_card("touchpad", f"Touchpad {value}", disabled=disabled, bar_pct=None)
         elif "keyboard" in t_low:
             disabled = "off" in v_low or percent == 0
             label = "Keyboard Light Off" if disabled else f"Keyboard Light {value}"
-            self._show_card("kblight", label, disabled=disabled, bar_pct=None if disabled else percent, ImageTk=ImageTk)
+            self._show_card("kblight", label, disabled=disabled, bar_pct=None if disabled else percent)
         elif "camera" in t_low:
             disabled = "off" in v_low or "disabl" in v_low
-            label = "Camera Off" if disabled else "Camera On"
-            self._show_card("camera", label, disabled=disabled, bar_pct=None, ImageTk=ImageTk)
+            self._show_card("camera", "Camera Off" if disabled else "Camera On", disabled=disabled, bar_pct=None)
         else:
-            self._show_card("touchpad", f"{title}: {value}", disabled=False, bar_pct=percent, ImageTk=ImageTk)
+            self._show_card("touchpad", f"{title}: {value}", disabled=False, bar_pct=percent)
 
-    def _show_pill(self, kind, percent, show_number, ImageTk):
+    def _show_pill(self, kind, percent, show_number):
         S = self.S
         pct = max(0, min(100, int(percent)))
         bg = "#2C2C2C"
@@ -277,56 +289,74 @@ class OsdPopup:
         track_bg = "#9E9E9E"
         muted = (kind == "volume" and pct == 0)
 
-        w = S(264 if show_number else 224)
-        h = S(54)
-        if self.win is None or not self.win.winfo_exists() or self.mode != ("pill", kind, show_number):
+        # Scaled to 2/3 of previous size (~4cm vs 6cm) to match Windows 11's compact pill flyout
+        w = S(176 if show_number else 150)
+        h = S(36)
+        bw = S(96)
+        bh = S(12)
+        th = max(3, S(3))
+        y1 = (bh - th) // 2
+        y2 = y1 + th
+        r = th // 2
+        icon_size = S(18)
+
+        created = self.win is None or not self.win.winfo_exists() or self.mode != ("pill", kind, show_number)
+        if created:
             self._destroy()
             win = self._make_window(bg, 0.95)
-            frame = self.tk.Frame(win, bg=bg, highlightthickness=1, highlightbackground=border, padx=S(16))
+            frame = self.tk.Frame(win, bg=bg, highlightthickness=1, highlightbackground=border, padx=S(10))
             frame.pack(fill="both", expand=True)
             icon_lbl = self.tk.Label(frame, bg=bg, bd=0)
-            icon_lbl.pack(side="left", padx=(0, S(14)))
-            bar = self.tk.Canvas(frame, width=S(142), height=S(18), bg=bg, highlightthickness=0, bd=0)
+            icon_lbl.pack(side="left", padx=(0, S(8)))
+            bar = self.tk.Canvas(frame, width=bw, height=bh, bg=bg, highlightthickness=0, bd=0)
             bar.pack(side="left", fill="x", expand=True)
+            # Draw static track once
+            bar.create_oval(0, y1, th, y2, fill=track_bg, outline="")
+            bar.create_oval(bw - th, y1, bw, y2, fill=track_bg, outline="")
+            bar.create_rectangle(r, y1, bw - r, y2, fill=track_bg, outline="")
+            # Reusable fill shapes for smooth dragging
+            f_left = bar.create_oval(0, y1, th, y2, fill=accent, outline="", state="hidden")
+            f_right = bar.create_oval(0, y1, th, y2, fill=accent, outline="", state="hidden")
+            f_mid = bar.create_rectangle(r, y1, r, y2, fill=accent, outline="", state="hidden")
             num_lbl = None
             if show_number:
-                num_lbl = self.tk.Label(frame, text="", bg=bg, fg="#FFFFFF", font=("Segoe UI", 12), width=3, anchor="e")
-                num_lbl.pack(side="right", padx=(S(10), 0))
+                num_lbl = self.tk.Label(frame, text="", bg=bg, fg="#FFFFFF", font=("Segoe UI", 9), width=3, anchor="e")
+                num_lbl.pack(side="right", padx=(S(6), 0))
             self.win = win
             self.mode = ("pill", kind, show_number)
             self._icon_lbl = icon_lbl
             self._bar = bar
             self._num_lbl = num_lbl
+            self._pill_fill = (f_left, f_mid, f_right)
+            self._pill_muted = None
+            self._place_bottom_center(self.win, w, h, S(24))
 
-        icon_img = render_icon(kind, S(28), color="#FFFFFF", muted=muted, bg=bg)
-        self._photo = ImageTk.PhotoImage(icon_img)
-        self._icon_lbl.configure(image=self._photo)
+        if created or self._pill_muted != muted:
+            self._photo = self._get_icon(kind, icon_size, muted=muted, bg=bg)
+            self._icon_lbl.configure(image=self._photo)
+            self._pill_muted = muted
 
         bar = self._bar
-        bar.delete("all")
-        bw = S(142)
-        bh = S(18)
-        th = max(5, S(5))
-        y1 = (bh - th) // 2
-        y2 = y1 + th
-        r = th // 2
-        # Rounded pill track
-        bar.create_oval(0, y1, th, y2, fill=track_bg, outline="")
-        bar.create_oval(bw - th, y1, bw, y2, fill=track_bg, outline="")
-        bar.create_rectangle(r, y1, bw - r, y2, fill=track_bg, outline="")
+        f_left, f_mid, f_right = self._pill_fill
         if pct > 0:
             fw = max(th, int(bw * pct / 100))
-            bar.create_oval(0, y1, th, y2, fill=accent, outline="")
-            bar.create_oval(fw - th, y1, fw, y2, fill=accent, outline="")
-            bar.create_rectangle(r, y1, fw - r, y2, fill=accent, outline="")
+            bar.itemconfigure(f_left, state="normal")
+            bar.itemconfigure(f_mid, state="normal")
+            bar.itemconfigure(f_right, state="normal")
+            bar.coords(f_left, 0, y1, th, y2)
+            bar.coords(f_mid, r, y1, max(r, fw - r), y2)
+            bar.coords(f_right, fw - th, y1, fw, y2)
+        else:
+            bar.itemconfigure(f_left, state="hidden")
+            bar.itemconfigure(f_mid, state="hidden")
+            bar.itemconfigure(f_right, state="hidden")
 
         if self._num_lbl is not None:
             self._num_lbl.configure(text=str(pct))
 
-        self._place_bottom_center(self.win, w, h, S(28))
         self._schedule_hide(1800)
 
-    def _show_card(self, kind, label, disabled, bar_pct, ImageTk):
+    def _show_card(self, kind, label, disabled, bar_pct):
         S = self.S
         bg = "#0A0A0A"
         border = "#282828"
@@ -348,8 +378,7 @@ class OsdPopup:
             self._txt_lbl = txt_lbl
             self._bar = bar
 
-        icon_img = render_icon(kind, S(86), color="#FFFFFF", disabled=disabled, bg=bg)
-        self._photo = ImageTk.PhotoImage(icon_img)
+        self._photo = self._get_icon(kind, S(86), disabled=disabled, bg=bg)
         self._icon_lbl.configure(image=self._photo)
         self._txt_lbl.configure(text=label)
 

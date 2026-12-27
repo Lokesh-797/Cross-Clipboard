@@ -157,6 +157,10 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                             box.centerY() + sy * space + if (sy > 0) half else 0f, text)
                     return@forEach
                 }
+                if (fnLock && key.vk in 112..123) {
+                    drawFnIcon(canvas, box, key.vk)
+                    return@forEach
+                }
                 val baseLabel = (if (fnLock) FN_KEYS[key.vk]?.first else null) ?: key.label
                 val shownLabel = if (!key.special && key.vk in 'A'.code..'Z'.code) {
                     if (upperLetters) baseLabel.uppercase() else baseLabel.lowercase()
@@ -171,6 +175,146 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 lines.forEach {
                     canvas.drawText(it, box.centerX(), y, text)
                     y += size * 1.2f
+                }
+            }
+        }
+
+        private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+
+        private fun drawFnIcon(canvas: Canvas, box: RectF, vk: Int) {
+            val s = minOf(box.width(), box.height()) * 0.30f
+            val cx = box.centerX()
+            val cy = box.centerY()
+            iconPaint.color = Color.WHITE
+            iconPaint.style = Paint.Style.STROKE
+            iconPaint.strokeWidth = maxOf(1.6f * density, s * 0.14f)
+
+            fun drawSpeaker(xOff: Float) {
+                val sx = cx + xOff
+                val p = android.graphics.Path().apply {
+                    moveTo(sx - s * 0.62f, cy - s * 0.25f)
+                    lineTo(sx - s * 0.32f, cy - s * 0.25f)
+                    lineTo(sx + s * 0.04f, cy - s * 0.58f)
+                    lineTo(sx + s * 0.04f, cy + s * 0.58f)
+                    lineTo(sx - s * 0.32f, cy + s * 0.25f)
+                    lineTo(sx - s * 0.62f, cy + s * 0.25f)
+                    close()
+                }
+                canvas.drawPath(p, iconPaint)
+            }
+
+            when (vk) {
+                112 -> { // Mute
+                    drawSpeaker(-s * 0.14f)
+                    val mx = cx + s * 0.38f
+                    canvas.drawLine(mx - s * 0.24f, cy - s * 0.24f, mx + s * 0.24f, cy + s * 0.24f, iconPaint)
+                    canvas.drawLine(mx + s * 0.24f, cy - s * 0.24f, mx - s * 0.24f, cy + s * 0.24f, iconPaint)
+                }
+                113 -> { // Vol -
+                    drawSpeaker(-s * 0.14f)
+                    canvas.drawLine(cx + s * 0.18f, cy, cx + s * 0.66f, cy, iconPaint)
+                }
+                114 -> { // Vol +
+                    drawSpeaker(-s * 0.14f)
+                    val px = cx + s * 0.42f
+                    canvas.drawLine(px - s * 0.24f, cy, px + s * 0.24f, cy, iconPaint)
+                    canvas.drawLine(px, cy - s * 0.24f, px, cy + s * 0.24f, iconPaint)
+                }
+                115, 116 -> { // Brightness - / +
+                    val r = if (vk == 115) s * 0.26f else s * 0.34f
+                    val r1 = if (vk == 115) s * 0.48f else s * 0.56f
+                    val r2 = if (vk == 115) s * 0.66f else s * 0.88f
+                    canvas.drawCircle(cx, cy, r, iconPaint)
+                    for (i in 0 until 8) {
+                        val a = i * Math.PI / 4.0
+                        canvas.drawLine(
+                            (cx + Math.cos(a) * r1).toFloat(), (cy + Math.sin(a) * r1).toFloat(),
+                            (cx + Math.cos(a) * r2).toFloat(), (cy + Math.sin(a) * r2).toFloat(), iconPaint
+                        )
+                    }
+                }
+                117 -> { // Touchpad
+                    val pad = RectF(cx - s * 0.78f, cy - s * 0.62f, cx + s * 0.78f, cy + s * 0.62f)
+                    canvas.drawRoundRect(pad, s * 0.14f, s * 0.14f, iconPaint)
+                    val divY = cy + s * 0.22f
+                    canvas.drawLine(pad.left, divY, pad.right, divY, iconPaint)
+                    canvas.drawLine(cx, divY, cx, pad.bottom, iconPaint)
+                }
+                118 -> { // Keyboard light
+                    val kb = RectF(cx - s * 0.82f, cy - s * 0.10f, cx + s * 0.82f, cy + s * 0.68f)
+                    canvas.drawRoundRect(kb, s * 0.12f, s * 0.12f, iconPaint)
+                    val dome = RectF(cx - s * 0.30f, cy - s * 0.40f, cx + s * 0.30f, cy + s * 0.20f)
+                    canvas.drawArc(dome, 180f, 180f, false, iconPaint)
+                    for (deg in intArrayOf(-145, -90, -35)) {
+                        val a = Math.toRadians(deg.toDouble())
+                        canvas.drawLine(
+                            (cx + Math.cos(a) * s * 0.44f).toFloat(), (cy - s * 0.10f + Math.sin(a) * s * 0.44f).toFloat(),
+                            (cx + Math.cos(a) * s * 0.66f).toFloat(), (cy - s * 0.10f + Math.sin(a) * s * 0.66f).toFloat(), iconPaint
+                        )
+                    }
+                    iconPaint.style = Paint.Style.FILL
+                    for (kx in floatArrayOf(-0.46f, 0f, 0.46f)) {
+                        canvas.drawCircle(cx + s * kx, cy + s * 0.20f, s * 0.08f, iconPaint)
+                    }
+                    canvas.drawLine(cx - s * 0.38f, cy + s * 0.46f, cx + s * 0.38f, cy + s * 0.46f, iconPaint)
+                }
+                119 -> { // Project (dual screen)
+                    val back = RectF(cx - s * 0.36f, cy - s * 0.60f, cx + s * 0.82f, cy + s * 0.28f)
+                    val front = RectF(cx - s * 0.82f, cy - s * 0.28f, cx + s * 0.36f, cy + s * 0.60f)
+                    canvas.drawRoundRect(back, s * 0.10f, s * 0.10f, iconPaint)
+                    iconPaint.style = Paint.Style.FILL
+                    iconPaint.color = 0xFF020B14.toInt()
+                    canvas.drawRoundRect(front, s * 0.10f, s * 0.10f, iconPaint)
+                    iconPaint.style = Paint.Style.STROKE
+                    iconPaint.color = Color.WHITE
+                    canvas.drawRoundRect(front, s * 0.10f, s * 0.10f, iconPaint)
+                }
+                120 -> { // Lock
+                    val body = RectF(cx - s * 0.56f, cy - s * 0.06f, cx + s * 0.56f, cy + s * 0.68f)
+                    canvas.drawRoundRect(body, s * 0.14f, s * 0.14f, iconPaint)
+                    val shackle = RectF(cx - s * 0.34f, cy - s * 0.66f, cx + s * 0.34f, cy + s * 0.10f)
+                    canvas.drawArc(shackle, 180f, 180f, false, iconPaint)
+                    canvas.drawLine(shackle.left, cy - s * 0.30f, shackle.left, body.top, iconPaint)
+                    canvas.drawLine(shackle.right, cy - s * 0.30f, shackle.right, body.top, iconPaint)
+                }
+                121 -> { // Camera
+                    val p = android.graphics.Path().apply {
+                        moveTo(cx - s * 0.78f, cy - s * 0.34f)
+                        lineTo(cx - s * 0.36f, cy - s * 0.34f)
+                        lineTo(cx - s * 0.22f, cy - s * 0.62f)
+                        lineTo(cx + s * 0.22f, cy - s * 0.62f)
+                        lineTo(cx + s * 0.36f, cy - s * 0.34f)
+                        lineTo(cx + s * 0.78f, cy - s * 0.34f)
+                        lineTo(cx + s * 0.78f, cy + s * 0.62f)
+                        lineTo(cx - s * 0.78f, cy + s * 0.62f)
+                        close()
+                    }
+                    canvas.drawPath(p, iconPaint)
+                    canvas.drawCircle(cx, cy + s * 0.12f, s * 0.26f, iconPaint)
+                }
+                122 -> { // Snip (screenshot corners + plus)
+                    val d = s * 0.68f
+                    val arm = s * 0.30f
+                    canvas.drawLine(cx - d, cy - d, cx - d + arm, cy - d, iconPaint)
+                    canvas.drawLine(cx - d, cy - d, cx - d, cy - d + arm, iconPaint)
+                    canvas.drawLine(cx + d, cy - d, cx + d - arm, cy - d, iconPaint)
+                    canvas.drawLine(cx + d, cy - d, cx + d, cy - d + arm, iconPaint)
+                    canvas.drawLine(cx - d, cy + d, cx - d + arm, cy + d, iconPaint)
+                    canvas.drawLine(cx - d, cy + d, cx - d, cy + d - arm, iconPaint)
+                    canvas.drawLine(cx + d, cy + d, cx + d - arm, cy + d, iconPaint)
+                    canvas.drawLine(cx + d, cy + d, cx + d, cy + d - arm, iconPaint)
+                    canvas.drawLine(cx - s * 0.24f, cy, cx + s * 0.24f, cy, iconPaint)
+                    canvas.drawLine(cx, cy - s * 0.24f, cx, cy + s * 0.24f, iconPaint)
+                }
+                123 -> { // MyASUS badge
+                    canvas.drawCircle(cx, cy, s * 0.72f, iconPaint)
+                    text.textSize = s * 0.96f
+                    canvas.drawText("A", cx, cy + s * 0.34f, text)
                 }
             }
         }

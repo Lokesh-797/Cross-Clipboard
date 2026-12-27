@@ -2,6 +2,12 @@
 
 ## 2026-12-27
 
+### Improved (Compact 4cm pill OSD, smooth volume drag, FN LOCK key icons)
+Needs the new build on **both** the phone and the PC.
+- **Compact pill OSD size** ([windows/osd.py](windows/osd.py)): Scaled the Volume and Brightness pill popups down to 2/3 (`176×36` for Volume, `150×36` for Brightness, `96 px` track, `S(18)` icon, `Segoe UI 9` readout) to match the PC's compact 4 cm popup.
+- **Smooth volume slider OSD updates** ([windows/osd.py](windows/osd.py)): Cached rendered `PhotoImage` icons, kept the window style/position applied only on creation instead of every drag frame, and reused canvas fill shapes via `coords()` so sliding the volume bar updates smoothly with zero stutter.
+- **FN LOCK key icons on Android** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): Replaced cramped multi-line text labels on **F1–F12** while **FN LOCK** is ON with crisp white Canvas vector icons (Mute, Vol −, Vol +, Brightness −, Brightness +, Touchpad, Keyboard Light, Project, Lock, Camera, Snip, MyASUS).
+
 ### Improved (Faster FN lock keys & matched native Windows 11 OSD size/icons)
 Needs the new PC build.
 - **Much faster FN lock response** ([windows/pcactions.py](windows/pcactions.py), [windows/remote.py](windows/remote.py)): Replaced per-click `powershell.exe` startup (~1000 ms lag) with a persistent pre-warmed PowerShell worker (`warm_up()` runs on `keys?` connect), and shortened the touchpad OSD check delay (`180 ms` → `60 ms`).
