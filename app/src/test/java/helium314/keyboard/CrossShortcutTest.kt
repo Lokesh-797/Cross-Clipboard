@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package helium314.keyboard
 
-import android.app.AlertDialog
+import android.app.Dialog
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import helium314.keyboard.cross.CrossCustomApps
 import helium314.keyboard.cross.CrossRemoteKeyboardActivity
@@ -38,6 +41,12 @@ class CrossShortcutTest {
         else -> null
     }
 
+    private fun findScroll(view: View): ScrollView? = when (view) {
+        is ScrollView -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { findScroll(view.getChildAt(it)) }
+        else -> null
+    }
+
     private fun draw(view: View) {
         view.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(2200, View.MeasureSpec.EXACTLY))
@@ -45,9 +54,22 @@ class CrossShortcutTest {
         view.draw(Canvas(Bitmap.createBitmap(1080, 2200, Bitmap.Config.ARGB_8888)))
     }
 
-    private fun tap(dialog: AlertDialog, position: Int) {
-        val list = dialog.listView
-        list.performItemClick(list.adapter.getView(position, null, list), position, position.toLong())
+    private fun tap(dialog: Dialog, position: Int) {
+        val list = findScroll(dialog.window!!.decorView)!!.getChildAt(0) as LinearLayout
+        val items = (0 until list.childCount).map { list.getChildAt(it) }.filterIsInstance<TextView>()
+        items[position].performClick()
+        ShadowLooper.idleMainLooper()
+    }
+
+    private fun check(dialog: Dialog, position: Int) {
+        val list = findScroll(dialog.window!!.decorView)!!.getChildAt(0) as LinearLayout
+        val items = (0 until list.childCount).map { list.getChildAt(it) }.filterIsInstance<CheckBox>()
+        items[position].performClick()
+        ShadowLooper.idleMainLooper()
+    }
+
+    private fun clickButton(dialog: Dialog, label: String) {
+        find(dialog.window!!.decorView, label.uppercase())!!.performClick()
         ShadowLooper.idleMainLooper()
     }
 
@@ -86,16 +108,14 @@ class CrossShortcutTest {
         draw(root)
         find(root, "Add")!!.performClick()
         ShadowLooper.idleMainLooper()
-        tap(ShadowDialog.getLatestDialog() as AlertDialog, 4)
-        tap(ShadowDialog.getLatestDialog() as AlertDialog, 0)
-        val picker = ShadowDialog.getLatestDialog() as AlertDialog
+        tap(ShadowDialog.getLatestDialog(), 4)
+        tap(ShadowDialog.getLatestDialog(), 0)
+        val picker = ShadowDialog.getLatestDialog()
         val typed = CrossCustomApps.pcApps("""[{"n":"Calculator","i":"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"}]""")
         assertEquals("app Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", typed.single().entry)
         input(picker.window!!.decorView)!!.setText("C:\\Tools\\vlc.exe")
-        picker.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
-        ShadowLooper.idleMainLooper()
-        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-        ShadowLooper.idleMainLooper()
+        clickButton(picker, "Use typed")
+        clickButton(ShadowDialog.getLatestDialog(), "OK")
         draw(root)
     }
 
@@ -108,11 +128,10 @@ class CrossShortcutTest {
             draw(root)
             find(root, "Add")!!.performClick()
             ShadowLooper.idleMainLooper()
-            tap(ShadowDialog.getLatestDialog() as AlertDialog, 5 + index)
-            val choose = ShadowDialog.getLatestDialog() as AlertDialog
-            presets.indices.forEach { tap(choose, it) }
-            choose.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-            ShadowLooper.idleMainLooper()
+            tap(ShadowDialog.getLatestDialog(), 5 + index)
+            val choose = ShadowDialog.getLatestDialog()
+            presets.indices.forEach { check(choose, it) }
+            clickButton(choose, "Add")
             draw(root)
         }
     }

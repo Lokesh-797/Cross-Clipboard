@@ -3,6 +3,7 @@
 ## 2026-12-27
 
 ### Fixed (Android build error)
+- **Fixed `CrossShortcutTest` unit test failures** ([CrossShortcutTest.kt](app/src/test/java/helium314/keyboard/CrossShortcutTest.kt)): Updated `customPcAppBecomesAButton` and `readyMadeButtonsAreAddedAndDrawn` to interact with custom `Dialog` views from `CrossRemoteDialogs` (`ScrollView` rows, `CheckBox` items, and uppercase cyan action buttons) instead of casting to `AlertDialog`.
 - **Fixed `:app:compileDebugKotlin` error** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): Fixed 3 `CrossPrefs.saveLearned(this, false)` calls to `CrossPrefs.saveLearned(false)` matching its `saveLearned(force: Boolean)` signature.
 
 ### Added / Improved (3D remote keyboard, dark cyan shortcut popups, suggestions & landscape clipboard, faster Custom app launch)
