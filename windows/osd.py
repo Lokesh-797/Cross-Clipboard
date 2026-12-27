@@ -106,18 +106,18 @@ def render_icon(kind, size, color="#FFFFFF", disabled=False, muted=False, bg="#0
                 draw.arc((cx - rad, cy - rad, cx + rad, cy + rad), start=-a, end=a, fill=fg, width=s)
 
     elif kind == "brightness":
-        # Sun circle + 8 rays (larger & crisper to match native Windows 11 flyout)
+        # Sun circle + 8 circular dots around it
         s = max(2, int(S * 0.078))
         cx, cy = S * 0.5, S * 0.5
         r_in = S * 0.20
         draw.ellipse((cx - r_in, cy - r_in, cx + r_in, cy + r_in), outline=fg, width=s)
+        dot_dist = S * 0.38
+        dot_r = max(2, S * 0.052)
         for i in range(8):
             ang = math.radians(i * 45)
-            x1 = cx + math.cos(ang) * S * 0.32
-            y1 = cy + math.sin(ang) * S * 0.32
-            x2 = cx + math.cos(ang) * S * 0.45
-            y2 = cy + math.sin(ang) * S * 0.45
-            draw.line((x1, y1, x2, y2), fill=fg, width=s)
+            dx = cx + math.cos(ang) * dot_dist
+            dy = cy + math.sin(ang) * dot_dist
+            draw.ellipse((dx - dot_r, dy - dot_r, dx + dot_r, dy + dot_r), fill=fg)
 
     elif kind == "touchpad":
         # Touchpad outline with bottom split buttons (matching Images 3 & 4)
@@ -240,11 +240,11 @@ class OsdPopup:
         win.configure(bg=bg)
         return win
 
-    def _place_bottom_center(self, win, w, h, margin):
+    def _place_bottom_center(self, win, w, h, margin, x_offset=0):
         sw = win.winfo_screenwidth()
         sh = win.winfo_screenheight()
         work_bottom = _work_area_bottom(sh, self.S(100) / 100.0)
-        x = (sw - w) // 2
+        x = (sw - w) // 2 + x_offset
         y = max(0, work_bottom - h - margin)
         win.geometry(f"{w}x{h}+{x}+{y}")
         win.deiconify()
@@ -285,29 +285,29 @@ class OsdPopup:
         pct = max(0, min(100, int(percent)))
         bg = "#2C2C2C"
         border = "#3E3E3E"
-        accent = system_accent_color()
+        accent = "#E8B7D8"  # soft pale pink
         track_bg = "#9E9E9E"
         muted = (kind == "volume" and pct == 0)
 
-        # Scaled to 2/3 of previous size (~4cm vs 6cm) to match Windows 11's compact pill flyout
-        w = S(176 if show_number else 150)
-        h = S(36)
-        bw = S(96)
-        bh = S(12)
-        th = max(3, S(3))
+        # +20% height (36 -> 43) and +10% length (176 -> 194, 150 -> 165)
+        w = S(194 if show_number else 165)
+        h = S(43)
+        bw = S(106)
+        bh = S(14)
+        th = max(4, S(4))
         y1 = (bh - th) // 2
         y2 = y1 + th
         r = th // 2
-        icon_size = S(18)
+        icon_size = S(20)
 
         created = self.win is None or not self.win.winfo_exists() or self.mode != ("pill", kind, show_number)
         if created:
             self._destroy()
             win = self._make_window(bg, 0.95)
-            frame = self.tk.Frame(win, bg=bg, highlightthickness=1, highlightbackground=border, padx=S(10))
+            frame = self.tk.Frame(win, bg=bg, highlightthickness=1, highlightbackground=border, padx=S(12))
             frame.pack(fill="both", expand=True)
             icon_lbl = self.tk.Label(frame, bg=bg, bd=0)
-            icon_lbl.pack(side="left", padx=(0, S(8)))
+            icon_lbl.pack(side="left", padx=(0, S(9)))
             bar = self.tk.Canvas(frame, width=bw, height=bh, bg=bg, highlightthickness=0, bd=0)
             bar.pack(side="left", fill="x", expand=True)
             # Draw static track once
@@ -320,7 +320,7 @@ class OsdPopup:
             f_mid = bar.create_rectangle(r, y1, r, y2, fill=accent, outline="", state="hidden")
             num_lbl = None
             if show_number:
-                num_lbl = self.tk.Label(frame, text="", bg=bg, fg="#FFFFFF", font=("Segoe UI", 9), width=3, anchor="e")
+                num_lbl = self.tk.Label(frame, text="", bg=bg, fg="#FFFFFF", font=("Segoe UI", 10), width=3, anchor="e")
                 num_lbl.pack(side="right", padx=(S(6), 0))
             self.win = win
             self.mode = ("pill", kind, show_number)
@@ -329,7 +329,7 @@ class OsdPopup:
             self._num_lbl = num_lbl
             self._pill_fill = (f_left, f_mid, f_right)
             self._pill_muted = None
-            self._place_bottom_center(self.win, w, h, S(24))
+            self._place_bottom_center(self.win, w, h, S(24), x_offset=S(12))
 
         if created or self._pill_muted != muted:
             self._photo = self._get_icon(kind, icon_size, muted=muted, bg=bg)

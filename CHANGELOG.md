@@ -2,6 +2,10 @@
 
 ## 2026-12-27
 
+### Improved (Pill OSD size, slight right offset, soft pink fill & dot brightness icon)
+Needs the new PC build.
+- **Volume & Brightness pill OSD** ([windows/osd.py](windows/osd.py)): Increased height by 20% (`36 → 43`) and width by 10% (`176 → 194` for Volume, `150 → 165` for Brightness, `96 → 106` track), shifted slightly to the right (`+S(12)`), switched the fill color to soft pale pink (`#E8B7D8`), and replaced the brightness sun icon's line rays with 8 circular dots.
+
 ### Improved (Compact 4cm pill OSD, smooth volume drag, FN LOCK key icons)
 Needs the new build on **both** the phone and the PC.
 - **Compact pill OSD size** ([windows/osd.py](windows/osd.py)): Scaled the Volume and Brightness pill popups down to 2/3 (`176×36` for Volume, `150×36` for Brightness, `96 px` track, `S(18)` icon, `Segoe UI 9` readout) to match the PC's compact 4 cm popup.
