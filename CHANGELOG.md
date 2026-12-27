@@ -2,6 +2,13 @@
 
 ## 2026-12-27
 
+### Added / Improved (Native-style bottom-center PC OSD popups & Volume slider popup)
+Needs the new PC build.
+- **Native-style bottom-center OSD popups (Windows)** ([windows/osd.py](windows/osd.py), [windows/crossclip.py](windows/crossclip.py), [windows/pcactions.py](windows/pcactions.py)): Replaced the top-center popup with crisp 4× supersampled PIL icon popups anchored at the bottom-center above the Windows taskbar (`SPI_GETWORKAREA`), non-focus-stealing (`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`), and matching the built-in Windows 11 / ASUS style:
+  - **Volume & Brightness pill bars** (`#2C2C2C`, Windows system accent color read from `DWM\AccentColor`, speaker/sun icon, number shown for Volume, muted icon at `0`).
+  - **Touchpad, Keyboard Light & Camera square cards** (`#0A0A0A` translucent, white icon when active, dimmed gray icon with circular slash `⊘` when off/disabled, thin white progress bar at the bottom for Keyboard Light levels).
+- **Volume slider OSD popup** ([windows/remote.py](windows/remote.py)): Moving the Shortcuts **Volume** slider now immediately shows the bottom-center **Volume** pill popup on the PC with the exact percentage.
+
 ### Added / Fixed (PC OSD popups, software camera toggle, volume endpoints & Insert key position)
 Needs the new build on **both** the phone and the PC.
 - **PC on-screen popups (OSD)** ([windows/crossclip.py](windows/crossclip.py), [windows/remote.py](windows/remote.py), [windows/pcactions.py](windows/pcactions.py)): Added a sleek, borderless, auto-dismissing top-center dark popup on Windows for **Brightness** (with slider bar and `%`), **Keyboard Light**, **Touchpad** (**Enabled / Disabled / Toggled** after `Ctrl+Win+F24`), and **Camera** (**Enabled / Disabled**).

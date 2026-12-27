@@ -217,7 +217,9 @@ class Injector:
                 self.backend.fn(arg, self.report, self.osd)
             elif op == "vol":
                 try:
-                    self.backend.volume(max(0, min(100, int(arg.strip()))))
+                    pct = max(0, min(100, int(arg.strip())))
+                    self.backend.volume(pct)
+                    self.osd("Volume", str(pct), pct)
                 except OSError as e:
                     self.report(f"Volume could not be changed: {e}")
             elif op == "open" and arg.strip():

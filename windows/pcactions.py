@@ -211,7 +211,7 @@ def keyboard_light():
             raise OSError("no keyboard light control")
         nxt = ((level & 0x7F) + 1) % 4
         asus.set(asus.KEYBOARD_LIGHT, 0x80 | nxt)
-        return ("Keyboard Light", f"Level {nxt}/3" if nxt > 0 else "Off", int(round(nxt * 100 / 3)))
+        return ("Keyboard Light", "Off" if nxt == 0 else f"{nxt}/3", int(round(nxt * 100 / 3)))
 
 
 def camera():
@@ -225,7 +225,7 @@ def camera():
             current = "Allow"
         enable = str(current).lower() == "deny"
         winreg.SetValueEx(key, "Value", 0, winreg.REG_SZ, "Allow" if enable else "Deny")
-    return ("Camera", "Enabled" if enable else "Disabled", None)
+    return ("Camera", "On" if enable else "Off", None)
 
 
 FN_ACTIONS = {"brightness-": (lambda: brightness(-10), "Brightness cannot be changed on this screen"),
