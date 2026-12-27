@@ -115,7 +115,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             vk == 32 || vk == 13 -> {
                 if (currentWord.isNotEmpty()) {
                     CrossPrefs.learned.learn(prevWord, currentWord)
-                    CrossPrefs.saveLearned(this, false)
+                    CrossPrefs.saveLearned(false)
                     prevWord = currentWord
                     currentWord = ""
                 }
@@ -163,7 +163,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         }
         link.command("t $suffix ")
         CrossPrefs.learned.learn(prevWord, word)
-        CrossPrefs.saveLearned(this, false)
+        CrossPrefs.saveLearned(false)
         prevWord = word
         currentWord = ""
         refreshSuggestions()
@@ -378,7 +378,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     }
 
     override fun onPause() {
-        CrossPrefs.saveLearned(this, false)
+        CrossPrefs.saveLearned(false)
         keyboard?.reset()
         super.onPause()
     }

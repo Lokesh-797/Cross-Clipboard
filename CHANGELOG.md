@@ -2,6 +2,9 @@
 
 ## 2026-12-27
 
+### Fixed (Android build error)
+- **Fixed `:app:compileDebugKotlin` error** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): Fixed 3 `CrossPrefs.saveLearned(this, false)` calls to `CrossPrefs.saveLearned(false)` matching its `saveLearned(force: Boolean)` signature.
+
 ### Added / Improved (3D remote keyboard, dark cyan shortcut popups, suggestions & landscape clipboard, faster Custom app launch)
 Needs the new build on **both** the phone and the PC.
 - **3D remote keyboard (removed key popup)** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): Removed the enlarged key preview bubble and restyled every key as a raised 3D beveled keycap (dark charcoal gradient top, soft highlight edge, yellow/blue outer rim) that visibly presses down when tapped.
