@@ -2,6 +2,11 @@
 
 ## 2026-12-27
 
+### Fixed / Improved (Seamless pill progress bar, brightness width +5% & slight left shift)
+Needs the new PC build.
+- **Fixed pill bar clipping/notches** ([windows/osd.py](windows/osd.py)): Replaced `create_oval` + `create_rectangle` on the Tkinter canvas with single round-capped `create_line(..., capstyle="round")` shapes for both the track and pink fill (`#E8B7D8`), eliminating the endcap bumps/clipping at every level.
+- **Brightness width & position** ([windows/osd.py](windows/osd.py)): Increased Brightness popup width by 5% (`S(165) → S(173)`, track `S(106) → S(114)`), and nudged both Volume and Brightness popups slightly left (`+S(28) → +S(20)`).
+
 ### Improved (Pill OSD height/position fine-tune & compact dot brightness icon)
 Needs the new PC build.
 - **Volume & Brightness pill OSD** ([windows/osd.py](windows/osd.py)): Increased height by 5% (`43 → 45`), moved slightly lower (`S(24) → S(16)` above taskbar) and `2×` that distance further right (`+S(12) → +S(28)`).

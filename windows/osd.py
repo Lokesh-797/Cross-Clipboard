@@ -289,15 +289,16 @@ class OsdPopup:
         track_bg = "#9E9E9E"
         muted = (kind == "volume" and pct == 0)
 
-        # +5% height (43 -> 45); brightness icon 30% smaller (20 -> 14)
-        w = S(194 if show_number else 165)
+        # Brightness width +5% (165 -> 173); seamless round-capped lines avoid Tk oval/rect notches
+        w = S(194 if show_number else 173)
         h = S(45)
-        bw = S(106)
+        bw = S(106 if show_number else 114)
         bh = S(14)
         th = max(4, S(4))
-        y1 = (bh - th) // 2
-        y2 = y1 + th
-        r = th // 2
+        cy = bh / 2.0
+        pad = th / 2.0 + 1.0
+        x0 = pad
+        x1 = max(x0 + 1.0, bw - pad)
         icon_size = S(14 if kind == "brightness" else 20)
 
         created = self.win is None or not self.win.winfo_exists() or self.mode != ("pill", kind, show_number)
@@ -310,14 +311,9 @@ class OsdPopup:
             icon_lbl.pack(side="left", padx=(0, S(9)))
             bar = self.tk.Canvas(frame, width=bw, height=bh, bg=bg, highlightthickness=0, bd=0)
             bar.pack(side="left", fill="x", expand=True)
-            # Draw static track once
-            bar.create_oval(0, y1, th, y2, fill=track_bg, outline="")
-            bar.create_oval(bw - th, y1, bw, y2, fill=track_bg, outline="")
-            bar.create_rectangle(r, y1, bw - r, y2, fill=track_bg, outline="")
-            # Reusable fill shapes for smooth dragging
-            f_left = bar.create_oval(0, y1, th, y2, fill=accent, outline="", state="hidden")
-            f_right = bar.create_oval(0, y1, th, y2, fill=accent, outline="", state="hidden")
-            f_mid = bar.create_rectangle(r, y1, r, y2, fill=accent, outline="", state="hidden")
+            # Single round-capped line for seamless capsule ends
+            bar.create_line(x0, cy, x1, cy, fill=track_bg, width=th, capstyle="round")
+            fill_line = bar.create_line(x0, cy, x0, cy, fill=accent, width=th, capstyle="round", state="hidden")
             num_lbl = None
             if show_number:
                 num_lbl = self.tk.Label(frame, text="", bg=bg, fg="#FFFFFF", font=("Segoe UI", 10), width=3, anchor="e")
@@ -327,10 +323,10 @@ class OsdPopup:
             self._icon_lbl = icon_lbl
             self._bar = bar
             self._num_lbl = num_lbl
-            self._pill_fill = (f_left, f_mid, f_right)
+            self._pill_fill = fill_line
             self._pill_muted = None
-            # Down by 8 (24 -> 16) and right by 2x that (12 -> 28)
-            self._place_bottom_center(self.win, w, h, S(16), x_offset=S(28))
+            # Nudged slightly left (28 -> 20)
+            self._place_bottom_center(self.win, w, h, S(16), x_offset=S(20))
 
         if created or self._pill_muted != muted:
             self._photo = self._get_icon(kind, icon_size, muted=muted, bg=bg)
@@ -338,19 +334,13 @@ class OsdPopup:
             self._pill_muted = muted
 
         bar = self._bar
-        f_left, f_mid, f_right = self._pill_fill
+        fill_line = self._pill_fill
         if pct > 0:
-            fw = max(th, int(bw * pct / 100))
-            bar.itemconfigure(f_left, state="normal")
-            bar.itemconfigure(f_mid, state="normal")
-            bar.itemconfigure(f_right, state="normal")
-            bar.coords(f_left, 0, y1, th, y2)
-            bar.coords(f_mid, r, y1, max(r, fw - r), y2)
-            bar.coords(f_right, fw - th, y1, fw, y2)
+            fx = x0 + (x1 - x0) * pct / 100.0
+            bar.itemconfigure(fill_line, state="normal")
+            bar.coords(fill_line, x0, cy, fx, cy)
         else:
-            bar.itemconfigure(f_left, state="hidden")
-            bar.itemconfigure(f_mid, state="hidden")
-            bar.itemconfigure(f_right, state="hidden")
+            bar.itemconfigure(fill_line, state="hidden")
 
         if self._num_lbl is not None:
             self._num_lbl.configure(text=str(pct))
