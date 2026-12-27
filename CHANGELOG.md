@@ -2,6 +2,12 @@
 
 ## 2026-12-27
 
+### Fixed (icons crash, camera waiting, mouse button vibration)
+Needs the new build on **both** the phone and the PC.
+- **Crash when adding media, power or default shortcut buttons:** the icon files had a wrong XML namespace. A test ([CrossShortcutTest.kt](app/src/test/java/helium314/keyboard/CrossShortcutTest.kt)) now adds every ready made button in CI.
+- **Camera window stuck on "Waiting for the camera" until clicked (Windows)** ([windows/remote.py](windows/remote.py)): bringing the window to the front no longer fakes an Alt key press.
+- **Touchpad mouse buttons** ([CrossTouchpadView.kt](app/src/main/java/helium314/keyboard/cross/CrossTouchpadView.kt)): left, middle and right vibrate for 5 ms (scrolling does not).
+
 ### Changed (Remote shortcuts: icons, long press, vibration)
 Phone only; the PC build does not change.
 - **Icons on ready made buttons** ([CrossShortcutPresets.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutPresets.kt)): media, browser, power and default shortcut buttons, and the Mute key of the volume control, show an icon instead of text (Material Design Icons, Apache 2.0).

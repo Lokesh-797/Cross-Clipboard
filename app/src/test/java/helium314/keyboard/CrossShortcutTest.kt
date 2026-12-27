@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package helium314.keyboard
+
+import android.app.AlertDialog
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import helium314.keyboard.cross.CrossShortcutEditorActivity
+import helium314.keyboard.cross.CrossShortcutPresets
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowLooper
+import kotlin.test.Test
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class CrossShortcutTest {
+    private fun find(view: View, text: String): TextView? = when {
+        view is TextView && view.text.toString() == text -> view
+        view is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it), text) }
+        else -> null
+    }
+
+    private fun draw(view: View) {
+        view.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(2200, View.MeasureSpec.EXACTLY))
+        view.layout(0, 0, 1080, 2200)
+        view.draw(Canvas(Bitmap.createBitmap(1080, 2200, Bitmap.Config.ARGB_8888)))
+    }
+
+    private fun tap(dialog: AlertDialog, position: Int) {
+        val list = dialog.listView
+        list.performItemClick(list.adapter.getView(position, null, list), position, position.toLong())
+        ShadowLooper.idleMainLooper()
+    }
+
+    /** Every group under "Add controls", with everything ticked, through the real editor screen. */
+    @Test
+    fun readyMadeButtonsAreAddedAndDrawn() {
+        CrossShortcutPresets.GROUPS.forEachIndexed { index, (_, presets) ->
+            val activity = Robolectric.buildActivity(CrossShortcutEditorActivity::class.java).setup().get()
+            val root = activity.window.decorView
+            draw(root)
+            find(root, "Add")!!.performClick()
+            ShadowLooper.idleMainLooper()
+            tap(ShadowDialog.getLatestDialog() as AlertDialog, 4 + index)
+            val choose = ShadowDialog.getLatestDialog() as AlertDialog
+            presets.indices.forEach { tap(choose, it) }
+            choose.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            ShadowLooper.idleMainLooper()
+            draw(root)
+        }
+    }
+}

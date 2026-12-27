@@ -243,9 +243,14 @@ def bring_to_front(win):
             win.update_idletasks()
             user32 = ctypes.windll.user32
             hwnd = user32.GetParent(win.winfo_id()) or win.winfo_id()
-            user32.keybd_event(0x12, 0, 0, 0)  # a tap of Alt lifts Windows' foreground lock
-            user32.keybd_event(0x12, 0, 2, 0)
+            # Sharing the input queue of the window in front lifts Windows' foreground lock. (A faked Alt
+            # tap did too, but left the window in menu mode, which froze it until the next click.)
+            mine = ctypes.windll.kernel32.GetCurrentThreadId()
+            other = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+            attached = other and other != mine and user32.AttachThreadInput(mine, other, True)
             user32.SetForegroundWindow(hwnd)
+            if attached:
+                user32.AttachThreadInput(mine, other, False)
         except Exception:
             pass
     win.focus_force()

@@ -15,6 +15,7 @@ import kotlin.math.abs
 @SuppressLint("ViewConstructor")
 class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : View(context) {
     private val density = resources.displayMetrics.density
+    private val click = CrossVibration(context, 5) // mouse buttons only, not scrolling
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val pad = RectF()
     private val strip = RectF()
@@ -92,6 +93,7 @@ class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : 
         touches[event.getPointerId(index)] = Touch(x, y, button, scroll)
         mostFingers = maxOf(mostFingers, padFingers())
         if (button != null) {
+            click.tick()
             send("bd $button")
             invalidate()
         }
