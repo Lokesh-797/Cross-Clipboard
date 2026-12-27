@@ -347,8 +347,8 @@ class OsdPopup:
             self._bar_lbl = bar_lbl
             self._num_lbl = num_lbl
             self._pill_muted = None
-            # Moved +2 right (20 -> 22) and 1 down (16 -> 15)
-            self._place_bottom_center(self.win, w, h, S(15), x_offset=S(22))
+            # Moved +1 right (22 -> 23)
+            self._place_bottom_center(self.win, w, h, S(15), x_offset=S(23))
 
         if created or self._pill_muted != muted:
             self._photo = self._get_icon(kind, icon_size, muted=muted, bg=bg)

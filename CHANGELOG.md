@@ -2,6 +2,11 @@
 
 ## 2026-12-27
 
+### Fixed (Intermittent brightness apply & +1 right OSD nudge)
+Needs the new PC build.
+- **Reliable brightness updates** ([windows/pcactions.py](windows/pcactions.py)): Re-fetches `WmiMonitorBrightnessMethods` and retries automatically if the cached `$global:_bm` CIM object goes stale (e.g., after sleep/wake), switched `Timeout` to `0`, re-reads true `CurrentBrightness` whenever idle for more than `3 s`, and resets `_brightness_target` on error so the popup and screen stay in sync.
+- **Position nudge** ([windows/osd.py](windows/osd.py)): Moved both Volume and Brightness pill popups `+1` right (`+S(22) → +S(23)`).
+
 ### Fixed (60fps smooth volume OSD & instant, race-free brightness multi-taps)
 Needs the new PC build.
 - **Smooth 60fps Volume & instant Brightness popups** ([windows/crossclip.py](windows/crossclip.py)): Added a dedicated `osd_events` queue polled by `osd_tick()` every `16 ms` (with per-title coalescing) instead of waiting on the `400 ms` main `tick()` loop. Sliding the Volume slider now moves smoothly on the PC and the Brightness popup appears immediately instead of lagging behind the screen change.

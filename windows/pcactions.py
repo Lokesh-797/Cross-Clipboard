@@ -184,6 +184,7 @@ def _ps_eval(script, marker="__CROSS_END__"):
 
 _brightness_cache = [None]
 _brightness_target = [None]
+_brightness_last_at = [0.0]
 _brightness_lock = threading.Lock()
 _brightness_event = threading.Event()
 _brightness_worker = [None]
@@ -221,9 +222,12 @@ def warm_up():
 def _apply_brightness_value(new_val):
     new_val = max(0, min(100, int(new_val)))
     script = (
-        "if(-not $global:_bm){ $global:_bm = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1 }; "
-        f"Invoke-CimMethod -InputObject $global:_bm -MethodName WmiSetBrightness -Arguments @{{Timeout=[uint32]1;Brightness=[byte]{new_val}}} | Out-Null; "
-        f"Write-Output {new_val}"
+        f"$ok=$false; "
+        f"try {{ if(-not $global:_bm){{ $global:_bm = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1 }}; "
+        f"Invoke-CimMethod -InputObject $global:_bm -MethodName WmiSetBrightness -Arguments @{{Timeout=[uint32]0;Brightness=[byte]{new_val}}} -ErrorAction Stop | Out-Null; $ok=$true }} "
+        f"catch {{ $global:_bm = Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods -ErrorAction Stop | Select-Object -First 1; "
+        f"Invoke-CimMethod -InputObject $global:_bm -MethodName WmiSetBrightness -Arguments @{{Timeout=[uint32]0;Brightness=[byte]{new_val}}} -ErrorAction Stop | Out-Null; $ok=$true }}; "
+        f"if($ok){{ Write-Output {new_val} }}"
     )
     out = _ps_eval(script)
     level = None
@@ -267,6 +271,9 @@ def _ensure_brightness_worker():
                     with _brightness_lock:
                         _brightness_cache[0] = level
                 except Exception:
+                    with _brightness_lock:
+                        # Reset target to last confirmed level so UI/reality stay in sync
+                        _brightness_target[0] = _brightness_cache[0]
                     try:
                         _brightness_cb[0]("Brightness cannot be changed on this screen")
                     except Exception:
@@ -280,25 +287,30 @@ def _ensure_brightness_worker():
 
 def request_brightness(step, osd=lambda title, value, percent=None: None, report=lambda problem: None):
     """Immediately updates target & shows OSD popup; single background worker applies latest target."""
+    import time
     _brightness_cb[0] = report
     _brightness_cb[1] = osd
+    now = time.monotonic()
     with _brightness_lock:
-        if _brightness_target[0] is not None:
+        # Only trust cached target during active tapping; if idle >3s, re-read true screen brightness first
+        if _brightness_target[0] is not None and (now - _brightness_last_at[0]) <= 3.0:
             new_val = max(0, min(100, int(_brightness_target[0]) + int(step)))
             _brightness_target[0] = new_val
+            _brightness_last_at[0] = now
             osd("Brightness", f"{new_val}%", new_val)
             _ensure_brightness_worker()
             _brightness_event.set()
             return
-    # Cold start fallback: read current brightness, then apply step and show OSD immediately
+    # Cold start or idle >3s: read real current brightness, then apply step and show OSD immediately
     def cold():
         try:
             cur = _read_brightness_sync()
             with _brightness_lock:
                 _brightness_cache[0] = cur
-                base = _brightness_target[0] if _brightness_target[0] is not None else cur
+                base = _brightness_target[0] if (time.monotonic() - _brightness_last_at[0]) <= 3.0 and _brightness_target[0] is not None else cur
                 new_val = max(0, min(100, int(base) + int(step)))
                 _brightness_target[0] = new_val
+                _brightness_last_at[0] = time.monotonic()
             osd("Brightness", f"{new_val}%", new_val)
             _ensure_brightness_worker()
             _brightness_event.set()
