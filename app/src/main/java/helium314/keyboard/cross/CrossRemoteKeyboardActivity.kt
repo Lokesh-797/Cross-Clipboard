@@ -24,7 +24,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     private var keyboard: PcKeyboardView? = null
     override val toolName get() = "Keyboard"
 
-    override fun body(): View = PcKeyboardView(this) { link.command(it) }.also { keyboard = it }
+    override fun body(): View = PcKeyboardView(this, { link.command(it) }).also { keyboard = it }
 
     override fun onPause() {
         keyboard?.reset()
