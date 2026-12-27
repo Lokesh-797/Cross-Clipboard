@@ -7,7 +7,9 @@ import android.graphics.Canvas
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.TextView
+import helium314.keyboard.cross.CrossCustomApps
 import helium314.keyboard.cross.CrossRemoteKeyboardActivity
 import helium314.keyboard.cross.CrossRemoteKeys
 import helium314.keyboard.cross.CrossShortcutEditorActivity
@@ -27,6 +29,12 @@ class CrossShortcutTest {
     private fun find(view: View, text: String): TextView? = when {
         view is TextView && view.text.toString() == text -> view
         view is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it), text) }
+        else -> null
+    }
+
+    private fun input(view: View): EditText? = when (view) {
+        is EditText -> view
+        is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { input(view.getChildAt(it)) }
         else -> null
     }
 
@@ -70,6 +78,27 @@ class CrossShortcutTest {
         }
     }
 
+    /** "Add controls" → "Custom app" → PC software, typed by hand, through to the finished button. */
+    @Test
+    fun customPcAppBecomesAButton() {
+        val activity = Robolectric.buildActivity(CrossShortcutEditorActivity::class.java).setup().get()
+        val root = activity.window.decorView
+        draw(root)
+        find(root, "Add")!!.performClick()
+        ShadowLooper.idleMainLooper()
+        tap(ShadowDialog.getLatestDialog() as AlertDialog, 4)
+        tap(ShadowDialog.getLatestDialog() as AlertDialog, 0)
+        val picker = ShadowDialog.getLatestDialog() as AlertDialog
+        val typed = CrossCustomApps.pcApps("""[{"n":"Calculator","i":"Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"}]""")
+        assertEquals("app Microsoft.WindowsCalculator_8wekyb3d8bbwe!App", typed.single().entry)
+        input(picker.window!!.decorView)!!.setText("C:\\Tools\\vlc.exe")
+        picker.getButton(AlertDialog.BUTTON_NEUTRAL).performClick()
+        ShadowLooper.idleMainLooper()
+        (ShadowDialog.getLatestDialog() as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        ShadowLooper.idleMainLooper()
+        draw(root)
+    }
+
     /** Every group under "Add controls", with everything ticked, through the real editor screen. */
     @Test
     fun readyMadeButtonsAreAddedAndDrawn() {
@@ -79,7 +108,7 @@ class CrossShortcutTest {
             draw(root)
             find(root, "Add")!!.performClick()
             ShadowLooper.idleMainLooper()
-            tap(ShadowDialog.getLatestDialog() as AlertDialog, 4 + index)
+            tap(ShadowDialog.getLatestDialog() as AlertDialog, 5 + index)
             val choose = ShadowDialog.getLatestDialog() as AlertDialog
             presets.indices.forEach { tap(choose, it) }
             choose.getButton(AlertDialog.BUTTON_POSITIVE).performClick()

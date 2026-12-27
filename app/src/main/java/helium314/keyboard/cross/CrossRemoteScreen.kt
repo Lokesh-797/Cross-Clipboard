@@ -41,9 +41,13 @@ abstract class CrossRemoteScreen : Activity() {
             text == "caps 0" -> keyboardView?.setCapsLock(false)
             text == "fn 1" -> keyboardView?.setFnLock(true)
             text == "fn 0" -> keyboardView?.setFnLock(false)
+            text.startsWith("apps ") -> onApps(text.substring(5))
             text.startsWith("note ") -> Toast.makeText(this, text.substring(5), Toast.LENGTH_LONG).show()
         }
     }
+
+    /** The PC's answer to "apps?". */
+    protected open fun onApps(json: String) {}
 
     /** The controls below the status line. */
     abstract fun body(): View

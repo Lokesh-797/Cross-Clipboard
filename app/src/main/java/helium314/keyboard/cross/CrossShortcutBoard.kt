@@ -186,8 +186,6 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
         }
         private val timer = Handler(Looper.getMainLooper())
         private var pressedNow = false
-        private var latched = false
-        private var downAt = 0L
         private val down = LinkedHashSet<String>() // "kd"/"bd" commands that still need their release
         private var knobX = 0f
         private var knobY = 0f
@@ -237,7 +235,6 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             timer.removeCallbacksAndMessages(null)
             repeating = null
             pressedNow = false
-            latched = false
             muting = false
             knobX = 0f
             knobY = 0f
@@ -251,7 +248,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             val box = RectF(2 * density, 2 * density, width - 2 * density, height - 2 * density)
             val radius = 14 * density
             // controls with several keys light up only the pressed part, not the whole box
-            val whole = control.type == "button" && (pressedNow || latched)
+            val whole = control.type == "button" && pressedNow
             fill.color = if (whole) PRESSED else 0xFF03131C.toInt()
             when (control.type) {
                 "joystick", "dpad" -> {
@@ -457,44 +454,32 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
 
         private fun button(action: Int) {
             when (action) {
-                MotionEvent.ACTION_DOWN -> {
-                    downAt = System.currentTimeMillis()
-                    if (latched) return
-                    if (simpleHold()) {
-                        val presses = CrossRemoteKeys.commands(control.keys[0]).first
-                        presses.forEach { press(it) }
-                        // a button that latches on long press keeps the key down instead
-                        if (!control.hold) presses.lastOrNull()?.let { startRepeat(it) }
-                    }
+                MotionEvent.ACTION_DOWN -> if (simpleHold()) {
+                    val presses = CrossRemoteKeys.commands(control.keys[0]).first
+                    presses.forEach { press(it) }
+                    presses.lastOrNull()?.let { startRepeat(it) }
                 }
                 MotionEvent.ACTION_UP -> {
                     stopRepeat()
                     when {
-                        latched -> {
-                            latched = false
-                            liftAll()
-                        }
                         control.confirm -> AlertDialog.Builder(context)
                             .setMessage("Send \"${control.name.ifEmpty { "this shortcut" }}\"?")
                             .setPositiveButton("Send") { _, _ -> run() }
                             .setNegativeButton("Cancel", null)
                             .show()
-                        simpleHold() -> {
-                            // long press keeps the keys down until the button is tapped again
-                            if (control.hold && System.currentTimeMillis() - downAt > 500) latched = true else liftAll()
-                        }
+                        simpleHold() -> liftAll()
                         else -> run()
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     stopRepeat()
-                    if (!latched) liftAll()
+                    liftAll()
                 }
             }
         }
 
-        /** One keystroke without timing or confirmation follows the finger like a real key. */
-        private fun simpleHold() = !control.useScript && control.keys.size == 1 && control.duration == 0 && !control.confirm &&
+        /** One keystroke without confirmation follows the finger like a real key. */
+        private fun simpleHold() = !control.useScript && control.keys.size == 1 && !control.confirm &&
             !CrossRemoteKeys.isPcCommand(control.keys[0])
 
         /** Sends the script or the keystrokes one after the other. */
@@ -506,7 +491,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             fun stroke(combo: String) {
                 val presses = CrossRemoteKeys.commands(combo).first
                 later { presses.forEach { press(it) } }
-                delay += if (control.duration > 0) control.duration.toLong() else 30L
+                delay += 30L
                 later { presses.asReversed().forEach { lift(it) } }
                 delay += 40
             }
@@ -516,7 +501,10 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                     when {
                         wait != null -> delay += wait
                         CrossRemoteKeys.isPcCommand(it) -> {
-                            later { send(it) }
+                            later {
+                                if (it.startsWith("phone ")) CrossCustomApps.openOnPhone(context, it.substring(6))
+                                else send(it)
+                            }
                             delay += 300
                         }
                         else -> stroke(it)

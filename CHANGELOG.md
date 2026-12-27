@@ -2,6 +2,21 @@
 
 ## 2026-12-27
 
+### Shortcuts: Custom app button, cursor at end after Search
+
+- **Search key**: after putting the cursor in a search or chat box, the PC now moves it to the end of the text already
+  typed (Ctrl+End).
+- **Add controls → Custom app**: a button that opens an app.
+  - **PC software**: pick it from the PC's Start menu list (searchable), or type a name, package name, program name or
+    path. It opens on the PC.
+  - **Android app**: pick an installed app or type its package name. It opens on this phone (Android devices cannot be
+    remote-controlled yet). The app's own icon is used.
+  - Name and icon can be changed before adding. "+ Keystroke → Open app" adds the same step to a button with several
+    actions.
+- **Button settings**: removed "Enable long press to keep down" and "Duration (ms)". Holding a single-key button still
+  repeats the key.
+- The new PC build is needed for Custom app (PC software) and the Search cursor fix.
+
 ### Changed (mic, search key, key preview, MyASUS, popups)
 Needs the new build on **both** the phone and the PC.
 - **No volume or brightness popup of our own** ([windows/osd.py](windows/osd.py)): only Windows' flyouts.

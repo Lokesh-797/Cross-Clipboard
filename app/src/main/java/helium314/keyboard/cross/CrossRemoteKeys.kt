@@ -33,8 +33,8 @@ object CrossRemoteKeys {
     }
     val MOUSE = linkedMapOf("Left click" to "l", "Right click" to "r", "Middle click" to "m")
 
-    /** Entries the PC app carries out itself, sent as they are. */
-    fun isPcCommand(entry: String) = entry.startsWith("power ") || entry.startsWith("fn ")
+    /** Entries that are not keys: the PC app carries them out, except "phone " which opens an app here. */
+    fun isPcCommand(entry: String) = listOf("power ", "fn ", "app ", "phone ").any { entry.startsWith(it) }
 
     /** "Ctrl+Shift+I" (or a mouse action) as the commands that press and release it. */
     fun commands(combo: String): Pair<List<String>, List<String>> {

@@ -1,4 +1,5 @@
 """Windows things the remote control does that have no key: volume, brightness, ASUS laptop switches, MyASUS."""
+import base64
 import ctypes
 import os
 import struct
@@ -557,10 +558,60 @@ def _press(*keys):
         ctypes.windll.user32.keybd_event(vk, 0, 2, 0)
 
 
+def _cursor_to_end():
+    """Ctrl+End: a box that already holds text takes the cursor after it, not before it."""
+    user32 = ctypes.windll.user32
+    user32.keybd_event(0x11, 0, 0, 0)
+    user32.keybd_event(0x23, 0, 1, 0)  # End is an extended key
+    user32.keybd_event(0x23, 0, 3, 0)
+    user32.keybd_event(0x11, 0, 2, 0)
+
+
+def installed_apps():
+    """The apps of the Start menu as JSON [{"n": name, "i": app id}], for the phone's "Custom app" list."""
+    if os.name != "nt":
+        return "[]"
+    answer = _ps_eval(
+        "$a=@(Get-StartApps | Sort-Object Name | ForEach-Object {@{n=$_.Name;i=$_.AppID}}); "
+        "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $a)))").strip()
+    try:
+        return base64.b64decode(answer).decode("utf-8") or "[]"
+    except ValueError:
+        return "[]"
+
+
+# One line, like every script here. $t arrives as base64, so no name can break out of the script.
+_OPEN_APP = "; ".join([
+    "$app=Get-StartApps | Where-Object {$_.AppID -eq $t -or $_.Name -eq $t} | Select-Object -First 1",
+    # a package name such as Microsoft.WindowsCalculator
+    "if(-not $app){$p=Get-AppxPackage -Name $t | Select-Object -First 1;"
+    "if($p){$id=@((Get-AppxPackageManifest $p).Package.Applications.Application)[0].Id;"
+    "$app=@{AppID=($p.PackageFamilyName+'!'+$id)}}}",
+    "$done=$false",
+    # a program name, a path or a link; then a part of an app's name
+    "if(-not $app){try{Start-Process -FilePath $t -ErrorAction Stop;$done=$true}catch{"
+    "$app=Get-StartApps | Where-Object {$_.Name.ToLower().Contains($t.ToLower())} | Select-Object -First 1}}",
+    "if($app){Start-Process explorer.exe -ArgumentList ('\"shell:AppsFolder\\'+$app.AppID+'\"');$done=$true}",
+    "if($done){Write-Output 'ok'}else{Write-Output 'none'}"])
+
+
+def open_app(target):
+    """Opens PC software by app id, name, package name, program name or path. False when there is none."""
+    if os.path.exists(target):
+        os.startfile(target)
+        return True
+    packed = base64.b64encode(target.encode("utf-8")).decode("ascii")
+    script = f"$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{packed}')); " + _OPEN_APP
+    return _ps_eval(script).strip().endswith("ok")
+
+
 def focus_search():
     """Puts the cursor in the chat or search box of the app in front; else presses its search shortcut."""
     answer = _ps_eval(_FOCUS_SEARCH).strip()
-    if answer != "focused":
+    if answer == "focused":
+        time.sleep(0.08)  # the focus arrives a moment later
+        _cursor_to_end()
+    else:
         browser = answer[4:].lower() in BROWSERS
         _press(0x11, ord("L") if browser else ord("F"))
     return answer

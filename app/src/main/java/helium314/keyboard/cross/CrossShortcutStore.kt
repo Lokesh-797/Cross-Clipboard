@@ -24,14 +24,12 @@ class CrossControl(var type: String) {
     var y = 2
     var w = 22
     var h = 11
-    var hold = false
-    var duration = 0
     var confirm = false
 
     fun toJson(): JSONObject = JSONObject().put("type", type).put("name", name).put("icon", icon)
         .put("keys", JSONArray(keys)).put("useScript", useScript).put("script", script).put("mode", mode)
         .put("x", x).put("y", y).put("w", w).put("h", h)
-        .put("hold", hold).put("duration", duration).put("confirm", confirm)
+        .put("confirm", confirm)
 
     fun copy() = from(toJson())
 
@@ -49,8 +47,6 @@ class CrossControl(var type: String) {
             h = o.optInt("h", 14).coerceIn(4, 100)
             x = o.optInt("x", 2).coerceIn(0, 100 - w)
             y = o.optInt("y", 2).coerceIn(0, 100 - h)
-            hold = o.optBoolean("hold")
-            duration = o.optInt("duration").coerceIn(0, 60_000)
             confirm = o.optBoolean("confirm")
         }
 

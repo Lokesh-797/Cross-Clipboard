@@ -99,6 +99,15 @@ class _Windows:
         except Exception:
             return None
 
+    def app(self, target, report=lambda problem: None):
+        def work():  # PowerShell takes a moment: the other keys must not wait for it
+            try:
+                if not pcactions.open_app(target):
+                    report(f"Not found on the PC: {target}")
+            except OSError as e:
+                report(f"Could not open {target}: {e}")
+        threading.Thread(target=work, daemon=True).start()
+
     def power(self, action):
         if action == "lock":  # Win+L cannot be injected
             self.user32.LockWorkStation()
@@ -138,6 +147,9 @@ class _Recorder:
 
     def open(self, target):
         self.log.append(("open", target))
+
+    def app(self, target, report=lambda problem: None):
+        self.log.append(("app", target))
 
     def power(self, action):
         self.log.append(("power", action))
@@ -224,6 +236,8 @@ class Injector:
                     self.report(f"Volume could not be changed: {e}")
             elif op == "open" and arg.strip():
                 self.backend.open(arg.strip())
+            elif op == "app" and arg.strip():
+                self.backend.app(arg.strip()[:500], self.report)
         except (ValueError, OSError):
             pass
 
@@ -291,6 +305,13 @@ def serve_input(channel, notify=lambda tool: None, osd=lambda title, value, perc
                 line = body.decode("utf-8", "replace")
                 if line.startswith("notify "):
                     notify(line[7:80])
+                elif line == "apps?":
+                    def send_apps():
+                        try:
+                            tell("apps " + pcactions.installed_apps())
+                        except OSError:
+                            tell("apps []")
+                    threading.Thread(target=send_apps, daemon=True).start()
                 elif line == "vol?":
                     known[0] = None
                     if watcher is None:

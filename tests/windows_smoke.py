@@ -26,4 +26,14 @@ assert answer == "focused" or answer.startswith("key "), answer
 answer = pcactions._myasus_output()
 print("myasus ->", answer, flush=True)
 assert answer in ("ok", "none"), answer
+import json
+apps = json.loads(pcactions.installed_apps())
+print("start apps ->", len(apps), apps[:3], flush=True)
+assert isinstance(apps, list) and all(a["n"] and a["i"] for a in apps)
+answer = pcactions.open_app("no-such-app-'\"-anywhere")
+print("open missing app ->", answer, flush=True)
+assert answer is False, answer
+answer = pcactions.open_app("whoami")  # a program name, gone again at once
+print("open whoami ->", answer, flush=True)
+assert answer is True, answer
 print("windows smoke ok")
