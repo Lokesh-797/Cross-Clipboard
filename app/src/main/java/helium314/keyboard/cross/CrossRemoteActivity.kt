@@ -83,27 +83,29 @@ class CrossRemoteActivity : CrossScreen() {
         addView(label("⋮", 20f, Color.WHITE).apply {
             setPadding(dp(10), dp(2), dp(8), dp(8))
             setOnClickListener { anchor ->
-                PopupMenu(context, anchor).apply {
-                    menu.add("Edit")
-                    menu.add("Delete")
-                    setOnMenuItemClickListener { item ->
-                        if (item.title == "Edit") openEditor(shortcut.id) else confirmDelete(shortcut)
-                        true
-                    }
-                }.show()
+                CrossRemoteDialogs.showPopupMenu(context, anchor, listOf("Edit", "Delete")) { idx ->
+                    if (idx == 0) openEditor(shortcut.id) else confirmDelete(shortcut)
+                }
             }
         }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.END))
     }
 
     private fun confirmDelete(shortcut: CrossShortcut) {
-        AlertDialog.Builder(this)
-            .setMessage("Delete \"${shortcut.name}\"?")
-            .setPositiveButton("Delete") { _, _ ->
+        val msg = label("Delete \"${shortcut.name}\"?", 16f, Color.WHITE).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(20), dp(22), dp(20), dp(22))
+        }
+        CrossRemoteDialogs.buildDialog(
+            this,
+            body = msg,
+            positiveText = "Delete",
+            onPositive = { d ->
+                d.dismiss()
                 CrossShortcutStore.delete(this, shortcut.id)
                 rebuild()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+            },
+            negativeText = "Cancel"
+        )
     }
 
     override fun content() {

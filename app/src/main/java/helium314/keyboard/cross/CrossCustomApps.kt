@@ -79,16 +79,21 @@ object CrossCustomApps {
         private var apps = emptyList<App>()
         var waiting = true
             private set
-        private val search = EditText(activity).apply {
+        private val search = CrossRemoteDialogs.styleInput(activity, EditText(activity).apply {
             hint = hintText
             setSingleLine()
+        })
+        private val message = TextView(activity).apply {
+            text = empty
+            setTextColor(CrossRemoteDialogs.DIM)
+            setPadding(0, (8 * density).toInt(), 0, (8 * density).toInt())
         }
-        private val message = TextView(activity).apply { text = empty }
         private val adapter = object : ArrayAdapter<App>(activity, android.R.layout.simple_list_item_1, mutableListOf()) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val row = super.getView(position, convertView, parent) as TextView
                 val app = getItem(position)!!
                 row.text = app.name
+                row.setTextColor(android.graphics.Color.WHITE)
                 val size = (32 * density).toInt()
                 val drawn = app.picture?.invoke()?.apply { setBounds(0, 0, size, size) }
                 row.setCompoundDrawables(drawn, null, null, null)
@@ -98,33 +103,42 @@ object CrossCustomApps {
         }
 
         init {
-            val list = ListView(activity)
+            val list = ListView(activity).apply {
+                divider = android.graphics.drawable.ColorDrawable(CrossRemoteDialogs.DIVIDER)
+                dividerHeight = (1 * density).toInt().coerceAtLeast(1)
+            }
             list.adapter = adapter
             val box = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                val side = (20 * density).toInt()
-                setPadding(side, side / 2, side, 0)
+                val side = (16 * density).toInt()
+                setPadding(side, side / 2, side, side / 2)
                 addView(search)
                 addView(message)
                 addView(list, LinearLayout.LayoutParams(MATCH_PARENT, activity.resources.displayMetrics.heightPixels / 2))
             }
-            val dialog = AlertDialog.Builder(activity)
-                .setTitle(title)
-                .setView(box)
-                .setNeutralButton("Use what I typed", null)
-                .setNegativeButton("Cancel", null)
-                .show()
+            val dialog = CrossRemoteDialogs.buildDialog(
+                activity,
+                title = title,
+                body = box,
+                neutralText = "Use typed",
+                onNeutral = { dlg ->
+                    val text = search.text.toString().trim()
+                    if (text.isEmpty()) Toast.makeText(activity, "Type it in the box first", Toast.LENGTH_SHORT).show()
+                    else {
+                        val app = typed(text)
+                        app.picture?.invoke()?.let { app.icon = CrossControl.encodeIcon(picture(it)) }
+                        dlg.dismiss()
+                        done(app)
+                    }
+                },
+                negativeText = "Cancel"
+            )
             fun choose(app: App) {
                 app.picture?.invoke()?.let { app.icon = CrossControl.encodeIcon(picture(it)) }
                 dialog.dismiss()
                 done(app)
             }
             list.setOnItemClickListener { _, _, position, _ -> adapter.getItem(position)?.let { choose(it) } }
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                val text = search.text.toString().trim()
-                if (text.isEmpty()) Toast.makeText(activity, "Type it in the box first", Toast.LENGTH_SHORT).show()
-                else choose(typed(text))
-            }
             search.addTextChangedListener(object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = filter()

@@ -2,6 +2,14 @@
 
 ## 2026-12-27
 
+### Added / Improved (3D remote keyboard, dark cyan shortcut popups, suggestions & landscape clipboard, faster Custom app launch)
+Needs the new build on **both** the phone and the PC.
+- **3D remote keyboard (removed key popup)** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): Removed the enlarged key preview bubble and restyled every key as a raised 3D beveled keycap (dark charcoal gradient top, soft highlight edge, yellow/blue outer rim) that visibly presses down when tapped.
+- **Dark cyan-bordered Shortcuts popups & 3-dot menu** ([CrossRemoteDialogs.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteDialogs.kt), [CrossShortcutEditorActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutEditorActivity.kt), [CrossRemoteActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteActivity.kt), [CrossCustomApps.kt](app/src/main/java/helium314/keyboard/cross/CrossCustomApps.kt)): Updated all Add/Edit/Save/Close/Picker/Multi-choice popups and the shortcut `⋮` menu to use deep navy `#030912` cards with `#249CE8` cyan borders, `#1C5E8A` blue dividers, and cyan sliders/checkboxes/radios/buttons.
+- **Keystroke delete & empty icon Remove button** ([CrossShortcutEditorActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutEditorActivity.kt), [ic_cross_trash.xml](app/src/main/res/drawable/ic_cross_trash.xml)): Added a dedicated red trash icon on the right of each keystroke row (tapping the name no longer deletes it), and disabled **Remove** / **Default** whenever no custom icon is set.
+- **Instant Custom app shortcuts (PC)** ([windows/pcactions.py](windows/pcactions.py)): Cached Start Menu `AppID`s in memory (`_apps_cache`) so `open_app()` launches directly via `explorer.exe shell:AppsFolder\<AppID>` (~20 ms) without invoking PowerShell on every click.
+- **Remote Keyboard suggestions bar & landscape clipboard panel** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt), [CrossSync.kt](app/src/main/java/helium314/keyboard/cross/CrossSync.kt)): Added a live suggestion bar sharing the Android keyboard's `LearnedWords` memory, plus a top-right clipboard icon that opens a custom dark 3-column landscape overlay showing the Android keyboard's text and screenshot items (`ClipboardDao` + `CrossSync.clipHistory`) — tap text to type on PC or tap a screenshot to send via `CrossSync.sendImageNow()`.
+
 ### Shortcuts: Custom app button, cursor at end after Search
 
 - **Search key**: after putting the cursor in a search or chat box, the PC now moves it to the end of the text already

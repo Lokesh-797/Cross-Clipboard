@@ -191,6 +191,11 @@ object CrossSync {
         core?.send(text)
     }
 
+    fun sendImageNow(mime: String, data: ByteArray) {
+        if (data.isEmpty() || data.size > MAX_IMAGE) return
+        Thread { try { core?.sendImage(mime, data) } catch (_: Exception) { } }.start()
+    }
+
     fun updateDirectShareShortcuts(context: Context) {
         if (Build.VERSION.SDK_INT < 25) return
         try {

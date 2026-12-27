@@ -567,6 +567,36 @@ def _cursor_to_end():
     user32.keybd_event(0x11, 0, 2, 0)
 
 
+_apps_cache = []  # [{"n": name, "i": app_id}]
+_apps_lock = threading.Lock()
+
+
+def _cache_apps_json(raw_json):
+    try:
+        import json
+        data = json.loads(raw_json)
+        if isinstance(data, list):
+            with _apps_lock:
+                _apps_cache[:] = [item for item in data if isinstance(item, dict) and item.get("i")]
+    except Exception:
+        pass
+
+
+def _lookup_cached_app(target):
+    t = target.strip()
+    tl = t.lower()
+    with _apps_lock:
+        for app in _apps_cache:
+            if app.get("i") == t or app.get("n") == t:
+                return app["i"]
+        for app in _apps_cache:
+            name = str(app.get("n", "")).lower()
+            app_id = str(app.get("i", "")).lower()
+            if name == tl or tl in name or tl in app_id:
+                return app["i"]
+    return None
+
+
 def installed_apps():
     """The apps of the Start menu as JSON [{"n": name, "i": app id}], for the phone's "Custom app" list."""
     if os.name != "nt":
@@ -575,7 +605,9 @@ def installed_apps():
         "$a=@(Get-StartApps | Sort-Object Name | ForEach-Object {@{n=$_.Name;i=$_.AppID}}); "
         "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $a)))").strip()
     try:
-        return base64.b64decode(answer).decode("utf-8") or "[]"
+        decoded = base64.b64decode(answer).decode("utf-8") or "[]"
+        _cache_apps_json(decoded)
+        return decoded
     except ValueError:
         return "[]"
 
@@ -596,13 +628,28 @@ _OPEN_APP = "; ".join([
 
 
 def open_app(target):
-    """Opens PC software by app id, name, package name, program name or path. False when there is none."""
+    """Opens PC software instantly using cached AppIDs, paths, or PowerShell fallback."""
+    target = target.strip()
+    if not target:
+        return False
     if os.path.exists(target):
         os.startfile(target)
         return True
+    # Fast path: launch directly from cached Start Menu AppID without PowerShell (~20ms)
+    cached_id = _lookup_cached_app(target)
+    if cached_id and os.name == "nt":
+        try:
+            subprocess.Popen(["explorer.exe", f"shell:AppsFolder\\{cached_id}"], creationflags=NO_WINDOW)
+            return True
+        except Exception:
+            pass
     packed = base64.b64encode(target.encode("utf-8")).decode("ascii")
     script = f"$t=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{packed}')); " + _OPEN_APP
-    return _ps_eval(script).strip().endswith("ok")
+    ok = _ps_eval(script).strip().endswith("ok")
+    if ok:
+        # Refresh cache asynchronously for future instant launches
+        threading.Thread(target=installed_apps, daemon=True).start()
+    return ok
 
 
 def focus_search():

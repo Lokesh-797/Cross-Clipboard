@@ -87,80 +87,97 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     private fun refresh() = board.show(shortcut.controls)
 
     private fun close() {
-        AlertDialog.Builder(this)
-            .setMessage("Close without saving? Changes are lost.")
-            .setPositiveButton("Close") { _, _ -> finish() }
-            .setNegativeButton("Keep editing", null)
-            .show()
+        val msg = TextView(this).apply {
+            text = "Close without saving? Changes are lost."
+            textSize = 15.5f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(20), dp(22), dp(20), dp(22))
+        }
+        CrossRemoteDialogs.buildDialog(
+            this,
+            body = msg,
+            positiveText = "Close",
+            onPositive = { d -> d.dismiss(); finish() },
+            negativeText = "Keep editing"
+        )
     }
 
     private fun save() {
         if (shortcut.controls.isEmpty()) return toast("Add a button first").let { }
-        val name = EditText(this).apply {
+        val name = CrossRemoteDialogs.styleInput(this, EditText(this).apply {
             hint = "Shortcut name"
             setSingleLine()
             setText(shortcut.name)
-        }
+        })
         var icon = shortcut.icon
         val picture = ImageView(this)
-        fun showIcon() {
+        val defaultBtn = CrossRemoteDialogs.cyanButton(this, "Default") {
+            icon = ""
             val chosen = CrossControl.decodeIcon(icon)
             if (chosen != null) picture.setImageBitmap(chosen)
             else picture.setImageResource(R.drawable.ic_cross_remote)
         }
+        fun showIcon() {
+            val chosen = CrossControl.decodeIcon(icon)
+            if (chosen != null) picture.setImageBitmap(chosen)
+            else picture.setImageResource(R.drawable.ic_cross_remote)
+            val hasIcon = icon.isNotEmpty()
+            defaultBtn.isEnabled = hasIcon
+            defaultBtn.alpha = if (hasIcon) 1f else 0.38f
+        }
         showIcon()
+        val addIconBtn = CrossRemoteDialogs.cyanButton(this, "Add icon") { pickIcon { icon = it; showIcon() } }
         val iconRow = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(TextView(context).apply { text = "Icon" }, LinearLayout.LayoutParams(dp(56), WRAP_CONTENT))
-            addView(picture, LinearLayout.LayoutParams(dp(44), dp(44)))
-            addView(Button(context).apply {
-                text = "Add icon"
-                setOnClickListener { pickIcon { icon = it; showIcon() } }
-            })
-            addView(Button(context).apply {
-                text = "Default"
-                setOnClickListener { icon = ""; showIcon() }
-            })
+            setPadding(0, dp(10), 0, dp(4))
+            addView(TextView(context).apply { text = "Icon"; setTextColor(CrossRemoteDialogs.DIM) }, LinearLayout.LayoutParams(dp(50), WRAP_CONTENT))
+            addView(picture, LinearLayout.LayoutParams(dp(42), dp(42)).apply { rightMargin = dp(8) })
+            addView(addIconBtn)
+            addView(defaultBtn)
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(8), dp(20), 0)
+            setPadding(dp(20), dp(14), dp(20), dp(10))
             addView(name)
             addView(iconRow)
         }
-        AlertDialog.Builder(this)
-            .setTitle("Save this shortcut?")
-            .setView(box)
-            .setPositiveButton("Save") { _, _ ->
+        CrossRemoteDialogs.buildDialog(
+            this,
+            title = "Save this shortcut?",
+            body = box,
+            positiveText = "Save",
+            onPositive = { d ->
                 shortcut.name = name.text.toString().trim().ifEmpty { "Shortcut" }.take(30)
                 shortcut.icon = icon
                 CrossShortcutStore.save(this, shortcut)
+                d.dismiss()
                 toast("Shortcut saved")
                 finish()
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+            },
+            negativeText = "Cancel"
+        )
     }
 
     private fun addControl() {
         val types = listOf("Button" to "button", "Joystick" to "joystick", "D-pad" to "dpad", "Volume" to "volume")
         val groups = CrossShortcutPresets.GROUPS
-        AlertDialog.Builder(this)
-            .setTitle("Add controls")
-            .setItems((types.map { it.first } + "Custom app" + groups.map { it.first }).toTypedArray()) { _, i ->
-                if (i == types.size) return@setItems addApp()
-                if (i > types.size) return@setItems addPresets(groups[i - types.size - 1])
-                val control = CrossControl(types[i].second)
-                control.name = if (control.type == "button") "${shortcut.controls.size + 1}" else types[i].first
-                when (control.type) {
-                    "joystick", "dpad" -> { control.w = 45; control.h = 22 }
-                    "volume" -> { control.w = 75; control.h = 10 }
-                }
-                if (!freeSpot(control)) return@setItems toast(NO_SPACE)
-                editNew(control)
+        CrossRemoteDialogs.showMenu(
+            this,
+            title = "Add controls",
+            items = types.map { it.first } + "Custom app" + groups.map { it.first }
+        ) { i ->
+            if (i == types.size) return@showMenu addApp()
+            if (i > types.size) return@showMenu addPresets(groups[i - types.size - 1])
+            val control = CrossControl(types[i].second)
+            control.name = if (control.type == "button") "${shortcut.controls.size + 1}" else types[i].first
+            when (control.type) {
+                "joystick", "dpad" -> { control.w = 45; control.h = 22 }
+                "volume" -> { control.w = 75; control.h = 10 }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            if (!freeSpot(control)) return@showMenu toast(NO_SPACE)
+            editNew(control)
+        }
     }
 
     private fun editNew(control: CrossControl) = edit(control) {
@@ -184,17 +201,17 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     }
 
     private fun pickApp(done: (CrossCustomApps.App) -> Unit) {
-        AlertDialog.Builder(this)
-            .setTitle("Open which app?")
-            .setItems(arrayOf("PC software (opens on the PC)", "Android app (opens on this phone)")) { _, i ->
-                if (i == 1) CrossCustomApps.pickPhoneApp(this, done)
-                else {
-                    pcPicker = CrossCustomApps.pickPcApp(this, done)
-                    link.command("apps?")
-                }
+        CrossRemoteDialogs.showMenu(
+            this,
+            title = "Open which app?",
+            items = listOf("PC software (opens on the PC)", "Android app (opens on this phone)")
+        ) { i ->
+            if (i == 1) CrossCustomApps.pickPhoneApp(this, done)
+            else {
+                pcPicker = CrossCustomApps.pickPcApp(this, done)
+                link.command("apps?")
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
     }
 
     override fun onApps(json: String) {
@@ -208,25 +225,19 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     /** Adds ready made buttons; several can be ticked at once. */
     private fun addPresets(group: Pair<String, List<CrossShortcutPresets.Preset>>) {
         val (title, presets) = group
-        val ticked = BooleanArray(presets.size)
-        AlertDialog.Builder(this)
-            .setTitle(title)
-            .setMultiChoiceItems(presets.map { it.label }.toTypedArray(), ticked) { _, i, on -> ticked[i] = on }
-            .setPositiveButton("Add") { _, _ ->
-                var missed = 0
-                presets.filterIndexed { i, _ -> ticked[i] }.forEach { preset ->
-                    val control = CrossControl("button")
-                    control.name = preset.name
-                    control.keys = mutableListOf(preset.keys)
-                    control.confirm = preset.confirm
-                    control.h = 9
-                    if (freeSpot(control)) shortcut.controls.add(control) else missed++
-                }
-                refresh()
-                if (missed > 0) toast("$NO_SPACE ($missed not added)")
+        CrossRemoteDialogs.showMultiChoice(this, title, presets.map { it.label }) { ticked ->
+            var missed = 0
+            presets.filterIndexed { i, _ -> ticked[i] }.forEach { preset ->
+                val control = CrossControl("button")
+                control.name = preset.name
+                control.keys = mutableListOf(preset.keys)
+                control.confirm = preset.confirm
+                control.h = 9
+                if (freeSpot(control)) shortcut.controls.add(control) else missed++
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            refresh()
+            if (missed > 0) toast("$NO_SPACE ($missed not added)")
+        }
     }
 
     private fun overlaps(c: CrossControl) =
@@ -246,46 +257,42 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     }
 
     private fun controlMenu(control: CrossControl) {
-        AlertDialog.Builder(this)
-            .setTitle(control.name.ifEmpty { control.type })
-            .setItems((listOf("Delete", "Edit", "Copy size", "Paste size") +
-                // joystick, D-pad and volume are drawn, they have no icon to change
-                if (control.type == "button") listOf("Change icon") else emptyList()).toTypedArray()) { _, i ->
-                when (i) {
-                    0 -> shortcut.controls.remove(control)
-                    1 -> edit(control.copy()) {
-                        val at = shortcut.controls.indexOf(control)
-                        if (at >= 0) shortcut.controls[at] = it
-                        refresh()
-                    }
-                    2 -> {
-                        copiedSize = control.w to control.h
-                        toast("Size copied")
-                    }
-                    3 -> copiedSize?.let { (w, h) ->
-                        control.w = w
-                        control.h = h
-                        control.x = control.x.coerceAtMost(100 - w)
-                        control.y = control.y.coerceAtMost(100 - h)
-                    } ?: toast("Copy a size first")
-                    4 -> changeIcon(control)
+        val items = listOf("Delete", "Edit", "Copy size", "Paste size") +
+            // joystick, D-pad and volume are drawn, they have no icon to change
+            if (control.type == "button") listOf("Change icon") else emptyList()
+        CrossRemoteDialogs.showMenu(this, title = control.name.ifEmpty { control.type }, items = items) { i ->
+            when (i) {
+                0 -> shortcut.controls.remove(control)
+                1 -> edit(control.copy()) {
+                    val at = shortcut.controls.indexOf(control)
+                    if (at >= 0) shortcut.controls[at] = it
+                    refresh()
                 }
-                refresh()
+                2 -> {
+                    copiedSize = control.w to control.h
+                    toast("Size copied")
+                }
+                3 -> copiedSize?.let { (w, h) ->
+                    control.w = w
+                    control.h = h
+                    control.x = control.x.coerceAtMost(100 - w)
+                    control.y = control.y.coerceAtMost(100 - h)
+                } ?: toast("Copy a size first")
+                4 -> changeIcon(control)
             }
-            .show()
+            refresh()
+        }
     }
 
     private fun changeIcon(control: CrossControl) {
         fun fromGallery() = pickIcon { control.icon = it; refresh() }
         if (control.icon.isEmpty()) return fromGallery()
-        AlertDialog.Builder(this)
-            .setItems(arrayOf("Choose from gallery", "Remove my picture")) { _, i ->
-                if (i == 0) fromGallery() else {
-                    control.icon = ""
-                    refresh()
-                }
+        CrossRemoteDialogs.showMenu(this, items = listOf("Choose from gallery", "Remove my picture")) { i ->
+            if (i == 0) fromGallery() else {
+                control.icon = ""
+                refresh()
             }
-            .show()
+        }
     }
 
     private fun pickIcon(done: (String) -> Unit) {
@@ -299,29 +306,49 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     private fun edit(control: CrossControl, done: (CrossControl) -> Unit) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), dp(8))
+            setPadding(dp(20), dp(14), dp(20), dp(10))
         }
-        fun caption(text: String) = TextView(this).apply { this.text = text; setTextColor(Color.LTGRAY) }
-        fun field(value: String, hintText: String) = EditText(this).apply { setText(value); hint = hintText }
+        fun caption(text: String) = TextView(this).apply {
+            this.text = text
+            textSize = 14f
+            setTextColor(CrossRemoteDialogs.DIM)
+        }
+        fun field(value: String, hintText: String) = CrossRemoteDialogs.styleInput(this, EditText(this).apply {
+            setText(value)
+            hint = hintText
+        })
 
         box.addView(caption("Name"))
         val name = field(control.name, "Name").apply { setSingleLine() }
         box.addView(name)
 
-        val iconRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val iconRow = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(6))
+        }
         val picture = ImageView(this)
-        fun showIcon() = picture.setImageBitmap(control.bitmap())
+        lateinit var removeBtn: TextView
+        fun showIcon() {
+            val bmp = control.bitmap()
+            picture.setImageBitmap(bmp)
+            val hasIcon = control.icon.isNotEmpty()
+            removeBtn.isEnabled = hasIcon
+            removeBtn.alpha = if (hasIcon) 1f else 0.38f
+        }
+        removeBtn = CrossRemoteDialogs.cyanButton(this, "Remove") {
+            if (control.icon.isNotEmpty()) {
+                control.icon = ""
+                showIcon()
+            }
+        }
+        val addIconBtn = CrossRemoteDialogs.cyanButton(this, "+") {
+            pickIcon { control.icon = it; showIcon() }
+        }
         showIcon()
-        iconRow.addView(caption("Icon"), LinearLayout.LayoutParams(dp(60), WRAP_CONTENT))
-        iconRow.addView(picture, LinearLayout.LayoutParams(dp(44), dp(44)))
-        iconRow.addView(Button(this).apply {
-            text = "+"
-            setOnClickListener { pickIcon { control.icon = it; showIcon() } }
-        })
-        iconRow.addView(Button(this).apply {
-            text = "Remove"
-            setOnClickListener { control.icon = ""; showIcon() }
-        })
+        iconRow.addView(caption("Icon"), LinearLayout.LayoutParams(dp(56), WRAP_CONTENT))
+        iconRow.addView(picture, LinearLayout.LayoutParams(dp(42), dp(42)).apply { rightMargin = dp(8) })
+        iconRow.addView(addIconBtn)
+        iconRow.addView(removeBtn)
         if (control.type == "button") box.addView(iconRow)
 
         var script: EditText? = null
@@ -343,30 +370,46 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
             box.addView(mode)
         }
         if (control.type == "button") {
-            val strokes = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            val strokes = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = CrossRemoteDialogs.cardBg(context, 12, fill = 0xFF040D1A.toInt(), stroke = CrossRemoteDialogs.BORDER)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+            }
             fun showStrokes() {
                 strokes.removeAllViews()
                 control.keys.forEachIndexed { i, key ->
                     val wait = CrossControl.waitOf(key)
-                    strokes.addView(TextView(this).apply {
-                        text = when {
-                            wait != null -> "      ⏱ Wait $wait ms      🗑"
-                            key.startsWith("power ") -> "Power: ${key.substring(6)}      🗑"
-                            key.startsWith("fn ") -> "Fn: ${key.substring(3)}      🗑"
-                            key.startsWith("app ") -> "Open on PC: ${key.substring(4)}      🗑"
-                            key.startsWith("phone ") -> "Open on phone: ${key.substring(6)}      🗑"
-                            else -> "$key      🗑"
-                        }
-                        textSize = 16f
-                        setTextColor(if (wait != null) Color.LTGRAY else Color.WHITE)
-                        setPadding(0, dp(8), 0, dp(8))
+                    val row = LinearLayout(this).apply {
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(4), dp(6), dp(2), dp(6))
+                    }
+                    val labelText = when {
+                        wait != null -> "Wait $wait ms"
+                        key.startsWith("power ") -> "Power: ${key.substring(6)}"
+                        key.startsWith("fn ") -> "Fn: ${key.substring(3)}"
+                        key.startsWith("app ") -> "Open on PC: ${key.substring(4)}"
+                        key.startsWith("phone ") -> "Open on phone: ${key.substring(6)}"
+                        else -> key
+                    }
+                    row.addView(TextView(this).apply {
+                        text = labelText
+                        textSize = 15.5f
+                        setTextColor(if (wait != null) CrossRemoteDialogs.DIM else Color.WHITE)
+                    }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                    // Only tapping the red delete icon removes the keystroke
+                    row.addView(ImageView(this).apply {
+                        setImageResource(R.drawable.ic_cross_trash)
+                        setPadding(dp(10), dp(6), dp(6), dp(6))
+                        isClickable = true
                         setOnClickListener { control.keys.removeAt(i); showStrokes() }
-                    })
+                    }, LinearLayout.LayoutParams(dp(38), dp(36)))
+                    strokes.addView(row)
+                    strokes.addView(View(this).apply { setBackgroundColor(CrossRemoteDialogs.DIVIDER) },
+                        LinearLayout.LayoutParams(MATCH_PARENT, dp(1)))
                 }
-                strokes.addView(Button(this).apply {
-                    text = "+ Keystroke"
-                    setOnClickListener { addStroke(control.keys) { showStrokes() } }
-                })
+                strokes.addView(CrossRemoteDialogs.cyanButton(this, "+ Add keystroke") {
+                    addStroke(control.keys) { showStrokes() }
+                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             }
             showStrokes()
             val area = field(control.script, "Text to type, or lines like:\nopen vlc\nwait 500\nkey Ctrl+O").apply {
@@ -374,10 +417,18 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             }
             script = area
-            val keystroke = RadioButton(this).apply { text = "Keystroke"; id = View.generateViewId() }
-            useScript = RadioButton(this).apply { text = "Script"; id = View.generateViewId() }
+            val keystroke = CrossRemoteDialogs.styleRadio(RadioButton(this).apply {
+                text = "Keystroke"
+                id = View.generateViewId()
+                setPadding(dp(4), 0, dp(18), 0)
+            })
+            useScript = CrossRemoteDialogs.styleRadio(RadioButton(this).apply {
+                text = "Script"
+                id = View.generateViewId()
+            })
             val choice = RadioGroup(this).apply {
                 orientation = RadioGroup.HORIZONTAL
+                setPadding(0, dp(6), 0, dp(6))
                 addView(keystroke)
                 addView(useScript)
                 setOnCheckedChangeListener { _, checked ->
@@ -393,8 +444,8 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
 
         fun slider(label: String, min: Int, value: Int): () -> Int {
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-            val shown = TextView(this).apply { setTextColor(Color.WHITE); gravity = Gravity.END }
-            val bar = SeekBar(this).apply {
+            val shown = TextView(this).apply { setTextColor(Color.WHITE); gravity = Gravity.END; textSize = 14f }
+            val bar = CrossRemoteDialogs.styleSlider(SeekBar(this).apply {
                 max = 100 - min
                 progress = value - min
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -402,32 +453,37 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
                     override fun onStartTrackingTouch(s: SeekBar?) {}
                     override fun onStopTrackingTouch(s: SeekBar?) {}
                 })
-            }
+            })
             shown.text = "$value"
             row.addView(caption(label), LinearLayout.LayoutParams(dp(56), WRAP_CONTENT))
             row.addView(bar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
             row.addView(shown, LinearLayout.LayoutParams(dp(36), WRAP_CONTENT))
-            box.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+            box.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
             return { bar.progress + min }
         }
         val w = slider("Width", 5, control.w)
         val h = slider("Height", 4, control.h)
 
         if (control.type == "button") {
-            confirm = CheckBox(this).apply { text = "Need confirmation before send keystroke"; isChecked = control.confirm }
-            box.addView(confirm)
+            confirm = CrossRemoteDialogs.styleCheck(CheckBox(this).apply {
+                text = "Need confirmation before send keystroke"
+                isChecked = control.confirm
+            })
+            box.addView(confirm, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         }
 
-        val dialog = AlertDialog.Builder(this)
-            .setView(ScrollView(this).apply { addView(box) })
-            .setPositiveButton("OK", null)
-            .setNegativeButton("Cancel", null)
-            .show()
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+        CrossRemoteDialogs.buildDialog(
+            this,
+            body = ScrollView(this).apply { addView(box) },
+            positiveText = "OK",
+            onPositive = { dialog ->
                 if (control.type == "button") {
                     val empty = if (useScript?.isChecked == true) script?.text.isNullOrBlank()
                         else control.keys.none { CrossControl.waitOf(it) == null }
-                    if (empty) return@setOnClickListener toast("Add a key first")
+                    if (empty) {
+                        toast("Add a key first")
+                        return@buildDialog
+                    }
                 }
                 control.name = name.text.toString().trim().take(30)
                 control.useScript = useScript?.isChecked == true
@@ -443,24 +499,30 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
                 while (control.keys.lastOrNull()?.let { CrossControl.waitOf(it) } != null) control.keys.removeAt(control.keys.lastIndex)
                 dialog.dismiss()
                 done(control)
-        }
+            },
+            negativeText = "Cancel"
+        )
     }
 
     private fun addStroke(keys: MutableList<String>, changed: () -> Unit) {
-        AlertDialog.Builder(this)
-            .setTitle("Add keystroke")
-            .setItems(arrayOf("Keyboard", "Wait between", "Mouse click", "Open app")) { _, i ->
-                when (i) {
-                    0 -> pickKey { keys.add(it); changed() }
-                    1 -> addWait(keys, changed)
-                    3 -> pickApp { keys.add(it.entry); changed() }
-                    2 -> {
-                        val clicks = CrossRemoteKeys.MOUSE.keys.toTypedArray()
-                        AlertDialog.Builder(this).setItems(clicks) { _, c -> keys.add(clicks[c]); changed() }.show()
+        CrossRemoteDialogs.showMenu(
+            this,
+            title = "Add keystroke",
+            items = listOf("Keyboard", "Wait between", "Mouse click", "Open app")
+        ) { i ->
+            when (i) {
+                0 -> pickKey { keys.add(it); changed() }
+                1 -> addWait(keys, changed)
+                3 -> pickApp { keys.add(it.entry); changed() }
+                2 -> {
+                    val clicks = CrossRemoteKeys.MOUSE.keys.toList()
+                    CrossRemoteDialogs.showMenu(this, title = "Mouse click", items = clicks) { c ->
+                        keys.add(clicks[c])
+                        changed()
                     }
                 }
             }
-            .show()
+        }
     }
 
     /** A wait goes after a keystroke; asks which one when there are several places. */
@@ -472,50 +534,65 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         when (places.size) {
             0 -> toast("Add a keystroke first")
             1 -> at(places[0])
-            else -> AlertDialog.Builder(this)
-                .setTitle("Wait after which key?")
-                .setItems(places.map { "After ${keys[it - 1]} (step $it)" }.toTypedArray()) { _, i -> at(places[i]) }
-                .show()
+            else -> CrossRemoteDialogs.showMenu(
+                this,
+                title = "Wait after which key?",
+                items = places.map { "After ${keys[it - 1]} (step $it)" }
+            ) { i -> at(places[i]) }
         }
     }
 
     private fun askWait(done: (Long) -> Unit) {
-        val input = EditText(this).apply {
+        val input = CrossRemoteDialogs.styleInput(this, EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             hint = "milliseconds (1000 = 1 second)"
             setText("500")
+        })
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(14))
+            addView(input)
         }
-        AlertDialog.Builder(this)
-            .setTitle("Wait time")
-            .setView(input)
-            .setPositiveButton("OK") { _, _ ->
+        CrossRemoteDialogs.buildDialog(
+            this,
+            title = "Wait time",
+            body = wrap,
+            positiveText = "OK",
+            onPositive = { d ->
                 input.text.toString().toLongOrNull()?.let { done(it.coerceIn(1, 30_000)) }
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
+                d.dismiss()
+            },
+            negativeText = "Cancel"
+        )
     }
 
     /** The remote keyboard as a picker: Ctrl/Shift/Alt/Win switch on, the next key completes the keystroke. */
     private fun pickKey(done: (String) -> Unit) {
-        var dialog: AlertDialog? = null
+        var dialog: android.app.Dialog? = null
         val keyboard = CrossRemoteKeyboardActivity.PcKeyboardView(this, {}) {
             dialog?.dismiss()
             done(it)
         }
         val box = LinearLayout(this).apply {
             setBackgroundColor(BACKGROUND)
+            setPadding(dp(4), dp(6), dp(4), dp(6))
             addView(keyboard, LinearLayout.LayoutParams(MATCH_PARENT, resources.displayMetrics.heightPixels * 55 / 100))
         }
-        dialog = AlertDialog.Builder(this)
-            .setTitle("Tap a key (Ctrl/Shift/Alt/Win first)")
-            .setView(box)
-            .setPositiveButton("Only Ctrl/Shift/Alt/Win") { _, _ ->
+        dialog = CrossRemoteDialogs.buildDialog(
+            this,
+            title = "Tap a key (Ctrl/Shift/Alt/Win first)",
+            body = box,
+            positiveText = "Only Modifiers",
+            onPositive = { d ->
                 val combo = keyboard.modifierNames().joinToString("+")
-                if (combo.isEmpty()) toast("No key chosen") else done(combo)
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
-        dialog?.window?.setLayout(MATCH_PARENT, WRAP_CONTENT)
+                if (combo.isEmpty()) toast("No key chosen") else {
+                    d.dismiss()
+                    done(combo)
+                }
+            },
+            negativeText = "Cancel",
+            fullWidth = true
+        )
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
