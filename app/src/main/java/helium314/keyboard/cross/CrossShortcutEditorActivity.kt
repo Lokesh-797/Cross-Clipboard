@@ -41,7 +41,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         board.onLongPress = ::controlMenu
         board.show(shortcut.controls)
         val placeholder = TextView(this).apply {
-            text = "Touchpad appears here\nLong press the line above and drag to resize"
+            text = "Touchpad"
             gravity = Gravity.CENTER
             setTextColor(Color.GRAY)
             background = GradientDrawable().apply {
@@ -113,34 +113,68 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
 
     private fun addControl() {
         val types = listOf("Button" to "button", "Joystick" to "joystick", "D-pad" to "dpad", "Volume" to "volume")
+        val groups = CrossShortcutPresets.GROUPS
         AlertDialog.Builder(this)
             .setTitle("Add controls")
-            .setItems(types.map { it.first }.toTypedArray()) { _, i ->
+            .setItems((types.map { it.first } + groups.map { it.first }).toTypedArray()) { _, i ->
+                if (i >= types.size) return@setItems addPresets(groups[i - types.size])
                 val control = CrossControl(types[i].second)
                 control.name = if (control.type == "button") "${shortcut.controls.size + 1}" else types[i].first
                 when (control.type) {
-                    "joystick", "dpad" -> { control.w = 45; control.h = 26 }
-                    "volume" -> { control.w = 75; control.h = 12 }
+                    "joystick", "dpad" -> { control.w = 45; control.h = 22 }
+                    "volume" -> { control.w = 75; control.h = 10 }
                 }
-                freeSpot(control)
+                if (!freeSpot(control)) return@setItems toast(NO_SPACE)
                 edit(control) {
-                    shortcut.controls.add(it)
-                    refresh()
+                    if (overlaps(it) && !freeSpot(it)) toast(NO_SPACE)
+                    else {
+                        shortcut.controls.add(it)
+                        refresh()
+                    }
                 }
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    /** Puts a new control where it does not cover the others, if there is room. */
-    private fun freeSpot(control: CrossControl) {
-        for (y in 1..100 - control.h step 3) for (x in 2..100 - control.w step 4) {
-            if (shortcut.controls.none { x < it.x + it.w && it.x < x + control.w && y < it.y + it.h && it.y < y + control.h }) {
-                control.x = x
-                control.y = y
-                return
+    /** Adds ready made buttons; several can be ticked at once. */
+    private fun addPresets(group: Pair<String, List<CrossShortcutPresets.Preset>>) {
+        val (title, presets) = group
+        val ticked = BooleanArray(presets.size)
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMultiChoiceItems(presets.map { it.label }.toTypedArray(), ticked) { _, i, on -> ticked[i] = on }
+            .setPositiveButton("Add") { _, _ ->
+                var missed = 0
+                presets.filterIndexed { i, _ -> ticked[i] }.forEach { preset ->
+                    val control = CrossControl("button")
+                    control.name = preset.name
+                    control.keys = mutableListOf(preset.keys)
+                    control.confirm = preset.confirm
+                    control.h = 9
+                    if (freeSpot(control)) shortcut.controls.add(control) else missed++
+                }
+                refresh()
+                if (missed > 0) toast("$NO_SPACE ($missed not added)")
             }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun overlaps(c: CrossControl) =
+        shortcut.controls.any { c.x < it.x + it.w && it.x < c.x + c.w && c.y < it.y + it.h && it.y < c.y + c.h }
+
+    /** Moves a new control to a place where it covers no other; false when there is none. */
+    private fun freeSpot(control: CrossControl): Boolean {
+        val (oldX, oldY) = control.x to control.y
+        for (y in 0..100 - control.h) for (x in 0..100 - control.w) {
+            control.x = x
+            control.y = y
+            if (!overlaps(control)) return true
         }
+        control.x = oldX
+        control.y = oldY
+        return false
     }
 
     private fun controlMenu(control: CrossControl) {
@@ -228,29 +262,23 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
             val strokes = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             fun showStrokes() {
                 strokes.removeAllViews()
-                // a wait only makes sense between two keystrokes
-                while (control.keys.firstOrNull()?.let { CrossControl.waitOf(it) } != null) control.keys.removeAt(0)
-                while (control.keys.lastOrNull()?.let { CrossControl.waitOf(it) } != null) control.keys.removeAt(control.keys.lastIndex)
-                fun row(label: String, color: Int, tap: () -> Unit) = TextView(this).apply {
-                    text = label
-                    textSize = 16f
-                    setTextColor(color)
-                    setPadding(0, dp(8), 0, dp(8))
-                    setOnClickListener { tap() }
-                }.also { strokes.addView(it) }
                 control.keys.forEachIndexed { i, key ->
                     val wait = CrossControl.waitOf(key)
-                    if (wait != null) row("      ⏱ Wait $wait ms      🗑", Color.LTGRAY) { control.keys.removeAt(i); showStrokes() }
-                    else {
-                        if (i > 0 && CrossControl.waitOf(control.keys[i - 1]) == null) row("      + Wait here", 0xFF29B6F6.toInt()) {
-                            askWait { control.keys.add(i, "wait $it"); showStrokes() }
+                    strokes.addView(TextView(this).apply {
+                        text = when {
+                            wait != null -> "      ⏱ Wait $wait ms      🗑"
+                            key.startsWith("power ") -> "Power: ${key.substring(6)}      🗑"
+                            else -> "$key      🗑"
                         }
-                        row("$key      🗑", Color.WHITE) { control.keys.removeAt(i); showStrokes() }
-                    }
+                        textSize = 16f
+                        setTextColor(if (wait != null) Color.LTGRAY else Color.WHITE)
+                        setPadding(0, dp(8), 0, dp(8))
+                        setOnClickListener { control.keys.removeAt(i); showStrokes() }
+                    })
                 }
                 strokes.addView(Button(this).apply {
                     text = "+ Keystroke"
-                    setOnClickListener { pickKey { control.keys.add(it); showStrokes() } }
+                    setOnClickListener { addStroke(control.keys) { showStrokes() } }
                 })
             }
             showStrokes()
@@ -326,10 +354,45 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
                 control.hold = hold?.isChecked == true
                 control.duration = duration?.text?.toString()?.toIntOrNull()?.coerceIn(0, 60_000) ?: 0
                 control.confirm = confirm?.isChecked == true
+                // a wait only makes sense between two keystrokes
+                while (control.keys.firstOrNull()?.let { CrossControl.waitOf(it) } != null) control.keys.removeAt(0)
+                while (control.keys.lastOrNull()?.let { CrossControl.waitOf(it) } != null) control.keys.removeAt(control.keys.lastIndex)
                 done(control)
             }
             .setNegativeButton("Cancel", null)
             .show()
+    }
+
+    private fun addStroke(keys: MutableList<String>, changed: () -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle("Add keystroke")
+            .setItems(arrayOf("Keyboard", "Wait between", "Mouse click")) { _, i ->
+                when (i) {
+                    0 -> pickKey { keys.add(it); changed() }
+                    1 -> addWait(keys, changed)
+                    2 -> {
+                        val clicks = CrossRemoteKeys.MOUSE.keys.toTypedArray()
+                        AlertDialog.Builder(this).setItems(clicks) { _, c -> keys.add(clicks[c]); changed() }.show()
+                    }
+                }
+            }
+            .show()
+    }
+
+    /** A wait goes after a keystroke; asks which one when there are several places. */
+    private fun addWait(keys: MutableList<String>, changed: () -> Unit) {
+        val places = (1..keys.size).filter {
+            CrossControl.waitOf(keys[it - 1]) == null && (it == keys.size || CrossControl.waitOf(keys[it]) == null)
+        }
+        fun at(index: Int) = askWait { keys.add(index, "wait $it"); changed() }
+        when (places.size) {
+            0 -> toast("Add a keystroke first")
+            1 -> at(places[0])
+            else -> AlertDialog.Builder(this)
+                .setTitle("Wait after which key?")
+                .setItems(places.map { "After ${keys[it - 1]} (step $it)" }.toTypedArray()) { _, i -> at(places[i]) }
+                .show()
+        }
     }
 
     private fun askWait(done: (Long) -> Unit) {
@@ -348,37 +411,27 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
             .show()
     }
 
+    /** The remote keyboard as a picker: Ctrl/Shift/Alt/Win switch on, the next key completes the keystroke. */
     private fun pickKey(done: (String) -> Unit) {
+        var dialog: AlertDialog? = null
+        val keyboard = CrossRemoteKeyboardActivity.PcKeyboardView(this, {}) {
+            dialog?.dismiss()
+            done(it)
+        }
         val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), 0)
+            setBackgroundColor(BACKGROUND)
+            addView(keyboard, LinearLayout.LayoutParams(MATCH_PARENT, resources.displayMetrics.heightPixels * 55 / 100))
         }
-        val row = LinearLayout(this)
-        val modifiers = listOf("Ctrl", "Shift", "Alt", "Win").map { name ->
-            CheckBox(this).apply { text = name }.also { row.addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
-        }
-        box.addView(row)
-        val keys = listOf("(no other key)") + CrossRemoteKeys.NAMED.keys + CrossRemoteKeys.MOUSE.keys
-        val spinner = Spinner(this).apply {
-            adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, keys)
-            setSelection(1)
-        }
-        box.addView(spinner)
-        AlertDialog.Builder(this)
-            .setTitle("Keystroke")
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Tap a key (Ctrl/Shift/Alt/Win first)")
             .setView(box)
-            .setPositiveButton("OK") { _, _ ->
-                val chosen = keys[spinner.selectedItemPosition]
-                val parts = modifiers.filter { it.isChecked }.map { it.text.toString() }
-                val combo = when {
-                    chosen in CrossRemoteKeys.MOUSE -> chosen
-                    spinner.selectedItemPosition == 0 -> parts.joinToString("+")
-                    else -> (parts + chosen).joinToString("+")
-                }
-                if (combo.isNotEmpty()) done(combo)
+            .setPositiveButton("Only Ctrl/Shift/Alt/Win") { _, _ ->
+                val combo = keyboard.modifierNames().joinToString("+")
+                if (combo.isEmpty()) toast("No key chosen") else done(combo)
             }
             .setNegativeButton("Cancel", null)
             .show()
+        dialog?.window?.setLayout(MATCH_PARENT, WRAP_CONTENT)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -400,6 +453,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
 
     private companion object {
         const val PICK_ICON = 31
+        const val NO_SPACE = "No space left on this screen"
         var copiedSize: Pair<Int, Int>? = null
     }
 }

@@ -482,6 +482,29 @@ class CrossSyncActivity : CrossScreen() {
             })
         }, 12)
 
+        list.addSpaced(makeCard().apply {
+            val key = CrossRemoteKeyboardActivity.PREF_VIBRATION
+            var ms = prefs.getInt(key, CrossRemoteKeyboardActivity.DEFAULT_VIBRATION)
+            fun shown() = if (ms == 0) "Off" else "$ms ms"
+            val value = label(shown(), 12.5f, SECONDARY)
+            addView(label("Remote keyboard vibration duration", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+            addView(value)
+            addView(android.widget.SeekBar(context).apply {
+                max = 100
+                progress = ms
+                setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(bar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                        ms = progress
+                        value.text = shown()
+                    }
+                    override fun onStartTrackingTouch(bar: android.widget.SeekBar?) {}
+                    override fun onStopTrackingTouch(bar: android.widget.SeekBar?) {
+                        prefs.edit().putInt(key, ms).apply()
+                    }
+                })
+            })
+        }, 12)
+
         // 4. Diagnostics
         list.addSpaced(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL

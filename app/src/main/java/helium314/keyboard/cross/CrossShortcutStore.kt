@@ -23,7 +23,7 @@ class CrossControl(var type: String) {
     var x = 2
     var y = 2
     var w = 22
-    var h = 14
+    var h = 11
     var hold = false
     var duration = 0
     var confirm = false
@@ -76,7 +76,7 @@ class CrossControl(var type: String) {
 
 class CrossShortcut(val id: String = UUID.randomUUID().toString()) {
     var name = ""
-    var pad = 30 // height of the touchpad below the controls, percent
+    var pad = CrossPadSplit.AUTO // largest touchpad height, percent; AUTO fills below the controls
     val controls = mutableListOf<CrossControl>()
 }
 
@@ -90,9 +90,17 @@ object CrossShortcutStore {
             val o = all.getJSONObject(i)
             CrossShortcut(o.getString("id")).apply {
                 name = o.optString("name")
-                pad = o.optInt("pad", 30).coerceIn(CrossPadSplit.MIN, CrossPadSplit.MAX)
+                pad = o.optInt("padLimit", CrossPadSplit.AUTO).coerceIn(CrossPadSplit.MIN, CrossPadSplit.AUTO)
                 val list = o.optJSONArray("controls") ?: JSONArray()
                 for (j in 0 until list.length()) controls.add(CrossControl.from(list.getJSONObject(j)))
+                // older saves measured the controls against the area above the touchpad: keep their size
+                if (!o.has("padLimit")) {
+                    val above = 100 - o.optInt("pad", 30).coerceIn(10, 75)
+                    controls.forEach {
+                        it.y = it.y * above / (100 - CrossPadSplit.MIN)
+                        it.h = maxOf(4, it.h * above / (100 - CrossPadSplit.MIN))
+                    }
+                }
             }
         }.toMutableList()
     } catch (_: Exception) {
@@ -102,7 +110,7 @@ object CrossShortcutStore {
     private fun write(context: Context, all: List<CrossShortcut>) {
         val array = JSONArray()
         all.forEach { s ->
-            array.put(JSONObject().put("id", s.id).put("name", s.name).put("pad", s.pad)
+            array.put(JSONObject().put("id", s.id).put("name", s.name).put("padLimit", s.pad)
                 .put("controls", JSONArray(s.controls.map { it.toJson() })))
         }
         context.prefs().edit { putString(PREF, array.toString()) }

@@ -15,7 +15,7 @@ class CrossShortcutActivity : CrossRemoteScreen() {
         val controls = CrossShortcutBoard(this) { link.command(it) }.also { board = it }
         val pad = CrossTouchpadView(this) { link.command(it) }.also { touchpad = it }
         if (shortcut == null) finish() else controls.show(shortcut.controls)
-        return CrossPadSplit(this, controls, pad, shortcut?.pad ?: 30) {
+        return CrossPadSplit(this, controls, pad, shortcut?.pad ?: CrossPadSplit.AUTO) {
             if (shortcut != null) {
                 shortcut.pad = it
                 CrossShortcutStore.save(this, shortcut)

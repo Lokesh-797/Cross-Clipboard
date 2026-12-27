@@ -9,29 +9,53 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.widget.LinearLayout
+import android.view.ViewGroup
 
-/** Controls above, touchpad below, and a line between them: long press it and drag to resize the two. */
+/**
+ * Controls above, touchpad below. The controls always live on a canvas of the same height, so resizing the
+ * touchpad never resizes them. The touchpad starts just below the lowest control; long press the line and
+ * drag down to make it smaller.
+ */
 @SuppressLint("ViewConstructor")
-class CrossPadSplit(context: Context, private val top: View, private val bottom: View, percent: Int,
-                    private val onResized: (Int) -> Unit) : LinearLayout(context) {
-    private var pad = percent.coerceIn(MIN, MAX)
+class CrossPadSplit(context: Context, private val board: CrossShortcutBoard, private val bottomView: View, percent: Int,
+                    private val onResized: (Int) -> Unit) : ViewGroup(context) {
+    private var limit = percent.coerceIn(MIN, AUTO) // largest touchpad height the user wants, percent
     private val handle = Handle(context)
+    private val handleHeight = (22 * resources.displayMetrics.density).toInt()
+    private var canvasHeight = 0
+    private var padHeight = 0
 
     init {
-        orientation = VERTICAL
-        addView(top, LayoutParams(MATCH_PARENT, 0, (100 - pad).toFloat()))
-        addView(handle, LayoutParams(MATCH_PARENT, (22 * resources.displayMetrics.density).toInt()))
-        addView(bottom, LayoutParams(MATCH_PARENT, 0, pad.toFloat()))
+        addView(board)
+        addView(handle)
+        addView(bottomView)
     }
 
-    private fun resize(value: Int) {
-        if (value == pad) return
-        pad = value
-        (top.layoutParams as LayoutParams).weight = (100 - pad).toFloat()
-        (bottom.layoutParams as LayoutParams).weight = pad.toFloat()
-        requestLayout()
+    private fun usable(total: Int) = maxOf(0, total - handleHeight)
+
+    /** The most the touchpad can take without covering a control. */
+    private fun freeHeight(total: Int) = usable(total) - (canvasHeight * board.used() + 99) / 100
+
+    private fun smallest(total: Int) = usable(total) - canvasHeight
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val h = MeasureSpec.getSize(heightMeasureSpec)
+        setMeasuredDimension(w, h)
+        canvasHeight = usable(h) * (100 - MIN) / 100
+        padHeight = minOf(freeHeight(h), usable(h) * limit / 100).coerceAtLeast(smallest(h))
+        val width = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY)
+        board.measure(width, MeasureSpec.makeMeasureSpec(canvasHeight, MeasureSpec.EXACTLY))
+        handle.measure(width, MeasureSpec.makeMeasureSpec(handleHeight, MeasureSpec.EXACTLY))
+        bottomView.measure(width, MeasureSpec.makeMeasureSpec(padHeight, MeasureSpec.EXACTLY))
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val w = r - l
+        val h = b - t
+        board.layout(0, 0, w, canvasHeight)
+        handle.layout(0, h - padHeight - handleHeight, w, h - padHeight)
+        bottomView.layout(0, h - padHeight, w, h)
     }
 
     private inner class Handle(context: Context) : View(context) {
@@ -39,7 +63,7 @@ class CrossPadSplit(context: Context, private val top: View, private val bottom:
         private val slop = ViewConfiguration.get(context).scaledTouchSlop
         private var dragging = false
         private var downY = 0f
-        private var startPad = 0
+        private var startHeight = 0
         private val longPress = Runnable {
             dragging = true
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -60,20 +84,20 @@ class CrossPadSplit(context: Context, private val top: View, private val bottom:
                 MotionEvent.ACTION_DOWN -> {
                     parent.requestDisallowInterceptTouchEvent(true)
                     downY = event.rawY
-                    startPad = pad
+                    startHeight = padHeight
                     postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val moved = event.rawY - downY
                     if (!dragging) {
                         if (kotlin.math.abs(moved) > slop) removeCallbacks(longPress)
-                    } else if (this@CrossPadSplit.height > 0) {
-                        resize((startPad - moved * 100 / this@CrossPadSplit.height).toInt().coerceIn(MIN, MAX))
+                    } else {
+                        resize((startHeight - moved).toInt())
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     removeCallbacks(longPress)
-                    if (dragging) onResized(pad)
+                    if (dragging) onResized(limit)
                     dragging = false
                     invalidate()
                 }
@@ -82,8 +106,17 @@ class CrossPadSplit(context: Context, private val top: View, private val bottom:
         }
     }
 
+    private fun resize(height: Int) {
+        val total = this.height
+        if (usable(total) == 0) return
+        val free = freeHeight(total)
+        // dragged all the way up: follow the controls again
+        limit = if (height >= free) AUTO else (height * 100 / usable(total)).coerceIn(MIN, AUTO)
+        requestLayout()
+    }
+
     companion object {
         const val MIN = 10
-        const val MAX = 75
+        const val AUTO = 100
     }
 }

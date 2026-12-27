@@ -45,6 +45,9 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
         items.forEach { addView(Holder(context, it)) }
     }
 
+    /** How far down the controls reach, percent of the canvas. */
+    fun used() = controls.maxOfOrNull { it.y + it.h } ?: 0
+
     /** Lets go of everything that is held. */
     fun release() {
         for (i in 0 until childCount) (getChildAt(i) as Holder).release()
@@ -427,7 +430,8 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
         }
 
         /** One keystroke without timing or confirmation follows the finger like a real key. */
-        private fun simpleHold() = !control.useScript && control.keys.size == 1 && control.duration == 0 && !control.confirm
+        private fun simpleHold() = !control.useScript && control.keys.size == 1 && control.duration == 0 && !control.confirm &&
+            !control.keys[0].startsWith("power ")
 
         /** Sends the script or the keystrokes one after the other. */
         private fun run() {
@@ -445,7 +449,14 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             if (!control.useScript) {
                 control.keys.forEach {
                     val wait = CrossControl.waitOf(it)
-                    if (wait != null) delay += wait else stroke(it)
+                    when {
+                        wait != null -> delay += wait
+                        it.startsWith("power ") -> {
+                            later { send(it) }
+                            delay += 300
+                        }
+                        else -> stroke(it)
+                    }
                 }
                 return
             }

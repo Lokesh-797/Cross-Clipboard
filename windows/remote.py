@@ -10,7 +10,10 @@ R_COMMAND, R_FRAME, R_PHOTO, R_PING = 1, 2, 3, 4
 BUTTON_FLAGS = {"l": (0x0002, 0x0004), "r": (0x0008, 0x0010), "m": (0x0020, 0x0040)}  # down, up
 # keys Windows expects with the "extended" flag (arrows, navigation block, right side modifiers, media)
 EXTENDED_KEYS = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2C, 0x2D, 0x2E, 0x5B, 0x5C, 0x5D,
-                 0xA3, 0xA5, 0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3}
+                 0xA3, 0xA5, *range(0xA6, 0xB8)}  # 0xA6-0xB7: browser, media, app keys
+SHUTDOWN_ARGS = {"shutdown": ["/s", "/t", "0"], "restart": ["/r", "/t", "0"], "signout": ["/l"],
+                 "hibernate": ["/h"]}
+POWER_ACTIONS = {"sleep", "lock", "screenoff", *SHUTDOWN_ARGS}
 
 
 class _Windows:
@@ -61,6 +64,17 @@ class _Windows:
     def open(self, target):
         os.startfile(target)
 
+    def power(self, action):
+        if action == "lock":  # Win+L cannot be injected
+            self.user32.LockWorkStation()
+        elif action == "screenoff":
+            self.user32.PostMessageW(0xFFFF, 0x0112, 0xF170, 2)  # WM_SYSCOMMAND, SC_MONITORPOWER
+        elif action == "sleep":  # returns only after the PC wakes, so it gets its own thread
+            threading.Thread(target=self.ctypes.windll.powrprof.SetSuspendState, args=(0, 0, 0), daemon=True).start()
+        else:
+            import subprocess
+            subprocess.Popen(["shutdown", *SHUTDOWN_ARGS[action]], creationflags=0x08000000)  # no console window
+
 
 class _Recorder:
     """Used where there is no SendInput (tests on other systems)."""
@@ -79,6 +93,9 @@ class _Recorder:
 
     def open(self, target):
         self.log.append(("open", target))
+
+    def power(self, action):
+        self.log.append(("power", action))
 
 
 class Injector:
@@ -111,6 +128,9 @@ class Injector:
             elif op == "nl":
                 self.backend.key(0x0D, True)
                 self.backend.key(0x0D, False)
+            elif op == "power" and arg in POWER_ACTIONS:
+                self.release_all()
+                self.backend.power(arg)
             elif op == "open" and arg.strip():
                 self.backend.open(arg.strip())
         except (ValueError, OSError):

@@ -22,6 +22,9 @@ object CrossRemoteKeys {
         put(";", 186); put("'", 222); put(",", 188); put(".", 190); put("/", 191)
         put("Play/Pause", 179); put("Next track", 176); put("Previous track", 177); put("Stop", 178)
         put("Volume up", 175); put("Volume down", 174); put("Mute", 173)
+        put("Browser back", 166); put("Browser forward", 167); put("Browser refresh", 168); put("Browser stop", 169)
+        put("Browser search", 170); put("Browser favorites", 171); put("Browser home", 172)
+        put("Mail", 180); put("Media player", 181); put("My computer", 182); put("Calculator", 183)
     }
     val MOUSE = linkedMapOf("Left click" to "l", "Right click" to "r", "Middle click" to "m")
 

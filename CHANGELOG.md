@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-27
+
+### Changed (Remote: shortcuts and keyboard)
+Needs the new build on **both** the phone and the PC.
+- **Control size stays fixed** ([CrossPadSplit.kt](app/src/main/java/helium314/keyboard/cross/CrossPadSplit.kt)): the touchpad now starts just below the lowest control and resizing it no longer resizes the controls. Its minimum size is unchanged; when the screen is full, adding shows "No space". Saved shortcuts are converted.
+- **+ Keystroke** ([CrossShortcutEditorActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutEditorActivity.kt)): offers the remote keyboard, "Wait between" (was "Wait here") and mouse click.
+- **Ready made controls** ([CrossShortcutPresets.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutPresets.kt), [windows/remote.py](windows/remote.py)): media and browser keys, power keys (sleep, shut down, restart, hibernate, lock, sign out, screen off; they ask for confirmation) and default Windows shortcuts.
+- **Keyboard vibration** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt), [CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt)): every key vibrates; "Remote keyboard vibration duration" in Settings (0 = off).
+- **FN LOCK key** where the right Shift was: one tap locks it and F1–F12 become mute, volume, media, web, mail and calculator keys.
+
 ## 2026-12-26
 
 ### Changed (Remote: keyboard, shortcuts, camera window, notifications)
