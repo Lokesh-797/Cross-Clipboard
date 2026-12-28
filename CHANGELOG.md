@@ -2,6 +2,11 @@
 
 ## 2026-12-28
 
+### Key boxes: the earlier raised look, facing the front
+Phone update only. Replaces the sloped-wall keys of the block below.
+- **Remote keyboard**: back to the shaded keycaps with a light rim, now with the same dark side all around and the same
+  rim on every edge, so no key leans to any side. A pressed key sits deeper.
+
 ### Raised keys again, facing the front
 Phone update only.
 - **Remote keyboard**: the flat keys of the last build are raised again, as four sloped walls of the same width around
