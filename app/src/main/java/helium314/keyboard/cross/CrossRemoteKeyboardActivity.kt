@@ -48,6 +48,7 @@ import java.io.File
 class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     private var keyboard: PcKeyboardView? = null
     private var suggestionBar: LinearLayout? = null
+    private var engine: CrossRemoteSuggest? = null
     private var clipboardOverlay: LinearLayout? = null
     private var clipboardEmpty: View? = null
     private var allClips = emptyList<ClipCardItem>()
@@ -73,6 +74,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
+        engine = CrossRemoteSuggest(this)
         val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         suggestionBar = bar
         header.addView(HorizontalScrollView(this).apply {
@@ -121,23 +123,37 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             }
             vk == 222 && !shift -> currentWord += '\''
             vk == 8 -> if (currentWord.isNotEmpty()) currentWord = currentWord.dropLast(1)
-            vk == 32 || vk == 13 -> {
-                if (currentWord.isNotEmpty()) {
-                    CrossPrefs.learned.learn(prevWord, currentWord)
-                    CrossPrefs.saveLearned(false)
-                    prevWord = currentWord
-                    currentWord = ""
-                }
+            vk == 32 -> finishWord()
+            // Enter, Tab, punctuation and digits end the word; what follows starts afresh
+            vk == 13 || vk == 9 || vk in 48..57 || vk in 186..222 -> {
+                finishWord()
+                prevWord = ""
+            }
+            vk in 33..40 || vk == 27 || vk == 46 -> { // the cursor moved away from the word
+                currentWord = ""
+                prevWord = ""
             }
             else -> return
         }
         refreshSuggestions()
     }
 
+    private fun finishWord() {
+        if (currentWord.isEmpty()) return
+        CrossPrefs.learned.learn(prevWord, currentWord)
+        CrossPrefs.saveLearned(false)
+        prevWord = currentWord
+        currentWord = ""
+    }
+
     private fun refreshSuggestions() {
+        engine?.suggest(prevWord, currentWord, ::showSuggestions)
+    }
+
+    private fun showSuggestions(list: List<String>) {
         val bar = suggestionBar ?: return
         bar.removeAllViews()
-        val list = CrossPrefs.learned.suggest(prevWord, currentWord, 5)
+        (bar.parent as? HorizontalScrollView)?.scrollTo(0, 0)
         if (list.isEmpty()) {
             bar.addView(TextView(this).apply {
                 text = if (currentWord.isEmpty()) "Suggestions appear as you type" else "No suggestions"
@@ -164,7 +180,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     }
 
     private fun applySuggestion(word: String) {
-        val suffix = if (currentWord.isNotEmpty() && word.startsWith(currentWord, ignoreCase = true)) {
+        val suffix = if (currentWord.isNotEmpty() && word.startsWith(currentWord)) {
             word.substring(currentWord.length)
         } else {
             repeat(currentWord.length) { link.command("kd 8"); link.command("ku 8") }
@@ -236,9 +252,9 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         // a GridView only builds the cards that are on screen
         val body = FrameLayout(this)
         val grid = GridView(this).apply {
-            numColumns = 3
-            horizontalSpacing = dp(8)
-            verticalSpacing = dp(8)
+            numColumns = 5
+            horizontalSpacing = dp(6)
+            verticalSpacing = dp(6)
             adapter = clipAdapter
             setOnItemClickListener { _, _, position, _ -> send(shownClips[position]) }
         }
@@ -264,42 +280,33 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         clipboardIcon?.setColorFilter(if (show) CrossRemoteDialogs.CYAN_SOFT else Color.WHITE)
         if (show) {
             keyboard?.reset()
-            showClips() // what was read before, at once
             loadClips()
         }
     }
 
     private data class ClipCardItem(val text: String?, val file: File?, val mime: String?)
 
-    /** Reading the history and the pictures takes a while: never on the screen's own thread. */
+    /**
+     * What the Android keyboard's own clipboard holds right now, so clearing or deleting there empties it here
+     * too. The list is in memory already; only the pictures are read on the worker.
+     */
     private fun loadClips() {
-        val app = applicationContext
-        worker.execute {
-            val items = mutableListOf<ClipCardItem>()
-            val seenText = HashSet<String>()
-            try {
-                for (entry in ClipboardDao.getInstance(app)?.getAll().orEmpty().toList()) {
-                    val name = entry.filename
-                    if (name != null) {
-                        val f = File(ClipboardDao.clipFilesDir, name)
-                        if (f.exists()) items.add(ClipCardItem(null, f, entry.mimeTypes?.firstOrNull() ?: "image/png"))
-                    } else {
-                        val t = entry.text
-                        if (!t.isNullOrEmpty() && seenText.add(t)) items.add(ClipCardItem(t, null, null))
-                    }
-                }
-            } catch (_: Exception) { }
-            CrossSync.ensureHistoryLoaded(app)
-            for (e in CrossSync.clipHistory) {
-                if (e.text.isNotEmpty() && seenText.add(e.text)) items.add(ClipCardItem(e.text, null, null))
-            }
-            runOnUiThread {
-                if (items != allClips) {
-                    allClips = items
-                    showClips()
+        val items = mutableListOf<ClipCardItem>()
+        try {
+            val dao = ClipboardDao.getInstance(this)
+            dao?.clearOldClips(true) // the keyboard does this before showing its list, too
+            for (entry in dao?.getAll().orEmpty().toList()) {
+                val name = entry.filename
+                if (name != null) {
+                    val f = File(ClipboardDao.clipFilesDir, name)
+                    if (f.exists()) items.add(ClipCardItem(null, f, entry.mimeTypes?.firstOrNull() ?: "image/png"))
+                } else if (!entry.text.isNullOrEmpty()) {
+                    items.add(ClipCardItem(entry.text, null, null))
                 }
             }
-        }
+        } catch (_: Exception) { }
+        allClips = items
+        showClips()
     }
 
     private fun showClips() {
@@ -321,14 +328,14 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             val context = this@CrossRemoteKeyboardActivity
             val card = (convertView as? FrameLayout) ?: FrameLayout(context).apply {
                 background = CrossRemoteDialogs.cardBg(context, 12, fill = 0xFF071322.toInt(), stroke = 0xFF2370A6.toInt())
-                setPadding(dp(10), dp(8), dp(10), dp(8))
-                layoutParams = AbsListView.LayoutParams(MATCH_PARENT, dp(84))
+                setPadding(dp(7), dp(6), dp(7), dp(6))
+                layoutParams = AbsListView.LayoutParams(MATCH_PARENT, dp(78))
                 addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP },
                     FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
                 addView(TextView(context).apply {
-                    textSize = 12.5f
+                    textSize = 11.5f
                     setTextColor(Color.WHITE)
-                    maxLines = 3
+                    maxLines = 4
                     ellipsize = android.text.TextUtils.TruncateAt.END
                     gravity = Gravity.CENTER_VERTICAL
                 }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -379,6 +386,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     }
 
     override fun onDestroy() {
+        engine?.close()
         worker.shutdown()
         super.onDestroy()
     }
@@ -570,8 +578,8 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 canvas.drawRoundRect(side, capRadius, capRadius, fill)
                 cap.set(side.left + 0.8f * density, side.top, side.right - 0.8f * density, side.bottom - depth + drop)
                 capPaint.shader = LinearGradient(cap.left, cap.top, cap.left, cap.bottom,
-                    if (on) 0xFF1F6A9A.toInt() else if (down) 0xFF1D1F23.toInt() else 0xFF2A2B2F.toInt(),
-                    if (on) 0xFF12486B.toInt() else if (down) 0xFF191B1E.toInt() else 0xFF1F2023.toInt(),
+                    if (on) 0xFF1F6A9A.toInt() else if (down) 0xFF25282D.toInt() else 0xFF383B41.toInt(),
+                    if (on) 0xFF12486B.toInt() else if (down) 0xFF1F2125.toInt() else 0xFF26282C.toInt(),
                     Shader.TileMode.CLAMP)
                 canvas.drawRoundRect(cap, capRadius, capRadius, capPaint)
 
@@ -611,26 +619,37 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 val widest = lines.maxOf { text.measureText(it) }
                 if (widest > cap.width() - 6 * density) size *= (cap.width() - 6 * density) / widest
                 text.textSize = size
-                var y = cap.centerY() - (lines.size - 1) * size * 0.6f + size * 0.36f
-                text.setShadowLayer(2.5f * density, -0.8f * density, 2.2f * density, 0xF0000000.toInt())
-                lines.forEach {
-                    canvas.drawText(it, cap.centerX(), y, text)
-                    y += size * 1.2f
+                val first = cap.centerY() - (lines.size - 1) * size * 0.6f + size * 0.36f
+                raised(canvas, text, if (down) 0.4f else 1f) {
+                    var y = first
+                    lines.forEach {
+                        canvas.drawText(it, cap.centerX(), y, text)
+                        y += size * 1.2f
+                    }
                 }
-                text.clearShadowLayer()
             }
         }
 
-        /** Draws a white symbol standing above the key: first its shadow, then the symbol itself. */
-        private fun raised(canvas: Canvas, paint: Paint, draw: () -> Unit) {
+        /**
+         * Draws a white legend or symbol standing above its key: the shadow it throws on the cap, its side in
+         * grey steps, then the lit face on top. [height] shrinks while the key is pressed.
+         */
+        private fun raised(canvas: Canvas, paint: Paint, height: Float = 1f, draw: () -> Unit) {
             val color = paint.color
-            paint.color = 0xE6000000.toInt()
-            canvas.save()
-            canvas.translate(-0.8f * density, 2.2f * density)
-            draw()
-            canvas.restore()
+            val step = density * height
+            fun at(dx: Float, dy: Float, shade: Int) {
+                paint.color = shade
+                canvas.save()
+                canvas.translate(dx * step, dy * step - 1.5f * density * height)
+                draw()
+                canvas.restore()
+            }
+            paint.setShadowLayer(3f * density, -2f * step, 2.6f * step, 0xF0000000.toInt())
+            at(0f, 2.4f, 0xFF000000.toInt())
+            paint.clearShadowLayer()
+            for (layer in 4 downTo 1) at(-0.12f * layer, 0.6f * layer, if (layer > 2) 0xFF4A4D54.toInt() else 0xFF8B8F97.toInt())
+            at(0f, 0f, color)
             paint.color = color
-            draw()
         }
 
         private fun drawToolIcon(canvas: Canvas, box: RectF, vk: Int) {

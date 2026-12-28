@@ -225,9 +225,10 @@ object CrossRemoteDialogs {
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBg(ctx, 12)
-            minimumWidth = dp(ctx, 148)
         }
-        val popup = PopupWindow(box, WRAP_CONTENT, WRAP_CONTENT, true).apply {
+        val width = dp(ctx, 128)
+        // a fixed width: rows that fill their parent would stretch a wrapping popup across the screen
+        val popup = PopupWindow(box, width, WRAP_CONTENT, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             elevation = dp(ctx, 8).toFloat()
@@ -236,10 +237,10 @@ object CrossRemoteDialogs {
             if (idx > 0) box.addView(divider(ctx))
             box.addView(TextView(ctx).apply {
                 text = label
-                textSize = 15f
+                textSize = 14f
                 setTextColor(if (label.equals("Delete", true)) 0xFFFF6B6B.toInt() else Color.WHITE)
                 gravity = Gravity.CENTER
-                setPadding(dp(ctx, 18), dp(ctx, 10), dp(ctx, 18), dp(ctx, 10))
+                setPadding(dp(ctx, 12), dp(ctx, 9), dp(ctx, 12), dp(ctx, 9))
                 background = rowBg(ctx)
                 isClickable = true
                 setOnClickListener {
@@ -248,6 +249,6 @@ object CrossRemoteDialogs {
                 }
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
-        popup.showAsDropDown(anchor, -dp(ctx, 80), dp(ctx, 2))
+        popup.showAsDropDown(anchor, anchor.width - width, 0) // right edges in line
     }
 }

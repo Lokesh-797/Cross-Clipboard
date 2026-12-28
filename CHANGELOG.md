@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-28
+
+### Remote keyboard: dictionary suggestions, raised legends, 5-column clipboard; smaller ⋮ menu
+Phone update only.
+- **Suggestions** now come from the same dictionaries the Android keyboard uses (completions, corrections and next
+  words), with learned words first. Before, only learned words were offered.
+- **Clipboard panel**: 5 columns, and it shows exactly the Android keyboard's clipboard, so clearing or deleting there
+  is reflected here (pinned clips stay, as in the keyboard).
+- **Key legends** stand above the keycap: lit white face, grey side and a shadow on the key.
+- **Shortcut ⋮ menu** is a small popup under the dots instead of stretching across the screen.
+
 ## 2026-12-27
 
 ### Instant app and clipboard opening, suggestions in the header, 3D keys, smaller popups
