@@ -41,6 +41,9 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import helium314.keyboard.latin.R
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import helium314.keyboard.latin.database.ClipboardDao
 import java.io.File
 
@@ -104,6 +107,16 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         header.addView(clipboardIcon, LinearLayout.LayoutParams(dp(40), dp(34)))
         refreshSuggestions()
         loadClips() // read ahead, so the panel opens with its content
+    }
+
+    // Full screen: with the status bar showing, some phones blink it on every touch of the keys at the sides.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.statusBars())
+        }
     }
 
     private fun pickHeader() {
@@ -879,6 +892,8 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
 
         private fun press(pointer: Int, key: Key) {
             vibration.tick()
+            // these two do their work at once; they are still held, so that they sink like the other keys
+            if (key.vk == MIC || key.vk == SEARCH) held[pointer] = key
             if (key.vk == MIC) {
                 onMic?.invoke()
                 return
@@ -958,6 +973,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
 
         private fun release(pointer: Int) {
             val key = held.remove(pointer) ?: return
+            if (key.vk == MIC || key.vk == SEARCH) return // nothing is held down on the PC
             if (key.modifier) {
                 if (held.values.any { it.vk == key.vk }) return
                 holds.remove(key.vk)?.let { repeats.removeCallbacks(it) }
@@ -986,7 +1002,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             stopRepeat()
             holds.values.forEach { repeats.removeCallbacks(it) }
             holds.clear()
-            (held.entries.map { sent[it.key] ?: it.value.vk } + latched).toSet().filter { it != 0 }.forEach {
+            (held.entries.map { sent[it.key] ?: it.value.vk } + latched).toSet().filter { it > 0 }.forEach {
                 val op = if (it in CrossRemoteKeys.MODIFIERS && it !in combined) "kuc" else "ku"
                 send("$op $it")
             }

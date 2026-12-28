@@ -2,6 +2,16 @@
 
 ## 2026-12-28
 
+### Keys that sink, no status bar blinking, popups in the middle with Back
+Phone update only.
+- **Remote keyboard**: the search and mic keys sink when pressed, like the others.
+- The keyboard is full screen now. On the phone the status bar blinked while a key at either side was held; with it
+  hidden it cannot. Swipe down from the top to see it.
+- **Shortcuts**: every popup opens in the middle of the screen, Back in the left corner and the other button in the
+  right one.
+- **Back** takes the place of Cancel and returns to the step before (also with the phone's back key). Ticked ready-made
+  buttons stay ticked until they are added or the editor is closed.
+
 ### Keys drawn after the reference picture
 Phone update only. Replaces the key designs and the 2dp gap of the blocks below.
 - **Remote keyboard**: a face shaded from top to bottom, a thin rim of light on the top edge, a thin dark lip and a soft

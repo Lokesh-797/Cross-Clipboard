@@ -44,14 +44,14 @@ object CrossCustomApps {
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    fun pickPcApp(activity: Activity, done: (App) -> Unit): Picker =
+    fun pickPcApp(activity: Activity, back: () -> Unit, done: (App) -> Unit): Picker =
         Picker(activity, "PC software", "Search, or type a name, package name or path",
             "Getting the PC's app list…", { typed ->
                 val file = typed.substringAfterLast('\\').substringAfterLast('/')
                 App(file.removeSuffix(".exe").removeSuffix(".lnk").ifEmpty { typed }, "app $typed")
-            }, done)
+            }, back, done)
 
-    fun pickPhoneApp(activity: Activity, done: (App) -> Unit) {
+    fun pickPhoneApp(activity: Activity, back: () -> Unit, done: (App) -> Unit) {
         val manager = activity.packageManager
         val apps = manager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
             .map { info ->
@@ -62,7 +62,7 @@ object CrossCustomApps {
             .sortedBy { it.name.lowercase() }
         Picker(activity, "Android app", "Search, or type a package name", "No apps found", { typed ->
             apps.firstOrNull { it.entry == "phone $typed" } ?: App(typed.substringAfterLast('.'), "phone $typed")
-        }, done).show(apps)
+        }, back, done).show(apps)
     }
 
     private fun picture(drawable: Drawable): Bitmap = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).also {
@@ -73,7 +73,7 @@ object CrossCustomApps {
     /** A searchable list of apps; what is typed can also be used as it is. */
     class Picker(
         activity: Activity, title: String, hintText: String, empty: String,
-        typed: (String) -> App, done: (App) -> Unit
+        typed: (String) -> App, back: () -> Unit, done: (App) -> Unit
     ) {
         private val density = activity.resources.displayMetrics.density
         private var apps = emptyList<App>()
@@ -131,7 +131,8 @@ object CrossCustomApps {
                         done(app)
                     }
                 },
-                negativeText = "Cancel"
+                negativeText = "Back",
+                onNegative = { dlg -> dlg.dismiss(); back() }
             )
             fun choose(app: App) {
                 app.picture?.invoke()?.let { app.icon = CrossControl.encodeIcon(picture(it)) }

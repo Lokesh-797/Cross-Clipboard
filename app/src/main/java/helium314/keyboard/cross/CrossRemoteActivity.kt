@@ -100,14 +100,13 @@ class CrossRemoteActivity : CrossScreen() {
         CrossRemoteDialogs.buildDialog(
             this,
             body = msg,
-            centered = true,
             positiveText = "Delete",
             onPositive = { d ->
                 d.dismiss()
                 CrossShortcutStore.delete(this, shortcut.id)
                 rebuild()
             },
-            negativeText = "Cancel"
+            negativeText = "Back"
         )
     }
 

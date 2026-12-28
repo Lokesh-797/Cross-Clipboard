@@ -10,6 +10,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -134,7 +135,7 @@ object CrossRemoteDialogs {
         onNegative: ((Dialog) -> Unit)? = null,
         neutralText: String? = null,
         onNeutral: ((Dialog) -> Unit)? = null,
-        centered: Boolean = false
+        centered: Boolean = true
     ): Dialog {
         val dlg = Dialog(ctx)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -168,7 +169,7 @@ object CrossRemoteDialogs {
             root.addView(divider(ctx))
             val btnRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.END
+                gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2))
             }
             if (negativeText != null) {
@@ -176,6 +177,8 @@ object CrossRemoteDialogs {
                     if (onNegative != null) onNegative(dlg) else dlg.dismiss()
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             }
+            // going back sits in one corner, going on in the other
+            btnRow.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
             if (neutralText != null) {
                 btnRow.addView(cyanButton(ctx, neutralText) {
                     if (onNeutral != null) onNeutral(dlg) else dlg.dismiss()
@@ -189,6 +192,12 @@ object CrossRemoteDialogs {
             root.addView(btnRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         dlg.setContentView(root)
+        // the phone's back key does what the Back button does
+        if (onNegative != null) dlg.setOnKeyListener { _, code, event ->
+            if (code != KeyEvent.KEYCODE_BACK) return@setOnKeyListener false
+            if (event.action == KeyEvent.ACTION_UP) onNegative(dlg)
+            true
+        }
         dlg.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setLayout(fittingWidth(ctx, root, body), WRAP_CONTENT)
@@ -213,7 +222,8 @@ object CrossRemoteDialogs {
     }
 
     /** A list of actions in the popup card. */
-    fun showMenu(ctx: Context, title: String? = null, items: List<String>, onPick: (Int) -> Unit): Dialog {
+    fun showMenu(ctx: Context, title: String? = null, items: List<String>, onBack: (() -> Unit)? = null,
+                 onPick: (Int) -> Unit): Dialog {
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         var dlg: Dialog? = null
         items.forEachIndexed { idx, label ->
@@ -224,14 +234,16 @@ object CrossRemoteDialogs {
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         val scroll = ScrollView(ctx).apply { addView(list) }
-        dlg = buildDialog(ctx, title = title, body = scroll)
+        dlg = buildDialog(ctx, title = title, body = scroll,
+            negativeText = onBack?.let { "Back" },
+            onNegative = onBack?.let { back -> { d: Dialog -> d.dismiss(); back() } })
         return dlg
     }
 
-    /** Several things to switch on at once. */
+    /** Several things to switch on at once; [ticked] keeps the choice, so it is still there after Back. */
     fun showMultiChoice(ctx: Context, title: String, labels: List<String>, icons: List<Int> = emptyList(),
+                        ticked: BooleanArray = BooleanArray(labels.size), onBack: (() -> Unit)? = null,
                         onDone: (BooleanArray) -> Unit): Dialog {
-        val ticked = BooleanArray(labels.size)
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         labels.forEachIndexed { idx, label ->
             if (idx > 0) list.addView(divider(ctx))
@@ -247,6 +259,7 @@ object CrossRemoteDialogs {
                     setCompoundDrawables(picture, null, null, null)
                     compoundDrawablePadding = dp(ctx, 12)
                 }
+                isChecked = ticked[idx]
                 setOnCheckedChangeListener { _, checked -> ticked[idx] = checked }
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
@@ -255,7 +268,8 @@ object CrossRemoteDialogs {
             ctx, title = title, body = scroll,
             positiveText = "Add",
             onPositive = { d -> d.dismiss(); onDone(ticked) },
-            negativeText = "Cancel"
+            negativeText = "Back",
+            onNegative = { d -> d.dismiss(); onBack?.invoke() }
         )
     }
 

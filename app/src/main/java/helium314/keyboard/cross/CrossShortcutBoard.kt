@@ -474,7 +474,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                             },
                             positiveText = "Send",
                             onPositive = { d -> d.dismiss(); run() },
-                            negativeText = "Cancel"
+                            negativeText = "Back"
                         )
                         simpleHold() -> liftAll()
                         else -> run()
