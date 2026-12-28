@@ -45,7 +45,7 @@ import helium314.keyboard.latin.database.ClipboardDao
 import java.io.File
 
 // behind the keys: lighter than black, darker than the key faces
-private const val BACKDROP = 0xFF171B24.toInt()
+private const val BACKDROP = 0xFF13161D.toInt()
 
 /** A PC keyboard: 3D mechanical keycaps, learned-word suggestions, landscape clipboard panel, and FN LOCK icons. */
 class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
@@ -576,7 +576,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         }
 
         override fun onDraw(canvas: Canvas) {
-            val gap = 1f * density // on each side of a box: 2dp between two boxes
+            val gap = 2.5f * density // on each side of a box: 5dp between two boxes
             val outerRadius = 9f * density
             val capRadius = 6f * density
             val box = RectF()
@@ -603,23 +603,28 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 canvas.drawRoundRect(box, outerRadius, outerRadius, fill)
                 if (KEY_RIMS) canvas.drawRoundRect(box, outerRadius, outerRadius, border)
 
-                // 2. the keycap: its dark side below, the face above; a pressed key sinks onto the side
-                val inset = if (KEY_RIMS) 3f * density else 0f // without rims the keycap fills its box
-                val depth = 3f * density
-                val drop = if (down) depth * 0.75f else 0f
-                side.set(box.left + inset, box.top + inset + drop, box.right - inset, box.bottom - inset * 0.7f)
-                fill.color = 0xFF101113.toInt()
+                // 2. the keycap, straight from the front: a soft shadow under it, a thin dark lip along its bottom
+                // and the face above; a pressed key sinks onto the lip
+                val inset = if (KEY_RIMS) 3f * density else 0f
+                side.set(box.left + inset, box.top + inset, box.right - inset, box.bottom - inset)
+                fill.color = 0xFF0A0C11.toInt()
+                side.offset(0f, 2f * density)
                 canvas.drawRoundRect(side, capRadius, capRadius, fill)
-                cap.set(side.left + 0.8f * density, side.top, side.right - 0.8f * density, side.bottom - depth + drop)
+                side.offset(0f, -2f * density)
+                val drop = if (down) 2f * density else 0f
+                side.top += drop
+                fill.color = 0xFF202126.toInt()
+                canvas.drawRoundRect(side, capRadius, capRadius, fill)
+                cap.set(side.left, side.top, side.right, side.bottom - 3f * density + drop)
                 capPaint.shader = LinearGradient(cap.left, cap.top, cap.left, cap.bottom,
-                    if (on) 0xFF1F6A9A.toInt() else if (down) 0xFF25282D.toInt() else 0xFF383B41.toInt(),
-                    if (on) 0xFF12486B.toInt() else if (down) 0xFF1F2125.toInt() else 0xFF26282C.toInt(),
+                    if (on) 0xFF1F6A9A.toInt() else if (down) 0xFF27292F.toInt() else 0xFF353841.toInt(),
+                    if (on) 0xFF12486B.toInt() else if (down) 0xFF222328.toInt() else 0xFF29292F.toInt(),
                     Shader.TileMode.CLAMP)
                 canvas.drawRoundRect(cap, capRadius, capRadius, capPaint)
 
-                // 3. a faint light from straight above: both sides of a key look alike, so none seems to lean
+                // 3. a thin rim of light on the top edge that fades out down both sides alike
                 edgePaint.shader = LinearGradient(cap.left, cap.top, cap.left, cap.bottom,
-                    intArrayOf(0x2EFFFFFF, 0x0AFFFFFF, 0x40000000), floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP)
+                    intArrayOf(0x34FFFFFF, 0x0EFFFFFF, 0x05FFFFFF), floatArrayOf(0f, 0.25f, 1f), Shader.TileMode.CLAMP)
                 canvas.drawRoundRect(cap, capRadius, capRadius, edgePaint)
 
                 if (key.vk == MIC || key.vk == SEARCH) {

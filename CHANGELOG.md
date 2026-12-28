@@ -2,6 +2,11 @@
 
 ## 2026-12-28
 
+### Keys drawn after the reference picture
+Phone update only. Replaces the key designs and the 2dp gap of the blocks below.
+- **Remote keyboard**: a face shaded from top to bottom, a thin rim of light on the top edge, a thin dark lip and a soft
+  shadow below, alike on both sides. 5dp between the boxes, on a `#13161D` background, as in the picture.
+
 ### Keys: faint straight light, 2dp between the boxes
 Phone update only.
 - **Remote keyboard**: the light on the key rims is much weaker and comes from straight above instead of the top right,
