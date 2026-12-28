@@ -225,7 +225,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     /** Adds ready made buttons; several can be ticked at once. */
     private fun addPresets(group: Pair<String, List<CrossShortcutPresets.Preset>>) {
         val (title, presets) = group
-        CrossRemoteDialogs.showMultiChoice(this, title, presets.map { it.label }) { ticked ->
+        CrossRemoteDialogs.showMultiChoice(this, title, presets.map { it.label }, presets.map { it.icon }) { ticked ->
             var missed = 0
             presets.filterIndexed { i, _ -> ticked[i] }.forEach { preset ->
                 val control = CrossControl("button")

@@ -545,7 +545,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         }
 
         override fun onDraw(canvas: Canvas) {
-            val gap = 1.6f * density
+            val gap = (if (KEY_RIMS) 1.6f else 0.8f) * density
             val outerRadius = 9f * density
             val capRadius = 6f * density
             val box = RectF()
@@ -573,7 +573,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 if (KEY_RIMS) canvas.drawRoundRect(box, outerRadius, outerRadius, border)
 
                 // 2. the keycap: its dark side below, the face above; a pressed key sinks onto the side
-                val inset = 3f * density
+                val inset = (if (KEY_RIMS) 3f else 0.7f) * density
                 val depth = 3f * density
                 val drop = if (down) depth * 0.75f else 0f
                 side.set(box.left + inset, box.top + inset + drop, box.right - inset, box.bottom - inset * 0.7f)
@@ -586,8 +586,8 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                     Shader.TileMode.CLAMP)
                 canvas.drawRoundRect(cap, capRadius, capRadius, capPaint)
 
-                // 3. light falls from the top right, the lower left edge is in shadow
-                edgePaint.shader = LinearGradient(cap.right, cap.top, cap.left, cap.bottom,
+                // 3. light falls from straight above, so both sides of a key look alike
+                edgePaint.shader = LinearGradient(cap.left, cap.top, cap.left, cap.bottom,
                     intArrayOf(0x70FFFFFF, 0x14FFFFFF, 0x66000000), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
                 canvas.drawRoundRect(cap, capRadius, capRadius, edgePaint)
 
@@ -648,10 +648,10 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 draw()
                 canvas.restore()
             }
-            paint.setShadowLayer(3f * density, -2f * step, 2.6f * step, 0xF0000000.toInt())
+            paint.setShadowLayer(3f * density, 0f, 2.6f * step, 0xF0000000.toInt())
             at(0f, 2.4f, 0xFF000000.toInt())
             paint.clearShadowLayer()
-            for (layer in 4 downTo 1) at(-0.12f * layer, 0.6f * layer, if (layer > 2) 0xFF4A4D54.toInt() else 0xFF8B8F97.toInt())
+            for (layer in 4 downTo 1) at(0f, 0.6f * layer, if (layer > 2) 0xFF4A4D54.toInt() else 0xFF8B8F97.toInt())
             at(0f, 0f, color)
             paint.color = color
         }

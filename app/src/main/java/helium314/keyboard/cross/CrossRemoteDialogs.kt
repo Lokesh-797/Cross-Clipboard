@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.Window
@@ -189,12 +190,24 @@ object CrossRemoteDialogs {
         dlg.setContentView(root)
         dlg.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            val w = if (fullWidth) (screen.widthPixels * 0.96f).toInt()
-            else (screen.widthPixels * 0.82f).toInt().coerceAtMost(dp(ctx, 320))
-            setLayout(w, WRAP_CONTENT)
+            setLayout(if (fullWidth) (screen.widthPixels * 0.96f).toInt() else fittingWidth(ctx, root, body), WRAP_CONTENT)
         }
         dlg.show()
         return dlg
+    }
+
+    /**
+     * As wide as what is in the popup needs, no wider. Popups with a text box or a slider get room to work
+     * with; long texts wrap at the widest size.
+     */
+    private fun fittingWidth(ctx: Context, root: View, body: View): Int {
+        val any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        root.measure(any, any)
+        fun needsRoom(view: View): Boolean = view is EditText || view is SeekBar ||
+            (view is ViewGroup && (0 until view.childCount).any { needsRoom(view.getChildAt(it)) })
+        val most = minOf((ctx.resources.displayMetrics.widthPixels * 0.82f).toInt(), dp(ctx, 320))
+        val least = minOf(dp(ctx, if (needsRoom(body)) 270 else 200), most)
+        return root.measuredWidth.coerceIn(least, most)
     }
 
     /** A list of actions in the popup card. */
@@ -214,7 +227,8 @@ object CrossRemoteDialogs {
     }
 
     /** Several things to switch on at once. */
-    fun showMultiChoice(ctx: Context, title: String, labels: List<String>, onDone: (BooleanArray) -> Unit): Dialog {
+    fun showMultiChoice(ctx: Context, title: String, labels: List<String>, icons: List<Int> = emptyList(),
+                        onDone: (BooleanArray) -> Unit): Dialog {
         val ticked = BooleanArray(labels.size)
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         labels.forEachIndexed { idx, label ->
@@ -223,6 +237,14 @@ object CrossRemoteDialogs {
                 text = label
                 textSize = 13f
                 setPadding(dp(ctx, 16), dp(ctx, 9), dp(ctx, 12), dp(ctx, 9))
+                switchPadding = dp(ctx, 16)
+                icons.getOrNull(idx)?.let { res ->
+                    val picture = ctx.getDrawable(res)?.mutate()
+                    picture?.setTint(TEXT)
+                    picture?.setBounds(0, 0, dp(ctx, 20), dp(ctx, 20))
+                    setCompoundDrawables(picture, null, null, null)
+                    compoundDrawablePadding = dp(ctx, 12)
+                }
                 setOnCheckedChangeListener { _, checked -> ticked[idx] = checked }
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }

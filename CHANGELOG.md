@@ -2,6 +2,13 @@
 
 ## 2026-12-28
 
+### Straight keys with smaller gaps, popups only as wide as needed, icons in the ready-made lists
+Phone update only.
+- **Remote keyboard**: light and legend shadows now fall straight down, so keys no longer look tilted; the gap between
+  keys is smaller.
+- **Shortcut popups** take only the width their content needs.
+- **Add controls**: media & browser keys, power keys and default shortcuts show each one's icon before the name.
+
 ### Recents after updates, darker popups, held Backspace, keys without rim lines
 Phone update only.
 - **Keep in recents**: the app no longer disappears from the recent apps after an update. The launcher activity kept
