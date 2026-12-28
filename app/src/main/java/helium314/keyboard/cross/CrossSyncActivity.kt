@@ -79,7 +79,6 @@ class CrossSyncActivity : CrossScreen() {
     override fun onResume() {
         super.onResume()
         resumed = true
-        applyRecentsPreference()
         CrossSync.onChange = { if (resumed && !isFinishing) updateChip() }
         rebuild()
         handler.post(ticker)

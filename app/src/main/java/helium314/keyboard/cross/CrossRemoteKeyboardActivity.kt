@@ -499,9 +499,12 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         private var repeating: Key? = null
         private val repeat = object : Runnable {
             override fun run() {
-                val key = repeating ?: return
+                if (repeating == null) return
+                // a whole press each time: not every program repeats on a second key-down alone
+                send("ku $repeatingCode")
                 send("kd $repeatingCode")
-                repeats.postDelayed(this, 45)
+                if (repeatingCode == 8) onTypingKey?.invoke(8, false, capsLock)
+                repeats.postDelayed(this, 55)
             }
         }
 
@@ -557,7 +560,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                     (key.vk == FN && fnLock) || (key.vk == CAPS && capsLock)
                 val on = down && (key.vk == FN || key.vk == CAPS || key.vk in latched)
 
-                // 1. the black well the key sits in, with its thin coloured rim
+                // 1. the black well the key sits in (and its thin coloured rim, see KEY_RIMS)
                 fill.shader = null
                 fill.color = 0xFF030406.toInt()
                 border.color = when {
@@ -567,7 +570,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                     else -> 0xFF417CAE.toInt()
                 }
                 canvas.drawRoundRect(box, outerRadius, outerRadius, fill)
-                canvas.drawRoundRect(box, outerRadius, outerRadius, border)
+                if (KEY_RIMS) canvas.drawRoundRect(box, outerRadius, outerRadius, border)
 
                 // 2. the keycap: its dark side below, the face above; a pressed key sinks onto the side
                 val inset = 3f * density
@@ -960,6 +963,8 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         }
 
         private companion object {
+            /** The blue and yellow line around each key. Off for now; true brings the old look back. */
+            const val KEY_RIMS = false
             const val FN = -1 // synced with the PC app session; hardware Fn+Esc cannot be injected via SendInput
             const val CAPS = 20
             const val MIC = -2

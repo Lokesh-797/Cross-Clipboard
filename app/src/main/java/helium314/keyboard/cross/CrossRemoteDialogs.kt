@@ -34,7 +34,7 @@ object CrossRemoteDialogs {
     const val DIM = 0xFF9EB3C7.toInt()
 
     // the popups: the same card as the saved device menu on the Devices tab
-    const val POP_BG = 0xFF101D3B.toInt()
+    const val POP_BG = 0xFF060B17.toInt()
     const val POP_BORDER = 0xFF2D5190.toInt()
     const val POP_LINE = 0x28FFFFFF
     const val ACTION = 0xFF5EB8FF.toInt()

@@ -25,8 +25,10 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -109,6 +111,29 @@ class CrossShortcutTest {
         popup("add-controls")
         tap(ShadowDialog.getLatestDialog(), 0)
         popup("edit-button")
+    }
+
+    @Test
+    fun holdingBackspaceKeepsDeleting() {
+        val activity = Robolectric.buildActivity(CrossRemoteKeyboardActivity::class.java).setup().get()
+        val sent = mutableListOf<String>()
+        val keyboard = CrossRemoteKeyboardActivity.PcKeyboardView(activity, { sent.add(it) })
+        activity.setContentView(keyboard)
+        keyboard.measure(View.MeasureSpec.makeMeasureSpec(2200, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY))
+        keyboard.layout(0, 0, 2200, 1000)
+        fun touch(action: Int) = MotionEvent.obtain(0, 0, action, 2200 * 0.874f, 1000 * 0.22f, 0).let {
+            keyboard.dispatchTouchEvent(it)
+            it.recycle()
+        }
+        touch(MotionEvent.ACTION_DOWN)
+        ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+        touch(MotionEvent.ACTION_UP)
+        val presses = sent.count { it == "kd 8" }
+        assertTrue(presses > 5, "held for a second: $sent")
+        assertEquals(presses, sent.count { it == "ku 8" })
+        ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
+        assertEquals(presses, sent.count { it == "kd 8" }, "stops when lifted")
     }
 
     @Test

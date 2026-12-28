@@ -180,6 +180,7 @@ abstract class CrossScreen : Activity() {
     override fun onResume() {
         super.onResume()
         CrossPrefs.editPaused = true // so keys can be typed in these screens
+        applyRecentsPreference() // a fresh task (after an update) must not wait for the Settings tab
         if (tab >= 0) prefs().edit().putInt(LAST_TAB, tab).apply()
     }
 

@@ -2,6 +2,17 @@
 
 ## 2026-12-28
 
+### Recents after updates, darker popups, held Backspace, keys without rim lines
+Phone update only.
+- **Keep in recents**: the app no longer disappears from the recent apps after an update. The launcher activity kept
+  the whole task out of the list until the Settings tab was visited; it no longer does, and every tab applies the
+  setting.
+- **Shortcut popups**: darker background.
+- **Remote keyboard**: holding Backspace (and other repeating keys) sends a whole press each time, so programs that
+  ignore a repeated key-down delete too.
+- **Keys** no longer have the blue and yellow line around them. The old look is kept: `KEY_RIMS = true` in
+  `CrossRemoteKeyboardActivity.kt`, and the tag `keyboard-rim-backup`.
+
 ### Shortcut popups like the device menu; sharper key legends
 Phone update only.
 - **All Shortcuts popups** (Add controls, button settings, pickers, save/close, the ⋮ menu) use the card of the saved

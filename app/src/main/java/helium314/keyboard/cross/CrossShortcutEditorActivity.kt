@@ -372,7 +372,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         if (control.type == "button") {
             val strokes = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = CrossRemoteDialogs.cardBg(context, 12, fill = 0xFF16264A.toInt(), stroke = CrossRemoteDialogs.POP_BORDER, strokeDp = 1f)
+                background = CrossRemoteDialogs.cardBg(context, 12, fill = 0xFF0C142A.toInt(), stroke = CrossRemoteDialogs.POP_BORDER, strokeDp = 1f)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
             }
             fun showStrokes() {
