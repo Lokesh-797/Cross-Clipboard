@@ -11,7 +11,7 @@ Phone update only.
 - **Remote keyboard**: holding Backspace (and other repeating keys) sends a whole press each time, so programs that
   ignore a repeated key-down delete too.
 - **Keys** no longer have the blue and yellow line around them. The old look is kept: `KEY_RIMS = true` in
-  `CrossRemoteKeyboardActivity.kt`, and the tag `keyboard-rim-backup`.
+  `CrossRemoteKeyboardActivity.kt` (the version before this change is commit `790fb70`).
 
 ### Shortcut popups like the device menu; sharper key legends
 Phone update only.
