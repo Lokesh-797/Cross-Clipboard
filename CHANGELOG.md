@@ -2,6 +2,12 @@
 
 ## 2026-12-28
 
+### Keys: faint straight light, 2dp between the boxes
+Phone update only.
+- **Remote keyboard**: the light on the key rims is much weaker and comes from straight above instead of the top right,
+  so no key seems to lean; the dark side below keeps them 3D.
+- The space between two key boxes is 2dp, so the boxes are bigger.
+
 ### Keyboard background: soft dark instead of black
 Phone update only.
 - **Remote keyboard**: the keys stay as in the block below, with that build's slightly wider gap; the screen behind them is now a soft blue-dark

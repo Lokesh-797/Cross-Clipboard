@@ -576,7 +576,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         }
 
         override fun onDraw(canvas: Canvas) {
-            val gap = 1.6f * density
+            val gap = 1f * density // on each side of a box: 2dp between two boxes
             val outerRadius = 9f * density
             val capRadius = 6f * density
             val box = RectF()
@@ -604,7 +604,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 if (KEY_RIMS) canvas.drawRoundRect(box, outerRadius, outerRadius, border)
 
                 // 2. the keycap: its dark side below, the face above; a pressed key sinks onto the side
-                val inset = 3f * density
+                val inset = if (KEY_RIMS) 3f * density else 0f // without rims the keycap fills its box
                 val depth = 3f * density
                 val drop = if (down) depth * 0.75f else 0f
                 side.set(box.left + inset, box.top + inset + drop, box.right - inset, box.bottom - inset * 0.7f)
@@ -617,9 +617,9 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                     Shader.TileMode.CLAMP)
                 canvas.drawRoundRect(cap, capRadius, capRadius, capPaint)
 
-                // 3. light falls from the top right, the lower left edge is in shadow
-                edgePaint.shader = LinearGradient(cap.right, cap.top, cap.left, cap.bottom,
-                    intArrayOf(0x70FFFFFF, 0x14FFFFFF, 0x66000000), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+                // 3. a faint light from straight above: both sides of a key look alike, so none seems to lean
+                edgePaint.shader = LinearGradient(cap.left, cap.top, cap.left, cap.bottom,
+                    intArrayOf(0x2EFFFFFF, 0x0AFFFFFF, 0x40000000), floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP)
                 canvas.drawRoundRect(cap, capRadius, capRadius, edgePaint)
 
                 if (key.vk == MIC || key.vk == SEARCH) {
