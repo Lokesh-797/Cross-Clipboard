@@ -2,6 +2,13 @@
 
 ## 2026-12-28
 
+### Shortcut popups like the device menu; sharper key legends
+Phone update only.
+- **All Shortcuts popups** (Add controls, button settings, pickers, save/close, the ⋮ menu) use the card of the saved
+  device menu: navy with a soft blue rim, left aligned rows with thin lines, blue actions, red Delete, switches instead
+  of checkboxes.
+- **Key legends** all use the shallow step that the latched keys had; the taller one looked blurred.
+
 ### Remote keyboard: dictionary suggestions, raised legends, 5-column clipboard; smaller ⋮ menu
 Phone update only.
 - **Suggestions** now come from the same dictionaries the Android keyboard uses (completions, corrections and next

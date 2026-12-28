@@ -14,7 +14,6 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.ArrayAdapter
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -23,6 +22,7 @@ import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import helium314.keyboard.latin.R
@@ -352,7 +352,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         if (control.type == "button") box.addView(iconRow)
 
         var script: EditText? = null
-        var confirm: CheckBox? = null
+        var confirm: Switch? = null
         var mode: Spinner? = null
         var useScript: RadioButton? = null
         val modes = when (control.type) {
@@ -372,7 +372,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         if (control.type == "button") {
             val strokes = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = CrossRemoteDialogs.cardBg(context, 12, fill = 0xFF040D1A.toInt(), stroke = CrossRemoteDialogs.BORDER)
+                background = CrossRemoteDialogs.cardBg(context, 12, fill = 0xFF16264A.toInt(), stroke = CrossRemoteDialogs.POP_BORDER, strokeDp = 1f)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
             }
             fun showStrokes() {
@@ -404,7 +404,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
                         setOnClickListener { control.keys.removeAt(i); showStrokes() }
                     }, LinearLayout.LayoutParams(dp(38), dp(36)))
                     strokes.addView(row)
-                    strokes.addView(View(this).apply { setBackgroundColor(CrossRemoteDialogs.DIVIDER) },
+                    strokes.addView(View(this).apply { setBackgroundColor(CrossRemoteDialogs.POP_LINE) },
                         LinearLayout.LayoutParams(MATCH_PARENT, dp(1)))
                 }
                 strokes.addView(CrossRemoteDialogs.cyanButton(this, "+ Add keystroke") {
@@ -465,7 +465,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         val h = slider("Height", 4, control.h)
 
         if (control.type == "button") {
-            confirm = CrossRemoteDialogs.styleCheck(CheckBox(this).apply {
+            confirm = CrossRemoteDialogs.styleSwitch(Switch(this).apply {
                 text = "Need confirmation before send keystroke"
                 isChecked = control.confirm
             })

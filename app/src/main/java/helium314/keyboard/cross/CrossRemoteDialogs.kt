@@ -14,13 +14,13 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.Window
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.RadioButton
 import android.widget.ScrollView
 import android.widget.SeekBar
+import android.widget.Switch
 import android.widget.TextView
 import kotlin.math.roundToInt
 
@@ -33,6 +33,14 @@ object CrossRemoteDialogs {
     const val CYAN_SOFT = 0xFF3CC6F4.toInt()
     const val DIM = 0xFF9EB3C7.toInt()
 
+    // the popups: the same card as the saved device menu on the Devices tab
+    const val POP_BG = 0xFF101D3B.toInt()
+    const val POP_BORDER = 0xFF2D5190.toInt()
+    const val POP_LINE = 0x28FFFFFF
+    const val ACTION = 0xFF5EB8FF.toInt()
+    const val DANGER = 0xFFFF6B6B.toInt()
+    const val TEXT = 0xFFF5F6FA.toInt()
+
     fun dp(ctx: Context, v: Int) = (v * ctx.resources.displayMetrics.density).roundToInt()
 
     fun cardBg(ctx: Context, radiusDp: Int = 16, fill: Int = BG, stroke: Int = BORDER, strokeDp: Float = 1.2f) =
@@ -42,9 +50,22 @@ object CrossRemoteDialogs {
             setStroke((strokeDp * ctx.resources.displayMetrics.density).roundToInt().coerceAtLeast(1), stroke)
         }
 
-    private fun divider(ctx: Context) = View(ctx).apply {
-        setBackgroundColor(DIVIDER)
-        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(ctx, 1))
+    private fun popupBg(ctx: Context) = cardBg(ctx, 14, POP_BG, POP_BORDER, 1f)
+
+    fun divider(ctx: Context) = View(ctx).apply {
+        setBackgroundColor(POP_LINE)
+        layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 1).apply {
+            leftMargin = dp(ctx, 12)
+            rightMargin = dp(ctx, 12)
+        }
+    }
+
+    fun styleSwitch(toggle: Switch) = toggle.apply {
+        setTextColor(TEXT)
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        thumbTintList = ColorStateList(states, intArrayOf(Color.WHITE, 0xFFD0D0D4.toInt()))
+        trackTintList = ColorStateList(states, intArrayOf(0xFF2E86E6.toInt(), 0xFF4A4F63.toInt()))
+        trackTintMode = android.graphics.PorterDuff.Mode.SRC_IN
     }
 
     private fun rowBg(ctx: Context) = RippleDrawable(
@@ -64,34 +85,38 @@ object CrossRemoteDialogs {
     }
 
     fun styleSlider(bar: SeekBar) = bar.apply {
-        progressTintList = ColorStateList.valueOf(CYAN_SOFT)
-        thumbTintList = ColorStateList.valueOf(CYAN_SOFT)
-        progressBackgroundTintList = ColorStateList.valueOf(0xFF3A4A5A.toInt())
-    }
-
-    fun styleCheck(cb: CheckBox) = cb.apply {
-        setTextColor(Color.WHITE)
-        buttonTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(CYAN_SOFT, 0xFF9EB3C7.toInt())
-        )
+        progressTintList = ColorStateList.valueOf(ACTION)
+        thumbTintList = ColorStateList.valueOf(ACTION)
+        progressBackgroundTintList = ColorStateList.valueOf(0xFF4A4F63.toInt())
     }
 
     fun styleRadio(rb: RadioButton) = rb.apply {
-        setTextColor(Color.WHITE)
+        setTextColor(TEXT)
         buttonTintList = ColorStateList(
             arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(CYAN_SOFT, 0xFF9EB3C7.toInt())
+            intArrayOf(ACTION, DIM)
         )
     }
 
+    /** A text button: blue words on the card, like "Connect" in the device menu. */
     fun cyanButton(ctx: Context, text: String, onClick: () -> Unit) = TextView(ctx).apply {
-        this.text = text.uppercase()
+        this.text = text
         textSize = 13.5f
-        setTextColor(CYAN)
+        setTextColor(ACTION)
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.CENTER
         setPadding(dp(ctx, 10), dp(ctx, 9), dp(ctx, 10), dp(ctx, 9))
+        background = rowBg(ctx)
+        isClickable = true
+        setOnClickListener { onClick() }
+    }
+
+    private fun row(ctx: Context, label: String, color: Int, onClick: () -> Unit) = TextView(ctx).apply {
+        text = label
+        textSize = 13.5f
+        setTextColor(color)
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(ctx, 16), dp(ctx, 11), dp(ctx, 16), dp(ctx, 11))
         background = rowBg(ctx)
         isClickable = true
         setOnClickListener { onClick() }
@@ -123,16 +148,15 @@ object CrossRemoteDialogs {
             }
         }.apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg(ctx, 14)
+            background = popupBg(ctx)
         }
         if (!title.isNullOrEmpty()) {
             root.addView(TextView(ctx).apply {
                 text = title
-                textSize = 16f
-                setTextColor(CYAN_SOFT)
+                textSize = 14.5f
+                setTextColor(ACTION)
                 setTypeface(typeface, Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 9))
+                setPadding(dp(ctx, 16), dp(ctx, 12), dp(ctx, 16), dp(ctx, 10))
             })
             root.addView(divider(ctx))
         }
@@ -142,23 +166,23 @@ object CrossRemoteDialogs {
             root.addView(divider(ctx))
             val btnRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
+                gravity = Gravity.END
                 setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2))
             }
             if (negativeText != null) {
                 btnRow.addView(cyanButton(ctx, negativeText) {
                     if (onNegative != null) onNegative(dlg) else dlg.dismiss()
-                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             }
             if (neutralText != null) {
                 btnRow.addView(cyanButton(ctx, neutralText) {
                     if (onNeutral != null) onNeutral(dlg) else dlg.dismiss()
-                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             }
             if (positiveText != null) {
                 btnRow.addView(cyanButton(ctx, positiveText) {
                     if (onPositive != null) onPositive(dlg) else dlg.dismiss()
-                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             }
             root.addView(btnRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
@@ -173,24 +197,15 @@ object CrossRemoteDialogs {
         return dlg
     }
 
-    /** Full dark cyan-bordered list popup matching the reference category menu. */
+    /** A list of actions in the popup card. */
     fun showMenu(ctx: Context, title: String? = null, items: List<String>, onPick: (Int) -> Unit): Dialog {
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         var dlg: Dialog? = null
         items.forEachIndexed { idx, label ->
             if (idx > 0) list.addView(divider(ctx))
-            list.addView(TextView(ctx).apply {
-                text = label
-                textSize = 15f
-                setTextColor(Color.WHITE)
-                gravity = Gravity.CENTER
-                setPadding(dp(ctx, 14), dp(ctx, 10), dp(ctx, 14), dp(ctx, 10))
-                background = rowBg(ctx)
-                isClickable = true
-                setOnClickListener {
-                    dlg?.dismiss()
-                    onPick(idx)
-                }
+            list.addView(row(ctx, label, if (label == "Delete") DANGER else TEXT) {
+                dlg?.dismiss()
+                onPick(idx)
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         val scroll = ScrollView(ctx).apply { addView(list) }
@@ -198,16 +213,16 @@ object CrossRemoteDialogs {
         return dlg
     }
 
-    /** Multi-choice dark cyan-bordered checklist dialog with cyan checkboxes. */
+    /** Several things to switch on at once. */
     fun showMultiChoice(ctx: Context, title: String, labels: List<String>, onDone: (BooleanArray) -> Unit): Dialog {
         val ticked = BooleanArray(labels.size)
         val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         labels.forEachIndexed { idx, label ->
             if (idx > 0) list.addView(divider(ctx))
-            list.addView(styleCheck(CheckBox(ctx)).apply {
+            list.addView(styleSwitch(Switch(ctx)).apply {
                 text = label
-                textSize = 14f
-                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
+                textSize = 13f
+                setPadding(dp(ctx, 16), dp(ctx, 9), dp(ctx, 12), dp(ctx, 9))
                 setOnCheckedChangeListener { _, checked -> ticked[idx] = checked }
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
@@ -220,13 +235,14 @@ object CrossRemoteDialogs {
         )
     }
 
-    /** Sleek dark cyan-bordered dropdown popup for the shortcut 3-dot (⋮) menu. */
+    /** The small menu under a shortcut's three dots. */
     fun showPopupMenu(ctx: Context, anchor: View, items: List<String>, onPick: (Int) -> Unit) {
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = cardBg(ctx, 12)
+            background = popupBg(ctx)
+            setPadding(0, dp(ctx, 4), 0, dp(ctx, 4))
         }
-        val width = dp(ctx, 128)
+        val width = dp(ctx, 140)
         // a fixed width: rows that fill their parent would stretch a wrapping popup across the screen
         val popup = PopupWindow(box, width, WRAP_CONTENT, true).apply {
             isOutsideTouchable = true
@@ -235,18 +251,9 @@ object CrossRemoteDialogs {
         }
         items.forEachIndexed { idx, label ->
             if (idx > 0) box.addView(divider(ctx))
-            box.addView(TextView(ctx).apply {
-                text = label
-                textSize = 14f
-                setTextColor(if (label.equals("Delete", true)) 0xFFFF6B6B.toInt() else Color.WHITE)
-                gravity = Gravity.CENTER
-                setPadding(dp(ctx, 12), dp(ctx, 9), dp(ctx, 12), dp(ctx, 9))
-                background = rowBg(ctx)
-                isClickable = true
-                setOnClickListener {
-                    popup.dismiss()
-                    onPick(idx)
-                }
+            box.addView(row(ctx, label, if (label == "Delete") DANGER else ACTION) {
+                popup.dismiss()
+                onPick(idx)
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         popup.showAsDropDown(anchor, anchor.width - width, 0) // right edges in line

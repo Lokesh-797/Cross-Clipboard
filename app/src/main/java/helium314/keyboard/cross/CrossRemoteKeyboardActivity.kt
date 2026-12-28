@@ -620,7 +620,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 if (widest > cap.width() - 6 * density) size *= (cap.width() - 6 * density) / widest
                 text.textSize = size
                 val first = cap.centerY() - (lines.size - 1) * size * 0.6f + size * 0.36f
-                raised(canvas, text, if (down) 0.4f else 1f) {
+                raised(canvas, text) {
                     var y = first
                     lines.forEach {
                         canvas.drawText(it, cap.centerX(), y, text)
@@ -632,9 +632,10 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
 
         /**
          * Draws a white legend or symbol standing above its key: the shadow it throws on the cap, its side in
-         * grey steps, then the lit face on top. [height] shrinks while the key is pressed.
+         * grey steps, then the lit face on top.
          */
-        private fun raised(canvas: Canvas, paint: Paint, height: Float = 1f, draw: () -> Unit) {
+        private fun raised(canvas: Canvas, paint: Paint, draw: () -> Unit) {
+            val height = 0.4f // a shallow step: anything taller blurs small legends
             val color = paint.color
             val step = density * height
             fun at(dx: Float, dy: Float, shade: Int) {

@@ -104,7 +104,7 @@ object CrossCustomApps {
 
         init {
             val list = ListView(activity).apply {
-                divider = android.graphics.drawable.ColorDrawable(CrossRemoteDialogs.DIVIDER)
+                divider = android.graphics.drawable.ColorDrawable(CrossRemoteDialogs.POP_LINE)
                 dividerHeight = (1 * density).toInt().coerceAtLeast(1)
             }
             list.adapter = adapter

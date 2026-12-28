@@ -7,10 +7,10 @@ import android.graphics.Canvas
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import helium314.keyboard.cross.CrossCustomApps
 import helium314.keyboard.cross.CrossRemoteKeyboardActivity
@@ -65,13 +65,13 @@ class CrossShortcutTest {
 
     private fun check(dialog: Dialog, position: Int) {
         val list = findScroll(dialog.window!!.decorView)!!.getChildAt(0) as LinearLayout
-        val items = (0 until list.childCount).map { list.getChildAt(it) }.filterIsInstance<CheckBox>()
+        val items = (0 until list.childCount).map { list.getChildAt(it) }.filterIsInstance<Switch>()
         items[position].performClick()
         ShadowLooper.idleMainLooper()
     }
 
     private fun clickButton(dialog: Dialog, label: String) {
-        find(dialog.window!!.decorView, label.uppercase())!!.performClick()
+        find(dialog.window!!.decorView, label)!!.performClick()
         ShadowLooper.idleMainLooper()
     }
 
