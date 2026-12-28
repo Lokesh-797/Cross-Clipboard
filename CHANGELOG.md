@@ -2,6 +2,11 @@
 
 ## 2026-12-28
 
+### Keyboard background: soft dark instead of black
+Phone update only.
+- **Remote keyboard**: the keys stay as in the block below, with that build's slightly wider gap; the screen behind them is now a soft blue-dark
+  (`#171B24`), lighter than black and darker than the keys.
+
 ### Keys exactly as before, on a black background
 Phone update only. Replaces the key designs of the blocks below.
 - **Remote keyboard**: the keycaps are drawn exactly as in the build of commit `e6e74ec` again (light from the top

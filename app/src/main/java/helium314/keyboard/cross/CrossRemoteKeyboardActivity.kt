@@ -44,6 +44,9 @@ import helium314.keyboard.latin.R
 import helium314.keyboard.latin.database.ClipboardDao
 import java.io.File
 
+// behind the keys: lighter than black, darker than the key faces
+private const val BACKDROP = 0xFF171B24.toInt()
+
 /** A PC keyboard: 3D mechanical keycaps, learned-word suggestions, landscape clipboard panel, and FN LOCK icons. */
 class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     private var keyboard: PcKeyboardView? = null
@@ -71,10 +74,10 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     override fun onCreate(savedInstanceState: Bundle?) {
         CrossPrefs.loadLearned(this)
         super.onCreate(savedInstanceState)
-        // pure black behind the keys, so that the key boxes stand apart from it
-        window.decorView.setBackgroundColor(Color.BLACK)
-        window.statusBarColor = Color.BLACK
-        window.navigationBarColor = Color.BLACK
+        // a soft dark behind the keys: neither black nor the grey of the keys, so that the boxes stand apart
+        window.decorView.setBackgroundColor(BACKDROP)
+        window.statusBarColor = BACKDROP
+        window.navigationBarColor = BACKDROP
         if (picking) return pickHeader()
         // suggestions sit in the header, between the connection state and the clipboard icon
         (header.getChildAt(1) as TextView).apply {
@@ -573,7 +576,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         }
 
         override fun onDraw(canvas: Canvas) {
-            val gap = (if (KEY_RIMS) 1.6f else 0.8f) * density
+            val gap = 1.6f * density
             val outerRadius = 9f * density
             val capRadius = 6f * density
             val box = RectF()
@@ -588,9 +591,9 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                     (key.vk == FN && fnLock) || (key.vk == CAPS && capsLock)
                 val on = down && (key.vk == FN || key.vk == CAPS || key.vk in latched)
 
-                // 1. the black well the key sits in (and its thin coloured rim, see KEY_RIMS)
+                // 1. the well the key sits in, the colour of the screen (and its thin coloured rim, see KEY_RIMS)
                 fill.shader = null
-                fill.color = Color.BLACK
+                fill.color = BACKDROP
                 border.color = when {
                     down && key.special -> 0xFFFFF78A.toInt()
                     down -> 0xFF7CD2FF.toInt()
