@@ -2,6 +2,11 @@
 
 ## 2026-12-28
 
+### Keys exactly as before, on a black background
+Phone update only. Replaces the key designs of the blocks below.
+- **Remote keyboard**: the keycaps are drawn exactly as in the build of commit `e6e74ec` again (light from the top
+  right, dark side below), and the screen behind them is now pure black so the key boxes stand apart.
+
 ### Key boxes: the earlier raised look, facing the front
 Phone update only. Replaces the sloped-wall keys of the block below.
 - **Remote keyboard**: back to the shaded keycaps with a light rim, now with the same dark side all around and the same

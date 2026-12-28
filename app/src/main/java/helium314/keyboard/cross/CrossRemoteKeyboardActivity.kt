@@ -71,6 +71,10 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     override fun onCreate(savedInstanceState: Bundle?) {
         CrossPrefs.loadLearned(this)
         super.onCreate(savedInstanceState)
+        // pure black behind the keys, so that the key boxes stand apart from it
+        window.decorView.setBackgroundColor(Color.BLACK)
+        window.statusBarColor = Color.BLACK
+        window.navigationBarColor = Color.BLACK
         if (picking) return pickHeader()
         // suggestions sit in the header, between the connection state and the clipboard icon
         (header.getChildAt(1) as TextView).apply {
@@ -574,6 +578,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             val capRadius = 6f * density
             val box = RectF()
             val cap = RectF()
+            val side = RectF()
             val shiftHeld = CrossRemoteKeys.SHIFT in latched || held.values.any { it.vk == CrossRemoteKeys.SHIFT }
             val upperLetters = capsLock xor shiftHeld
             keys.forEach { key ->
@@ -585,7 +590,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
 
                 // 1. the black well the key sits in (and its thin coloured rim, see KEY_RIMS)
                 fill.shader = null
-                fill.color = 0xFF030406.toInt()
+                fill.color = Color.BLACK
                 border.color = when {
                     down && key.special -> 0xFFFFF78A.toInt()
                     down -> 0xFF7CD2FF.toInt()
@@ -595,19 +600,23 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 canvas.drawRoundRect(box, outerRadius, outerRadius, fill)
                 if (KEY_RIMS) canvas.drawRoundRect(box, outerRadius, outerRadius, border)
 
-                // 2. a raised keycap seen straight from the front: the same dark side shows all around it, and its
-                // rim is equally bright on every edge, so no key leans to any side. A pressed key sits deeper.
-                val skirt = (if (KEY_RIMS) 2.6f else 0.7f) * density
-                cap.set(box.left + skirt, box.top + skirt, box.right - skirt, box.bottom - skirt)
-                fill.color = 0xFF1A1B1F.toInt()
-                canvas.drawRoundRect(cap, outerRadius - density, outerRadius - density, fill)
-                cap.inset((if (down) 3f else 2.2f) * density, (if (down) 3f else 2.2f) * density)
+                // 2. the keycap: its dark side below, the face above; a pressed key sinks onto the side
+                val inset = 3f * density
+                val depth = 3f * density
+                val drop = if (down) depth * 0.75f else 0f
+                side.set(box.left + inset, box.top + inset + drop, box.right - inset, box.bottom - inset * 0.7f)
+                fill.color = 0xFF101113.toInt()
+                canvas.drawRoundRect(side, capRadius, capRadius, fill)
+                cap.set(side.left + 0.8f * density, side.top, side.right - 0.8f * density, side.bottom - depth + drop)
                 capPaint.shader = LinearGradient(cap.left, cap.top, cap.left, cap.bottom,
-                    if (on) 0xFF1F6A9A.toInt() else if (down) 0xFF27292E.toInt() else 0xFF3B3E45.toInt(),
-                    if (on) 0xFF12486B.toInt() else if (down) 0xFF212327.toInt() else 0xFF292B30.toInt(),
+                    if (on) 0xFF1F6A9A.toInt() else if (down) 0xFF25282D.toInt() else 0xFF383B41.toInt(),
+                    if (on) 0xFF12486B.toInt() else if (down) 0xFF1F2125.toInt() else 0xFF26282C.toInt(),
                     Shader.TileMode.CLAMP)
                 canvas.drawRoundRect(cap, capRadius, capRadius, capPaint)
-                edgePaint.color = if (down) 0x38FFFFFF else 0x5CFFFFFF
+
+                // 3. light falls from the top right, the lower left edge is in shadow
+                edgePaint.shader = LinearGradient(cap.right, cap.top, cap.left, cap.bottom,
+                    intArrayOf(0x70FFFFFF, 0x14FFFFFF, 0x66000000), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
                 canvas.drawRoundRect(cap, capRadius, capRadius, edgePaint)
 
                 if (key.vk == MIC || key.vk == SEARCH) {
