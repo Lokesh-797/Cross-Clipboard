@@ -25,6 +25,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 import kotlin.math.roundToInt
 
 /** Dark cyan-bordered popups, menus, and controls matching the Remote Shortcuts visual style. */
@@ -135,7 +136,9 @@ object CrossRemoteDialogs {
         onNegative: ((Dialog) -> Unit)? = null,
         neutralText: String? = null,
         onNeutral: ((Dialog) -> Unit)? = null,
-        centered: Boolean = true
+        centered: Boolean = true,
+        narrow: Boolean = false, // a short list: no wider than its words
+        width: Int = 0 // a set width in pixels, 0 fits the content
     ): Dialog {
         val dlg = Dialog(ctx)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -200,7 +203,7 @@ object CrossRemoteDialogs {
         }
         dlg.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setLayout(fittingWidth(ctx, root, body), WRAP_CONTENT)
+            setLayout(if (width > 0) width else fittingWidth(ctx, root, body, narrow), WRAP_CONTENT)
             if (centered) setGravity(Gravity.CENTER) // some phones put dialogs at the bottom
         }
         dlg.show()
@@ -211,13 +214,13 @@ object CrossRemoteDialogs {
      * As wide as what is in the popup needs, no wider. Popups with a text box or a slider get room to work
      * with; long texts wrap at the widest size.
      */
-    private fun fittingWidth(ctx: Context, root: View, body: View): Int {
+    private fun fittingWidth(ctx: Context, root: View, body: View, narrow: Boolean): Int {
         val any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         root.measure(any, any)
         fun needsRoom(view: View): Boolean = view is EditText || view is SeekBar ||
             (view is ViewGroup && (0 until view.childCount).any { needsRoom(view.getChildAt(it)) })
         val most = minOf((ctx.resources.displayMetrics.widthPixels * 0.82f).toInt(), dp(ctx, 320))
-        val least = minOf(dp(ctx, if (needsRoom(body)) 270 else 200), most)
+        val least = minOf(dp(ctx, if (needsRoom(body)) 270 else if (narrow) 150 else 200), most)
         return root.measuredWidth.coerceIn(least, most)
     }
 
@@ -234,44 +237,77 @@ object CrossRemoteDialogs {
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         val scroll = ScrollView(ctx).apply { addView(list) }
-        dlg = buildDialog(ctx, title = title, body = scroll,
+        dlg = buildDialog(ctx, title = title, body = scroll, narrow = true,
             negativeText = onBack?.let { "Back" },
             onNegative = onBack?.let { back -> { d: Dialog -> d.dismiss(); back() } })
         return dlg
     }
 
-    /** Several things to switch on at once; [ticked] keeps the choice, so it is still there after Back. */
-    fun showMultiChoice(ctx: Context, title: String, labels: List<String>, icons: List<Int> = emptyList(),
+    /**
+     * Several things to choose at once, in two columns: a tap chooses one, another tap lets it go. [columns]
+     * names what stands on the left and on the right; [ticked] keeps the choice, so it is still there after Back.
+     */
+    fun showMultiChoice(ctx: Context, title: String, labels: List<String>, icons: List<Int>, columns: List<List<Int>>,
                         ticked: BooleanArray = BooleanArray(labels.size), onBack: (() -> Unit)? = null,
                         onDone: (BooleanArray) -> Unit): Dialog {
-        val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-        labels.forEachIndexed { idx, label ->
-            if (idx > 0) list.addView(divider(ctx))
-            list.addView(styleSwitch(Switch(ctx)).apply {
-                text = label
-                textSize = 13f
-                setPadding(dp(ctx, 16), dp(ctx, 9), dp(ctx, 12), dp(ctx, 9))
-                switchPadding = dp(ctx, 16)
-                icons.getOrNull(idx)?.let { res ->
-                    val picture = ctx.getDrawable(res)?.mutate()
-                    picture?.setTint(TEXT)
-                    picture?.setBounds(0, 0, dp(ctx, 20), dp(ctx, 20))
-                    setCompoundDrawables(picture, null, null, null)
-                    compoundDrawablePadding = dp(ctx, 12)
-                }
-                isChecked = ticked[idx]
-                setOnCheckedChangeListener { _, checked -> ticked[idx] = checked }
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val grid = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(ctx, 5), dp(ctx, 5), dp(ctx, 5), dp(ctx, 5))
         }
-        val scroll = ScrollView(ctx).apply { addView(list) }
+        columns.forEach { column ->
+            val side = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+            column.forEach { idx -> side.addView(choice(ctx, labels[idx], icons.getOrNull(idx), idx, ticked),
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                    setMargins(dp(ctx, 3), dp(ctx, 3), dp(ctx, 3), dp(ctx, 3))
+                }) }
+            grid.addView(side, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+        val screen = ctx.resources.displayMetrics
         return buildDialog(
-            ctx, title = title, body = scroll,
+            ctx, title = title, body = ScrollView(ctx).apply { addView(grid) },
             positiveText = "Add",
-            onPositive = { d -> d.dismiss(); onDone(ticked) },
+            onPositive = { d ->
+                if (ticked.none { it }) Toast.makeText(ctx, "Please add first", Toast.LENGTH_SHORT).show()
+                else {
+                    d.dismiss()
+                    onDone(ticked)
+                }
+            },
             negativeText = "Back",
-            onNegative = { d -> d.dismiss(); onBack?.invoke() }
+            onNegative = { d -> d.dismiss(); onBack?.invoke() },
+            width = minOf((screen.widthPixels * 0.94f).toInt(), dp(ctx, 400))
         )
     }
+
+    /** One thing that can be chosen; its tag is its number in the list. */
+    private fun choice(ctx: Context, label: String, icon: Int?, idx: Int, ticked: BooleanArray) =
+        TextView(ctx).apply {
+            tag = idx
+            text = label.replace("  (", "\n(")
+            textSize = 12.5f
+            setTextColor(TEXT)
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = dp(ctx, 46)
+            setPadding(dp(ctx, 9), dp(ctx, 6), dp(ctx, 7), dp(ctx, 6))
+            icon?.let { res ->
+                val picture = ctx.getDrawable(res)?.mutate()
+                picture?.setTint(TEXT)
+                picture?.setBounds(0, 0, dp(ctx, 19), dp(ctx, 19))
+                setCompoundDrawables(picture, null, null, null)
+                compoundDrawablePadding = dp(ctx, 8)
+            }
+            fun mark() {
+                isSelected = ticked[idx]
+                background = if (ticked[idx]) cardBg(ctx, 10, 0xFF17426E.toInt(), ACTION, 1.4f)
+                    else cardBg(ctx, 10, Color.TRANSPARENT, POP_LINE, 1f)
+            }
+            mark()
+            isClickable = true
+            setOnClickListener {
+                ticked[idx] = !ticked[idx]
+                mark()
+            }
+        }
 
     /** The small icon menu right under a shortcut's three dots; [items] are name, icon and colour. */
     fun showPopupMenu(ctx: Context, anchor: View, items: List<Triple<String, Int, Int>>, onPick: (Int) -> Unit) {

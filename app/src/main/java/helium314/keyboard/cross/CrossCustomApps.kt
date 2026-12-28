@@ -45,24 +45,31 @@ object CrossCustomApps {
     }
 
     fun pickPcApp(activity: Activity, back: () -> Unit, done: (App) -> Unit): Picker =
-        Picker(activity, "PC software", "Search, or type a name, package name or path",
-            "Getting the PC's app list…", { typed ->
+        Picker(activity, "PC software", "Search, or type a name, package name or path", { typed ->
                 val file = typed.substringAfterLast('\\').substringAfterLast('/')
                 App(file.removeSuffix(".exe").removeSuffix(".lnk").ifEmpty { typed }, "app $typed")
             }, back, done)
 
     fun pickPhoneApp(activity: Activity, back: () -> Unit, done: (App) -> Unit) {
-        val manager = activity.packageManager
-        val apps = manager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-            .map { info ->
-                val name = info.loadLabel(manager).toString()
-                App(name, "phone ${info.activityInfo.packageName}") { info.loadIcon(manager) }
-            }
-            .distinctBy { it.entry }
-            .sortedBy { it.name.lowercase() }
-        Picker(activity, "Android app", "Search, or type a package name", "No apps found", { typed ->
+        var apps = emptyList<App>()
+        // the popup opens at once, the phone's apps are read behind it
+        val picker = Picker(activity, "Android app", "Search, or type a package name", { typed ->
             apps.firstOrNull { it.entry == "phone $typed" } ?: App(typed.substringAfterLast('.'), "phone $typed")
-        }, back, done).show(apps)
+        }, back, done)
+        val manager = activity.packageManager
+        Thread {
+            val found = manager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                .map { info ->
+                    val name = info.loadLabel(manager).toString()
+                    App(name, "phone ${info.activityInfo.packageName}") { info.loadIcon(manager) }
+                }
+                .distinctBy { it.entry }
+                .sortedBy { it.name.lowercase() }
+            activity.runOnUiThread {
+                apps = found
+                picker.show(found)
+            }
+        }.start()
     }
 
     private fun picture(drawable: Drawable): Bitmap = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888).also {
@@ -72,7 +79,7 @@ object CrossCustomApps {
 
     /** A searchable list of apps; what is typed can also be used as it is. */
     class Picker(
-        activity: Activity, title: String, hintText: String, empty: String,
+        activity: Activity, title: String, hintText: String,
         typed: (String) -> App, back: () -> Unit, done: (App) -> Unit
     ) {
         private val density = activity.resources.displayMetrics.density
@@ -84,9 +91,10 @@ object CrossCustomApps {
             setSingleLine()
         })
         private val message = TextView(activity).apply {
-            text = empty
+            text = "Loading apps…"
+            textSize = 14f
+            gravity = android.view.Gravity.CENTER
             setTextColor(CrossRemoteDialogs.DIM)
-            setPadding(0, (8 * density).toInt(), 0, (8 * density).toInt())
         }
         private val adapter = object : ArrayAdapter<App>(activity, android.R.layout.simple_list_item_1, mutableListOf()) {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
@@ -113,8 +121,10 @@ object CrossCustomApps {
                 val side = (16 * density).toInt()
                 setPadding(side, side / 2, side, side / 2)
                 addView(search)
-                addView(message)
-                addView(list, LinearLayout.LayoutParams(MATCH_PARENT, activity.resources.displayMetrics.heightPixels * 45 / 100))
+                val middle = android.widget.FrameLayout(activity)
+                middle.addView(list, android.widget.FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                middle.addView(message, android.widget.FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                addView(middle, LinearLayout.LayoutParams(MATCH_PARENT, activity.resources.displayMetrics.heightPixels * 45 / 100))
             }
             val dialog = CrossRemoteDialogs.buildDialog(
                 activity,

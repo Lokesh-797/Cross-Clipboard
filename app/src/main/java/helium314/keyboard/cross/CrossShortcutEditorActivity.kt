@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package helium314.keyboard.cross
 
+import android.annotation.SuppressLint
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -9,6 +10,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -26,6 +28,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import helium314.keyboard.latin.R
+import kotlin.math.roundToInt
 
 /** Builds a shortcut: add controls, drag them into place, try them, then save. */
 class CrossShortcutEditorActivity : CrossRemoteScreen() {
@@ -34,6 +37,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     private lateinit var preview: TextView
     private var iconPicked: ((String) -> Unit)? = null
     private var keyPicked: ((String) -> Unit)? = null
+    private var keyBack: (() -> Unit)? = null
     private var pcPicker: CrossCustomApps.Picker? = null
     private val ticks = HashMap<String, BooleanArray>() // the ready-made buttons ticked but not yet added
     override val volumeBoard get() = if (::board.isInitialized) board else null
@@ -43,7 +47,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         shortcut = CrossShortcutStore.load(this).firstOrNull { it.id == id } ?: CrossShortcut()
         board = CrossShortcutBoard(this) { link.command(it) }
         board.editing = true
-        board.onLongPress = ::controlMenu
+        board.onTap = ::controlMenu
         board.show(shortcut.controls)
         val placeholder = TextView(this).apply {
             text = "Touchpad"
@@ -235,7 +239,14 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     /** Adds ready made buttons; several can be ticked at once. */
     private fun addPresets(group: Pair<String, List<CrossShortcutPresets.Preset>>) {
         val (title, presets) = group
-        CrossRemoteDialogs.showMultiChoice(this, title, presets.map { it.label }, presets.map { it.icon },
+        // media keys stand on the left and browser keys on the right; the other lists run row by row
+        val columns = if (title.startsWith("Media")) {
+            val (browser, media) = presets.indices.partition {
+                presets[it].name.startsWith("Browser") || presets[it].name in listOf("Mail", "My computer")
+            }
+            listOf(media, browser)
+        } else presets.indices.partition { it % 2 == 0 }.toList()
+        CrossRemoteDialogs.showMultiChoice(this, title, presets.map { it.label }, presets.map { it.icon }, columns,
             ticks.getOrPut(title) { BooleanArray(presets.size) }, { addControl() }) { ticked ->
             ticks.remove(title)
             var missed = 0
@@ -258,7 +269,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     /** Moves a new control to a place where it covers no other; false when there is none. */
     private fun freeSpot(control: CrossControl): Boolean {
         val (oldX, oldY) = control.x to control.y
-        for (y in 0..100 - control.h) for (x in 0..100 - control.w) {
+        for (y in 0..CrossPadSplit.BOTTOM - control.h) for (x in 0..100 - control.w) {
             control.x = x
             control.y = y
             if (!overlaps(control)) return true
@@ -286,9 +297,9 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
                 }
                 3 -> copiedSize?.let { (w, h) ->
                     control.w = w
-                    control.h = h
+                    control.h = h.coerceAtMost(CrossPadSplit.BOTTOM)
                     control.x = control.x.coerceAtMost(100 - w)
-                    control.y = control.y.coerceAtMost(100 - h)
+                    control.y = control.y.coerceAtMost(CrossPadSplit.BOTTOM - control.h)
                 } ?: toast("Copy a size first")
                 4 -> changeIcon(control)
             }
@@ -390,6 +401,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
             }
             fun showStrokes() {
                 strokes.removeAllViews()
+                val rows = mutableListOf<View>()
                 control.keys.forEachIndexed { i, key ->
                     val wait = CrossControl.waitOf(key)
                     val row = LinearLayout(this).apply {
@@ -404,6 +416,18 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
                         key.startsWith("phone ") -> "Open on phone: ${key.substring(6)}"
                         else -> key
                     }
+                    rows.add(row)
+                    row.addView(TextView(this).apply {
+                        text = "≡"
+                        textSize = 20f
+                        setTextColor(CrossRemoteDialogs.DIM)
+                        setPadding(0, 0, dp(10), 0)
+                        contentDescription = "Drag to move"
+                        dragToReorder(this, i, rows) { to ->
+                            control.keys.add(to, control.keys.removeAt(i))
+                            showStrokes()
+                        }
+                    })
                     row.addView(TextView(this).apply {
                         text = labelText
                         textSize = 15.5f
@@ -455,11 +479,11 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
             box.addView(area)
         }
 
-        fun slider(label: String, min: Int, value: Int): () -> Int {
+        fun slider(label: String, min: Int, value: Int, most: Int = 100): () -> Int {
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
             val shown = TextView(this).apply { setTextColor(Color.WHITE); gravity = Gravity.END; textSize = 14f }
             val bar = CrossRemoteDialogs.styleSlider(SeekBar(this).apply {
-                max = 100 - min
+                max = most - min
                 progress = value - min
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) { shown.text = "${p + min}" }
@@ -475,7 +499,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
             return { bar.progress + min }
         }
         val w = slider("Width", 5, control.w)
-        val h = slider("Height", 4, control.h)
+        val h = slider("Height", 4, control.h, CrossPadSplit.BOTTOM)
 
         if (control.type == "button") {
             confirm = CrossRemoteDialogs.styleSwitch(Switch(this).apply {
@@ -505,7 +529,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
                 control.w = w()
                 control.h = h()
                 control.x = control.x.coerceAtMost(100 - control.w)
-                control.y = control.y.coerceAtMost(100 - control.h)
+                control.y = control.y.coerceAtMost(CrossPadSplit.BOTTOM - control.h)
                 control.confirm = confirm?.isChecked == true
                 // a wait only makes sense between two keystrokes
                 while (control.keys.firstOrNull()?.let { CrossControl.waitOf(it) } != null) control.keys.removeAt(0)
@@ -518,6 +542,46 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         )
     }
 
+    /**
+     * Makes [handle] drag row [from] of [rows] up or down. The others make room while it moves; [moved] gets
+     * the new place when it is let go somewhere else.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun dragToReorder(handle: View, from: Int, rows: List<View>, moved: (Int) -> Unit) {
+        var downY = 0f
+        var to = from
+        handle.setOnTouchListener { _, event ->
+            val row = rows[from]
+            val pitch = row.height + dp(1) // the line under each row
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    handle.parent.requestDisallowInterceptTouchEvent(true) // the popup must not scroll meanwhile
+                    downY = event.rawY
+                    to = from
+                    row.alpha = 0.7f
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = event.rawY - downY
+                    row.translationY = dy
+                    to = (from + (dy / maxOf(1, pitch)).roundToInt()).coerceIn(0, rows.lastIndex)
+                    rows.forEachIndexed { i, other ->
+                        if (i != from) other.translationY = when (i) {
+                            in (from + 1)..to -> -pitch.toFloat()
+                            in to until from -> pitch.toFloat()
+                            else -> 0f
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    rows.forEach { it.translationY = 0f }
+                    row.alpha = 1f
+                    if (event.actionMasked == MotionEvent.ACTION_UP && to != from) moved(to)
+                }
+            }
+            true
+        }
+    }
+
     private fun addStroke(keys: MutableList<String>, changed: () -> Unit) {
         CrossRemoteDialogs.showMenu(
             this,
@@ -527,7 +591,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         ) { i ->
             val again = { addStroke(keys, changed) }
             when (i) {
-                0 -> pickKey { keys.add(it); changed() }
+                0 -> pickKey(again) { keys.add(it); changed() }
                 1 -> addWait(keys, changed)
                 3 -> pickApp(again) { keys.add(it.entry); changed() }
                 2 -> {
@@ -565,13 +629,14 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     private fun askWait(back: () -> Unit, done: (Long) -> Unit) {
         val input = CrossRemoteDialogs.styleInput(this, EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "milliseconds (1000 = 1 second)"
+            gravity = Gravity.CENTER
             setText("500")
         })
         val wrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(14), dp(20), dp(14))
-            addView(input)
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            addView(input, LinearLayout.LayoutParams(dp(90), WRAP_CONTENT))
+            addView(TextView(context).apply { text = "ms"; setTextColor(CrossRemoteDialogs.DIM) })
         }
         CrossRemoteDialogs.buildDialog(
             this,
@@ -583,13 +648,15 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
                 d.dismiss()
             },
             negativeText = "Back",
-            onNegative = { d -> d.dismiss(); back() }
+            onNegative = { d -> d.dismiss(); back() },
+            width = dp(200)
         )
     }
 
     /** The remote keyboard itself, sideways, as a picker: Ctrl/Shift/Alt/Win switch on, the next key completes it. */
-    private fun pickKey(done: (String) -> Unit) {
+    private fun pickKey(back: () -> Unit, done: (String) -> Unit) {
         keyPicked = done
+        keyBack = back
         @Suppress("DEPRECATION")
         startActivityForResult(Intent(this, CrossRemoteKeyboardActivity::class.java)
             .putExtra(CrossRemoteKeyboardActivity.EXTRA_PICK, true), PICK_KEY)
@@ -600,6 +667,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         if (requestCode == PICK_KEY) {
             val key = data?.getStringExtra(CrossRemoteKeyboardActivity.EXTRA_KEY)
             if (resultCode == RESULT_OK && key != null) keyPicked?.invoke(key)
+            else keyBack?.invoke() // left the keyboard without a key: back to "Add keystroke"
             return
         }
         val uri = data?.data

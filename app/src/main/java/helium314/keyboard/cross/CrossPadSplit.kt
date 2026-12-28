@@ -14,7 +14,7 @@ import android.view.ViewGroup
 /**
  * Controls above, touchpad below. The controls always live on a canvas of the same height, so resizing the
  * touchpad never resizes them. The touchpad starts just below the lowest control; long press the line and
- * drag down to make it smaller.
+ * drag down to make it smaller, though never below [MIN]; controls stay above [BOTTOM].
  */
 @SuppressLint("ViewConstructor")
 class CrossPadSplit(context: Context, private val board: CrossShortcutBoard, private val bottomView: View, percent: Int,
@@ -36,13 +36,13 @@ class CrossPadSplit(context: Context, private val board: CrossShortcutBoard, pri
     /** The most the touchpad can take without covering a control. */
     private fun freeHeight(total: Int) = usable(total) - (canvasHeight * board.used() + 99) / 100
 
-    private fun smallest(total: Int) = usable(total) - canvasHeight
+    private fun smallest(total: Int) = usable(total) * MIN / 100
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
         val h = MeasureSpec.getSize(heightMeasureSpec)
         setMeasuredDimension(w, h)
-        canvasHeight = usable(h) * (100 - MIN) / 100
+        canvasHeight = usable(h) * CANVAS / 100
         padHeight = minOf(freeHeight(h), usable(h) * limit / 100).coerceAtLeast(smallest(h))
         val width = MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY)
         board.measure(width, MeasureSpec.makeMeasureSpec(canvasHeight, MeasureSpec.EXACTLY))
@@ -116,7 +116,9 @@ class CrossPadSplit(context: Context, private val board: CrossShortcutBoard, pri
     }
 
     companion object {
-        const val MIN = 10
+        const val MIN = 36 // the smallest touchpad, percent of the screen below the header
         const val AUTO = 100
+        const val CANVAS = 90 // the height that the percentages of the controls are measured on
+        const val BOTTOM = (100 - MIN) * 100 / CANVAS // the lowest a control may reach, percent of that canvas
     }
 }

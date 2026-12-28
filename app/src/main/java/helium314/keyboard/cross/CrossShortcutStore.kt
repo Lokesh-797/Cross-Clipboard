@@ -100,9 +100,15 @@ object CrossShortcutStore {
                 if (!o.has("padLimit")) {
                     val above = 100 - o.optInt("pad", 30).coerceIn(10, 75)
                     controls.forEach {
-                        it.y = it.y * above / (100 - CrossPadSplit.MIN)
-                        it.h = maxOf(4, it.h * above / (100 - CrossPadSplit.MIN))
+                        it.y = it.y * above / CrossPadSplit.CANVAS
+                        it.h = maxOf(4, it.h * above / CrossPadSplit.CANVAS)
                     }
+                }
+                // nothing may reach under the touchpad: a shortcut that does is squeezed as a whole
+                val low = controls.maxOfOrNull { it.y + it.h } ?: 0
+                if (low > CrossPadSplit.BOTTOM) controls.forEach {
+                    it.h = maxOf(4, it.h * CrossPadSplit.BOTTOM / low)
+                    it.y = minOf(it.y * CrossPadSplit.BOTTOM / low, CrossPadSplit.BOTTOM - it.h)
                 }
             }
         }.toMutableList()

@@ -12,7 +12,6 @@ import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -25,7 +24,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
- * The controls of one shortcut. While [editing] they can be dragged and long pressed; otherwise they send
+ * The controls of one shortcut. While [editing] they can be dragged and tapped; otherwise they send
  * their keys through [send].
  */
 @SuppressLint("ViewConstructor")
@@ -36,7 +35,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             field = value
             for (i in 0 until childCount) getChildAt(i).invalidate()
         }
-    var onLongPress: (CrossControl) -> Unit = {}
+    var onTap: (CrossControl) -> Unit = {}
     var onMoved: () -> Unit = {}
     private val controls = mutableListOf<CrossControl>()
 
@@ -102,12 +101,6 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
         private var startX = 0
         private var startY = 0
         private var dragging = false
-        private var held = false
-        private val longPress = Runnable {
-            held = true
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            onLongPress(control)
-        }
 
         init {
             addView(inner, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -116,7 +109,6 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
         fun refresh() = inner.invalidate()
 
         fun release() {
-            removeCallbacks(longPress)
             (inner as? ControlView)?.release()
             (inner as? CrossTouchpadView)?.release()
         }
@@ -140,24 +132,19 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                     startX = control.x
                     startY = control.y
                     dragging = false
-                    held = false
-                    postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.rawX - downX
                     val dy = event.rawY - downY
-                    if (!held && (dragging || hypot(dx, dy) > slop)) {
+                    if (dragging || hypot(dx, dy) > slop) {
                         dragging = true
-                        removeCallbacks(longPress)
                         control.x = (startX + dx * 100 / board.width).toInt().coerceIn(0, 100 - control.w)
-                        control.y = (startY + dy * 100 / board.height).toInt().coerceIn(0, 100 - control.h)
+                        control.y = (startY + dy * 100 / board.height).toInt().coerceIn(0, maxOf(0, CrossPadSplit.BOTTOM - control.h))
                         board.requestLayout()
                     }
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    removeCallbacks(longPress)
-                    if (dragging) onMoved()
-                }
+                MotionEvent.ACTION_UP -> if (dragging) onMoved() else onTap(control)
+                MotionEvent.ACTION_CANCEL -> if (dragging) onMoved()
             }
             return true
         }

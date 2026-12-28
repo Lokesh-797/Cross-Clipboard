@@ -11,7 +11,6 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import androidx.test.core.app.ApplicationProvider
 import helium314.keyboard.cross.CrossCustomApps
@@ -69,9 +68,7 @@ class CrossShortcutTest {
     }
 
     private fun check(dialog: Dialog, position: Int) {
-        val list = findScroll(dialog.window!!.decorView)!!.getChildAt(0) as LinearLayout
-        val items = (0 until list.childCount).map { list.getChildAt(it) }.filterIsInstance<Switch>()
-        items[position].performClick()
+        findScroll(dialog.window!!.decorView)!!.findViewWithTag<View>(position).performClick()
         ShadowLooper.idleMainLooper()
     }
 
@@ -114,6 +111,15 @@ class CrossShortcutTest {
         popup("add-controls")
         tap(ShadowDialog.getLatestDialog(), 0)
         popup("edit-button")
+        ShadowDialog.getLatestDialog().dismiss()
+        CrossShortcutPresets.GROUPS.indices.forEach {
+            find(root, "Add")!!.performClick()
+            ShadowLooper.idleMainLooper()
+            tap(ShadowDialog.getLatestDialog(), 5 + it)
+            check(ShadowDialog.getLatestDialog(), 0)
+            popup("ready-made-$it")
+            ShadowDialog.getLatestDialog().dismiss()
+        }
     }
 
     @Test
@@ -219,6 +225,8 @@ class CrossShortcutTest {
             ShadowLooper.idleMainLooper()
             tap(ShadowDialog.getLatestDialog(), 5 + index)
             val choose = ShadowDialog.getLatestDialog()
+            clickButton(choose, "Add")
+            assertTrue(choose.isShowing, "nothing chosen yet, so the popup stays")
             presets.indices.forEach { check(choose, it) }
             clickButton(choose, "Add")
             draw(root)

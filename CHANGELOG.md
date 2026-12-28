@@ -2,6 +2,17 @@
 
 ## 2026-12-28
 
+### Shortcuts: choosing by tap, two columns, drag to reorder, one tap to edit
+Phone update only.
+- Ready-made buttons are chosen by tapping them (tap again to let go) instead of switches, in two columns; media keys
+  are on the left and browser keys on the right. **Add** with nothing chosen says "Please add first".
+- Leaving the keyboard of **+ Add keystroke** without a key returns to the "Add keystroke" popup.
+- Keystrokes can be dragged by **≡** into another order.
+- **Custom app** opens its popup at once and shows "Loading apps…" in the middle until the list is there.
+- A single tap on an added control opens its options (no long press). That popup and the wait time popup are smaller.
+- The touchpad is never smaller than about a third of the screen. Controls stay above it; a saved shortcut that
+  reached lower is squeezed to fit when it is opened.
+
 ### Keys that sink, no status bar blinking, popups in the middle with Back
 Phone update only.
 - **Remote keyboard**: the search and mic keys sink when pressed, like the others.
