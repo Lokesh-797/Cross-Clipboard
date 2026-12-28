@@ -2,6 +2,11 @@
 
 ## 2026-12-28
 
+### Raised keys again, facing the front
+Phone update only.
+- **Remote keyboard**: the flat keys of the last build are raised again, as four sloped walls of the same width around
+  the face, so they stand out without leaning to any side. A pressed key sinks.
+
 ### Flat front-facing keys, icon menu at the dots, centred questions, full keyboard to pick a keystroke
 Phone update only.
 - **Remote keyboard**: keys are flat and seen from the front (same edge on all sides, no thick bottom, no top light);

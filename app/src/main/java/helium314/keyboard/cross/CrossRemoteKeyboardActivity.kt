@@ -9,6 +9,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Handler
@@ -565,6 +566,21 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             strokeWidth = 1.3f * density
         }
 
+        private val face = RectF()
+        private val outline = Path()
+
+        private fun facet(canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, x3: Float, y3: Float,
+                          x4: Float, y4: Float, color: Int) {
+            outline.rewind()
+            outline.moveTo(x1, y1)
+            outline.lineTo(x2, y2)
+            outline.lineTo(x3, y3)
+            outline.lineTo(x4, y4)
+            outline.close()
+            fill.color = color
+            canvas.drawPath(outline, fill)
+        }
+
         override fun onDraw(canvas: Canvas) {
             val gap = (if (KEY_RIMS) 1.6f else 0.8f) * density
             val outerRadius = 9f * density
@@ -592,13 +608,32 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 canvas.drawRoundRect(box, outerRadius, outerRadius, fill)
                 if (KEY_RIMS) canvas.drawRoundRect(box, outerRadius, outerRadius, border)
 
-                // 2. the keycap, seen straight from the front: the same edge on all four sides
+                // 2. a raised keycap seen straight from the front: four sloped walls of one width around the face,
+                // the two side walls alike so that no key leans to either side
                 val inset = (if (KEY_RIMS) 3.2f else 2f) * density
                 cap.set(box.left + inset, box.top + inset, box.right - inset, box.bottom - inset)
-                fill.color = if (on) 0xFF1B5C86.toInt() else if (down) 0xFF45494F.toInt() else 0xFF2E3035.toInt()
-                canvas.drawRoundRect(cap, capRadius, capRadius, fill)
-                edgePaint.color = 0x2EFFFFFF
-                canvas.drawRoundRect(cap, capRadius, capRadius, edgePaint)
+                val wall = (if (down) 2.2f else 4.2f) * density // a pressed key stands less high
+                face.set(cap.left + wall, cap.top + wall, cap.right - wall, cap.bottom - wall)
+                outline.rewind()
+                outline.addRoundRect(cap, capRadius, capRadius, Path.Direction.CW)
+                canvas.save()
+                canvas.clipPath(outline)
+                facet(canvas, cap.left, cap.top, cap.right, cap.top, face.right, face.top, face.left, face.top,
+                    if (on) 0xFF3C8DBE.toInt() else 0xFF5A5E66.toInt())
+                for (side in 0..1) {
+                    val outer = if (side == 0) cap.left else cap.right
+                    val inner = if (side == 0) face.left else face.right
+                    facet(canvas, outer, cap.top, inner, face.top, inner, face.bottom, outer, cap.bottom,
+                        if (on) 0xFF14486A.toInt() else 0xFF2A2C31.toInt())
+                }
+                facet(canvas, face.left, face.bottom, face.right, face.bottom, cap.right, cap.bottom, cap.left, cap.bottom,
+                    if (on) 0xFF0B2A40.toInt() else 0xFF141518.toInt())
+                canvas.restore()
+                fill.color = if (on) 0xFF1D628E.toInt() else if (down) 0xFF2A2D32.toInt() else 0xFF363940.toInt()
+                canvas.drawRoundRect(face, capRadius * 0.7f, capRadius * 0.7f, fill)
+                edgePaint.color = 0x24FFFFFF
+                canvas.drawRoundRect(face, capRadius * 0.7f, capRadius * 0.7f, edgePaint)
+                cap.set(face) // legends and symbols are measured against the face
 
                 if (key.vk == MIC || key.vk == SEARCH) {
                     raised(canvas, iconPaint) { drawToolIcon(canvas, cap, key.vk) }
