@@ -2,6 +2,15 @@
 
 ## 2026-12-28
 
+### Flat front-facing keys, icon menu at the dots, centred questions, full keyboard to pick a keystroke
+Phone update only.
+- **Remote keyboard**: keys are flat and seen from the front (same edge on all sides, no thick bottom, no top light);
+  a pressed key changes colour. 1 dp more space between keys. The earlier shape is in commit `1354278`.
+- **Shortcut ⋮ menu**: a small column with the edit and delete icons right under the dots.
+- **Close / delete questions** open in the middle of the screen; "Changes are lost." is gone.
+- **+ Add keystroke → Keyboard** opens the Remote Keyboard itself in landscape, with the same keys (Insert where the
+  microphone is).
+
 ### Straight keys with smaller gaps, popups only as wide as needed, icons in the ready-made lists
 Phone update only.
 - **Remote keyboard**: light and legend shadows now fall straight down, so keys no longer look tilted; the gap between

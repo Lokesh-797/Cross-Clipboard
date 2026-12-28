@@ -31,6 +31,9 @@ abstract class CrossRemoteScreen : Activity() {
     /** A remote keyboard whose Caps Lock and Fn Lock states should stay synced with the PC. */
     protected open val keyboardView: CrossRemoteKeyboardActivity.PcKeyboardView? get() = null
 
+    /** False for a screen that is used without the PC. */
+    protected open val connects: Boolean get() = true
+
     /** The PC has accepted the session. */
     protected open fun onConnected() {}
 
@@ -90,7 +93,7 @@ abstract class CrossRemoteScreen : Activity() {
 
     override fun onResume() {
         super.onResume()
-        link.start()
+        if (connects) link.start()
     }
 
     override fun onPause() {

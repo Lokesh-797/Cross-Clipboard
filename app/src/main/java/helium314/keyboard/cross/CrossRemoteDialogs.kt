@@ -16,6 +16,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.Window
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.RadioButton
@@ -133,7 +134,7 @@ object CrossRemoteDialogs {
         onNegative: ((Dialog) -> Unit)? = null,
         neutralText: String? = null,
         onNeutral: ((Dialog) -> Unit)? = null,
-        fullWidth: Boolean = false
+        centered: Boolean = false
     ): Dialog {
         val dlg = Dialog(ctx)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -190,7 +191,8 @@ object CrossRemoteDialogs {
         dlg.setContentView(root)
         dlg.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            setLayout(if (fullWidth) (screen.widthPixels * 0.96f).toInt() else fittingWidth(ctx, root, body), WRAP_CONTENT)
+            setLayout(fittingWidth(ctx, root, body), WRAP_CONTENT)
+            if (centered) setGravity(Gravity.CENTER) // some phones put dialogs at the bottom
         }
         dlg.show()
         return dlg
@@ -257,27 +259,37 @@ object CrossRemoteDialogs {
         )
     }
 
-    /** The small menu under a shortcut's three dots. */
-    fun showPopupMenu(ctx: Context, anchor: View, items: List<String>, onPick: (Int) -> Unit) {
+    /** The small icon menu right under a shortcut's three dots; [items] are name, icon and colour. */
+    fun showPopupMenu(ctx: Context, anchor: View, items: List<Triple<String, Int, Int>>, onPick: (Int) -> Unit) {
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = popupBg(ctx)
-            setPadding(0, dp(ctx, 4), 0, dp(ctx, 4))
+            setPadding(0, dp(ctx, 2), 0, dp(ctx, 2))
         }
-        val width = dp(ctx, 140)
-        // a fixed width: rows that fill their parent would stretch a wrapping popup across the screen
+        val width = dp(ctx, 40)
         val popup = PopupWindow(box, width, WRAP_CONTENT, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             elevation = dp(ctx, 8).toFloat()
         }
-        items.forEachIndexed { idx, label ->
-            if (idx > 0) box.addView(divider(ctx))
-            box.addView(row(ctx, label, if (label == "Delete") DANGER else ACTION) {
-                popup.dismiss()
-                onPick(idx)
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        items.forEachIndexed { idx, (name, icon, color) ->
+            if (idx > 0) box.addView(View(ctx).apply { setBackgroundColor(POP_LINE) },
+                LinearLayout.LayoutParams(MATCH_PARENT, 1).apply { leftMargin = dp(ctx, 7); rightMargin = dp(ctx, 7) })
+            box.addView(ImageView(ctx).apply {
+                setImageResource(icon)
+                setColorFilter(color)
+                contentDescription = name
+                setPadding(dp(ctx, 11), dp(ctx, 10), dp(ctx, 11), dp(ctx, 10))
+                background = rowBg(ctx)
+                isClickable = true
+                setOnClickListener {
+                    popup.dismiss()
+                    onPick(idx)
+                }
+            }, LinearLayout.LayoutParams(MATCH_PARENT, dp(ctx, 38)))
         }
-        popup.showAsDropDown(anchor, anchor.width - width, 0) // right edges in line
+        // the dots sit in the middle of their padded touch area: hang the menu just below them
+        val dotsMiddle = anchor.paddingLeft + (anchor.width - anchor.paddingLeft - anchor.paddingRight) / 2
+        popup.showAsDropDown(anchor, dotsMiddle - width / 2, -anchor.paddingBottom)
     }
 }

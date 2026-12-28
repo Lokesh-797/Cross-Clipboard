@@ -83,7 +83,9 @@ class CrossRemoteActivity : CrossScreen() {
         addView(label("⋮", 20f, Color.WHITE).apply {
             setPadding(dp(10), dp(2), dp(8), dp(8))
             setOnClickListener { anchor ->
-                CrossRemoteDialogs.showPopupMenu(context, anchor, listOf("Edit", "Delete")) { idx ->
+                CrossRemoteDialogs.showPopupMenu(context, anchor, listOf(
+                    Triple("Edit", R.drawable.ic_cross_edit, CrossRemoteDialogs.ACTION),
+                    Triple("Delete", R.drawable.ic_cross_trash, CrossRemoteDialogs.DANGER))) { idx ->
                     if (idx == 0) openEditor(shortcut.id) else confirmDelete(shortcut)
                 }
             }
@@ -98,6 +100,7 @@ class CrossRemoteActivity : CrossScreen() {
         CrossRemoteDialogs.buildDialog(
             this,
             body = msg,
+            centered = true,
             positiveText = "Delete",
             onPositive = { d ->
                 d.dismiss()

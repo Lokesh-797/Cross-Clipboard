@@ -28,8 +28,6 @@ import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.GridView
 import java.util.concurrent.Executors
-import android.graphics.LinearGradient
-import android.graphics.Shader
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
@@ -59,14 +57,19 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     private var clipFilter = "all" // "all", "text", "image"
     private var prevWord = ""
     private var currentWord = ""
-    override val toolName get() = "Keyboard"
+    /** Opened by the shortcut editor to choose a keystroke: nothing is sent, the choice is the result. */
+    private val picking get() = intent.getBooleanExtra(EXTRA_PICK, false)
+
+    override val toolName get() = if (picking) null else "Keyboard"
     override val keyboardView get() = keyboard
+    override val connects get() = !picking
 
     private var spoken: String? = null // waits until the link is back after the speech window
 
     override fun onCreate(savedInstanceState: Bundle?) {
         CrossPrefs.loadLearned(this)
         super.onCreate(savedInstanceState)
+        if (picking) return pickHeader()
         // suggestions sit in the header, between the connection state and the clipboard icon
         (header.getChildAt(1) as TextView).apply {
             layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)
@@ -94,7 +97,24 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         loadClips() // read ahead, so the panel opens with its content
     }
 
+    private fun pickHeader() {
+        (header.getChildAt(1) as TextView).apply {
+            text = "Tap a key (Ctrl/Shift/Alt/Win first)"
+            textSize = 14f
+        }
+        header.addView(CrossRemoteDialogs.cyanButton(this, "Only modifiers") {
+            val combo = keyboard?.modifierNames().orEmpty().joinToString("+")
+            if (combo.isEmpty()) Toast.makeText(this, "No key chosen", Toast.LENGTH_SHORT).show() else picked(combo)
+        })
+    }
+
+    private fun picked(combo: String) {
+        setResult(Activity.RESULT_OK, Intent().putExtra(EXTRA_KEY, combo))
+        finish()
+    }
+
     override fun body(): View {
+        if (picking) return PcKeyboardView(this, {}, ::picked).also { keyboard = it }
         val root = FrameLayout(this)
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -423,8 +443,10 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         super.onPause()
     }
 
-    private companion object {
-        const val SPEECH = 41
+    companion object {
+        const val EXTRA_PICK = "pick"
+        const val EXTRA_KEY = "key"
+        private const val SPEECH = 41
     }
 
     private class Key(val label: String, val vk: Int, val width: Float = 1f, val special: Boolean = false) {
@@ -523,7 +545,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         }
 
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-            rows = if (pick == null && w > h) wideRows else tallRows
+            rows = if (w > h) wideRows else tallRows
             keys = rows.flatMap { it.keys }
             val unit = h / rows.sumOf { it.height.toDouble() }.toFloat()
             var top = 0f
@@ -538,7 +560,6 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             }
         }
 
-        private val capPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 1.3f * density
@@ -550,7 +571,6 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             val capRadius = 6f * density
             val box = RectF()
             val cap = RectF()
-            val side = RectF()
             val shiftHeld = CrossRemoteKeys.SHIFT in latched || held.values.any { it.vk == CrossRemoteKeys.SHIFT }
             val upperLetters = capsLock xor shiftHeld
             keys.forEach { key ->
@@ -572,23 +592,12 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 canvas.drawRoundRect(box, outerRadius, outerRadius, fill)
                 if (KEY_RIMS) canvas.drawRoundRect(box, outerRadius, outerRadius, border)
 
-                // 2. the keycap: its dark side below, the face above; a pressed key sinks onto the side
-                val inset = (if (KEY_RIMS) 3f else 0.7f) * density
-                val depth = 3f * density
-                val drop = if (down) depth * 0.75f else 0f
-                side.set(box.left + inset, box.top + inset + drop, box.right - inset, box.bottom - inset * 0.7f)
-                fill.color = 0xFF101113.toInt()
-                canvas.drawRoundRect(side, capRadius, capRadius, fill)
-                cap.set(side.left + 0.8f * density, side.top, side.right - 0.8f * density, side.bottom - depth + drop)
-                capPaint.shader = LinearGradient(cap.left, cap.top, cap.left, cap.bottom,
-                    if (on) 0xFF1F6A9A.toInt() else if (down) 0xFF25282D.toInt() else 0xFF383B41.toInt(),
-                    if (on) 0xFF12486B.toInt() else if (down) 0xFF1F2125.toInt() else 0xFF26282C.toInt(),
-                    Shader.TileMode.CLAMP)
-                canvas.drawRoundRect(cap, capRadius, capRadius, capPaint)
-
-                // 3. light falls from straight above, so both sides of a key look alike
-                edgePaint.shader = LinearGradient(cap.left, cap.top, cap.left, cap.bottom,
-                    intArrayOf(0x70FFFFFF, 0x14FFFFFF, 0x66000000), floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
+                // 2. the keycap, seen straight from the front: the same edge on all four sides
+                val inset = (if (KEY_RIMS) 3.2f else 2f) * density
+                cap.set(box.left + inset, box.top + inset, box.right - inset, box.bottom - inset)
+                fill.color = if (on) 0xFF1B5C86.toInt() else if (down) 0xFF45494F.toInt() else 0xFF2E3035.toInt()
+                canvas.drawRoundRect(cap, capRadius, capRadius, fill)
+                edgePaint.color = 0x2EFFFFFF
                 canvas.drawRoundRect(cap, capRadius, capRadius, edgePaint)
 
                 if (key.vk == MIC || key.vk == SEARCH) {

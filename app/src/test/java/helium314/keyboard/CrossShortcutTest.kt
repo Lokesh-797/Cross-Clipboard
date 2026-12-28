@@ -2,6 +2,7 @@
 package helium314.keyboard
 
 import android.app.Dialog
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.MotionEvent
@@ -12,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import androidx.test.core.app.ApplicationProvider
 import helium314.keyboard.cross.CrossCustomApps
 import helium314.keyboard.cross.CrossRemoteKeyboardActivity
 import helium314.keyboard.cross.CrossRemoteKeys
@@ -20,6 +22,7 @@ import helium314.keyboard.cross.CrossShortcutPresets
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
@@ -134,6 +137,29 @@ class CrossShortcutTest {
         assertEquals(presses, sent.count { it == "ku 8" })
         ShadowLooper.idleMainLooper(1, TimeUnit.SECONDS)
         assertEquals(presses, sent.count { it == "kd 8" }, "stops when lifted")
+    }
+
+    /** "+ Add keystroke" opens the remote keyboard sideways; a tapped key comes back as the result. */
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun keyboardPicksAKeystroke() {
+        val intent = Intent(ApplicationProvider.getApplicationContext(), CrossRemoteKeyboardActivity::class.java)
+            .putExtra(CrossRemoteKeyboardActivity.EXTRA_PICK, true)
+        val activity = Robolectric.buildActivity(CrossRemoteKeyboardActivity::class.java, intent).setup().get()
+        picture(activity.window.decorView, "key-picker", 1600, 720)
+        fun keyboard(view: View): CrossRemoteKeyboardActivity.PcKeyboardView? = when (view) {
+            is CrossRemoteKeyboardActivity.PcKeyboardView -> view
+            is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { keyboard(view.getChildAt(it)) }
+            else -> null
+        }
+        val keys = keyboard(activity.window.decorView)!!
+        for (action in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event = MotionEvent.obtain(0, 0, action, keys.width * 0.155f, keys.height * 0.565f, 0)
+            keys.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        assertEquals("A", shadowOf(activity).resultIntent.getStringExtra(CrossRemoteKeyboardActivity.EXTRA_KEY))
+        assertTrue(activity.isFinishing)
     }
 
     @Test

@@ -33,6 +33,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     private lateinit var board: CrossShortcutBoard
     private lateinit var preview: TextView
     private var iconPicked: ((String) -> Unit)? = null
+    private var keyPicked: ((String) -> Unit)? = null
     private var pcPicker: CrossCustomApps.Picker? = null
     override val volumeBoard get() = if (::board.isInitialized) board else null
 
@@ -88,7 +89,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
 
     private fun close() {
         val msg = TextView(this).apply {
-            text = "Close without saving? Changes are lost."
+            text = "Close without saving?"
             textSize = 15.5f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
@@ -99,7 +100,8 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
             body = msg,
             positiveText = "Close",
             onPositive = { d -> d.dismiss(); finish() },
-            negativeText = "Keep editing"
+            negativeText = "Keep editing",
+            centered = true
         )
     }
 
@@ -566,37 +568,21 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         )
     }
 
-    /** The remote keyboard as a picker: Ctrl/Shift/Alt/Win switch on, the next key completes the keystroke. */
+    /** The remote keyboard itself, sideways, as a picker: Ctrl/Shift/Alt/Win switch on, the next key completes it. */
     private fun pickKey(done: (String) -> Unit) {
-        var dialog: android.app.Dialog? = null
-        val keyboard = CrossRemoteKeyboardActivity.PcKeyboardView(this, {}) {
-            dialog?.dismiss()
-            done(it)
-        }
-        val box = LinearLayout(this).apply {
-            setBackgroundColor(BACKGROUND)
-            setPadding(dp(4), dp(6), dp(4), dp(6))
-            addView(keyboard, LinearLayout.LayoutParams(MATCH_PARENT, minOf(resources.displayMetrics.heightPixels * 55 / 100, resources.displayMetrics.widthPixels * 3 / 4)))
-        }
-        dialog = CrossRemoteDialogs.buildDialog(
-            this,
-            title = "Tap a key (Ctrl/Shift/Alt/Win first)",
-            body = box,
-            positiveText = "Only Modifiers",
-            onPositive = { d ->
-                val combo = keyboard.modifierNames().joinToString("+")
-                if (combo.isEmpty()) toast("No key chosen") else {
-                    d.dismiss()
-                    done(combo)
-                }
-            },
-            negativeText = "Cancel",
-            fullWidth = true
-        )
+        keyPicked = done
+        @Suppress("DEPRECATION")
+        startActivityForResult(Intent(this, CrossRemoteKeyboardActivity::class.java)
+            .putExtra(CrossRemoteKeyboardActivity.EXTRA_PICK, true), PICK_KEY)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_KEY) {
+            val key = data?.getStringExtra(CrossRemoteKeyboardActivity.EXTRA_KEY)
+            if (resultCode == RESULT_OK && key != null) keyPicked?.invoke(key)
+            return
+        }
         val uri = data?.data
         if (requestCode != PICK_ICON || resultCode != RESULT_OK || uri == null) return
         try {
@@ -614,6 +600,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
 
     private companion object {
         const val PICK_ICON = 31
+        const val PICK_KEY = 32
         const val NO_SPACE = "No space left on this screen"
         var copiedSize: Pair<Int, Int>? = null
     }
