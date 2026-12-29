@@ -88,6 +88,8 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() = close()
 
+    override fun leave() = close()
+
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 
     private fun refresh() = board.show(shortcut.controls)

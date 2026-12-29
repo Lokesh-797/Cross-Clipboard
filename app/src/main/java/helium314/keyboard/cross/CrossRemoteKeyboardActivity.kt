@@ -49,6 +49,8 @@ import java.io.File
 
 // behind the keys: lighter than black, darker than the key faces
 private const val BACKDROP = 0xFF13161D.toInt()
+// the legends on the keys: white taken 30% of the way to the key, to be easier on the eyes
+private const val KEY_TEXT = 0xFFC1C2C4.toInt()
 
 /** A PC keyboard: 3D mechanical keycaps, learned-word suggestions, landscape clipboard panel, and FN LOCK icons. */
 class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
@@ -241,6 +243,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             orientation = LinearLayout.VERTICAL
             background = CrossRemoteDialogs.cardBg(context, 14, fill = 0xF5040A14.toInt(), stroke = CrossRemoteDialogs.BORDER)
             setPadding(dp(12), dp(10), dp(12), dp(10))
+            isClickable = true // touches on the panel must not reach the keys under it
         }
         val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -422,8 +425,12 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         }
         val file = item.file ?: return
         val bytes = try { file.readBytes() } catch (_: Exception) { return }
-        CrossSync.sendImageNow(item.mime ?: "image/png", bytes)
-        Toast.makeText(this, "Sent screenshot to PC", Toast.LENGTH_SHORT).show()
+        // an older PC app cannot paste: it gets the picture on its clipboard, as before
+        if (pcPastes && link.paste(bytes)) Toast.makeText(this, "Pasting on PC", Toast.LENGTH_SHORT).show()
+        else {
+            CrossSync.sendImageNow(item.mime ?: "image/png", bytes)
+            Toast.makeText(this, "Sent screenshot to PC", Toast.LENGTH_SHORT).show()
+        }
         toggleClipboard(false)
     }
 
@@ -530,7 +537,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
         private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.2f * density }
         private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = KEY_TEXT
             textAlign = Paint.Align.CENTER
             typeface = Typeface.DEFAULT_BOLD
         }
@@ -724,7 +731,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         }
 
         private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
+            color = KEY_TEXT
             style = Paint.Style.STROKE
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND

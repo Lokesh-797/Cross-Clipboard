@@ -63,7 +63,41 @@ class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : 
             fill.color = if (touches.values.any { it.button == name }) 0xFF14507A.toInt() else 0xFF03131C.toInt()
             canvas.drawRoundRect(box, radius, radius, fill)
             canvas.drawRoundRect(box, radius, radius, border)
+            drawMouse(canvas, box, name)
         }
+    }
+
+    private val mouse = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFB9DDF2.toInt() }
+    private val shell = android.graphics.Path()
+
+    /** A small mouse with the part filled that the button clicks: left, wheel or right. */
+    private fun drawMouse(canvas: Canvas, box: RectF, button: String) {
+        val h = minOf(box.height() * 0.56f, 34f * density)
+        val w = h * 0.68f
+        val body = RectF(box.centerX() - w / 2, box.centerY() - h / 2, box.centerX() + w / 2, box.centerY() + h / 2)
+        val split = body.top + h * 0.44f
+        shell.rewind()
+        shell.addRoundRect(body, w / 2, w / 2, android.graphics.Path.Direction.CW)
+        mouse.style = Paint.Style.FILL
+        if (button != "m") {
+            canvas.save()
+            canvas.clipPath(shell)
+            val from = if (button == "l") body.left else body.centerX()
+            canvas.drawRect(from, body.top, from + w / 2, split, mouse)
+            canvas.restore()
+        }
+        mouse.style = Paint.Style.STROKE
+        mouse.strokeWidth = 1.5f * density
+        canvas.drawPath(shell, mouse)
+        canvas.drawLine(body.left, split, body.right, split, mouse)
+        canvas.drawLine(body.centerX(), body.top, body.centerX(), split, mouse)
+        val wheel = RectF(body.centerX() - w * 0.11f, body.top + h * 0.1f, body.centerX() + w * 0.11f, split - h * 0.08f)
+        mouse.style = Paint.Style.FILL
+        if (button != "m") mouse.color = 0xFF03131C.toInt()
+        canvas.drawRoundRect(wheel, wheel.width() / 2, wheel.width() / 2, mouse)
+        mouse.color = 0xFFB9DDF2.toInt()
+        mouse.style = Paint.Style.STROKE
+        canvas.drawRoundRect(wheel, wheel.width() / 2, wheel.width() / 2, mouse)
     }
 
     @SuppressLint("ClickableViewAccessibility")

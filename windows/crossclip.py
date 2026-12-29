@@ -1947,7 +1947,7 @@ class WindowsClipboard:
             self.last_error = str(e)
             return None
 
-    def _put(self, fmt, data):
+    def _put(self, fmt, data, private=False):
         if not self._open():
             return False
         try:
@@ -1966,12 +1966,27 @@ class WindowsClipboard:
             if not self.u.SetClipboardData(fmt, handle):
                 self.k.GlobalFree(handle)
                 return False
+            if private:
+                flag = self.k.GlobalAlloc(2, 4)
+                if flag and not self.u.SetClipboardData(self.private_format, flag):
+                    self.k.GlobalFree(flag)
             return True
         finally:
             self.u.CloseClipboard()
 
     def set(self, text):
         return self._put(13, (text.replace("\r\n", "\n").replace("\n", "\r\n") + "\0").encode("utf-16-le", "replace"))
+
+    def set_private_image(self, data):
+        """Like set_image, but Windows History and clipboard monitors are told to skip it."""
+        return self.set_image(data, private=True)
+
+    def clear(self):
+        if self._open():
+            try:
+                self.u.EmptyClipboard()
+            finally:
+                self.u.CloseClipboard()
 
     def set_private(self, text):
         """Copies text marked with ExcludeClipboardContentFromMonitorProcessing so Windows History skips it."""
@@ -2010,7 +2025,7 @@ class WindowsClipboard:
         finally:
             self.u.CloseClipboard()
 
-    def set_image(self, data):
+    def set_image(self, data, private=False):
         from PIL import Image
         Image.MAX_IMAGE_PIXELS = 40_000_000  # guard against decompression bombs
         with Image.open(io.BytesIO(data)) as img:
@@ -2019,7 +2034,8 @@ class WindowsClipboard:
                 return False
             out = io.BytesIO()
             img.convert("RGB").save(out, "BMP")
-        return self._put(8, out.getvalue()[14:])  # CF_DIB is a BMP without its file header
+        # CF_DIB is a BMP without its file header
+        return self._put(8, out.getvalue()[14:], private)
 
 
 # ---------------------------------------------------------------- app
@@ -3960,7 +3976,7 @@ def main():
                 osd_events.put((title, value, percent))
 
             if kind == "input":
-                remote.serve_input(channel, notify, osd)
+                remote.serve_input(channel, notify, osd, lambda data: events.put(("paste_image", data)))
             else:
                 feed = remote.CameraFeed(channel, save_folder, lambda path, error: events.put(("camera_photo", path, error)), notify)
                 events.put(("camera_open", feed, name))
@@ -6180,6 +6196,38 @@ def main():
                   peer_ip=resolved_ip or xf.get("peer_ip", ""), touch=time.time())
         return True
 
+    def paste_picture(data):
+        """Pastes a picture from the phone at the cursor and puts back what the clipboard held."""
+        try:
+            waiting = state.get("paste_back")
+            if waiting:
+                root.after_cancel(waiting[0])
+                before = waiting[1]  # still the clipboard of before the first of these pictures
+            else:
+                text = clipboard.get()
+                before = ("text", text) if text else ("image", clipboard.get_image())
+            if not clipboard.set_private_image(data):
+                status.set("Could not paste the picture")
+                return
+            state["sequence"] = clipboard.sequence()  # our own write is no new copy
+            remote.press_paste()
+
+            def put_back():
+                state["paste_back"] = None
+                kind, value = before
+                if kind == "text":
+                    clipboard.set(value)
+                elif value:
+                    clipboard.set_image(value)
+                else:
+                    clipboard.clear()
+                state["sequence"] = clipboard.sequence()
+
+            # programs read the clipboard a moment after Ctrl+V
+            state["paste_back"] = (root.after(1500, put_back), before)
+        except Exception as e:
+            status.set(f"Could not paste the picture: {e}")
+
     def handle(event):
         kind = event[0]
         if kind == "clip":
@@ -6200,6 +6248,8 @@ def main():
                         status.set(f"Screenshot from {event[1]} copied")
                 except Exception as e:
                     status.set(f"Could not copy the picture: {e}")
+        elif kind == "paste_image":
+            paste_picture(event[1])
         elif kind == "rqueue":   # the sender announced its whole list
             _, dev_id, sender, ip, items = event
             if not begin_receiving(sender, dev_id, ip):

@@ -100,12 +100,9 @@ object CrossCustomApps {
             override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
                 val row = super.getView(position, convertView, parent) as TextView
                 val app = getItem(position)!!
-                row.text = app.name
+                row.text = CrossRemoteDialogs.withIcon(activity, app.name, app.picture?.invoke(), 30, tint = false)
                 row.setTextColor(android.graphics.Color.WHITE)
-                val size = (32 * density).toInt()
-                val drawn = app.picture?.invoke()?.apply { setBounds(0, 0, size, size) }
-                row.setCompoundDrawables(drawn, null, null, null)
-                row.compoundDrawablePadding = (12 * density).toInt()
+                row.gravity = android.view.Gravity.CENTER
                 return row
             }
         }

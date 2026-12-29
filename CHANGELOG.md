@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-29
+
+### Softer key text, mouse icons, screenshots pasted on the PC, editor keeps its popups
+Phone update; the screenshot paste needs the PC update too.
+- **Remote keyboard**: the text and symbols on the keys have about 30% less contrast.
+- The keys under the open clipboard panel can no longer be pressed.
+- A screenshot tapped in that panel is pasted where the PC's cursor is, like text. The PC borrows its clipboard for a
+  moment (kept out of Windows clipboard history) and puts back the text or picture it held; copied files are not put
+  back. With an older PC app it is copied to the PC clipboard as before.
+- **Touchpad**: the left, middle and right buttons show a mouse with that part marked.
+- **Shortcuts**: titles and items of the popups are centred.
+- Leaving the key picker no longer rebuilds the editor, so the open popups and added keys stay. The back arrow of
+  the editor asks "Close without saving?".
+
 ## 2026-12-28
 
 ### Shortcuts: choosing by tap, two columns, drag to reorder, one tap to edit

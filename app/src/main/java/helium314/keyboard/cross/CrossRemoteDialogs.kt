@@ -4,6 +4,12 @@ package helium314.keyboard.cross
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.drawable.Drawable
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ImageSpan
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -119,7 +125,7 @@ object CrossRemoteDialogs {
         text = label
         textSize = 13.5f
         setTextColor(color)
-        gravity = Gravity.CENTER_VERTICAL
+        gravity = Gravity.CENTER
         setPadding(dp(ctx, 16), dp(ctx, 11), dp(ctx, 16), dp(ctx, 11))
         background = rowBg(ctx)
         isClickable = true
@@ -163,7 +169,8 @@ object CrossRemoteDialogs {
                 setTextColor(ACTION)
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(dp(ctx, 16), dp(ctx, 12), dp(ctx, 16), dp(ctx, 10))
-            })
+                gravity = Gravity.CENTER_HORIZONTAL
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             root.addView(divider(ctx))
         }
         root.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1f))
@@ -279,23 +286,41 @@ object CrossRemoteDialogs {
         )
     }
 
+    /** [label] with [icon] right before it, so that both can be centred together. */
+    fun withIcon(ctx: Context, label: String, icon: Drawable?, size: Int, tint: Boolean = true): CharSequence {
+        val picture = icon?.mutate() ?: return label
+        if (tint) picture.setTint(TEXT)
+        picture.setBounds(0, 0, dp(ctx, size), dp(ctx, size))
+        return SpannableString("\u00A0  $label").apply {
+            setSpan(CenteredImage(picture), 0, 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    /** A picture in a line of text, level with the middle of the letters. */
+    private class CenteredImage(drawable: Drawable) : ImageSpan(drawable) {
+        override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?) =
+            drawable.bounds.width()
+
+        override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float, top: Int, y: Int,
+                          bottom: Int, paint: Paint) {
+            val metrics = paint.fontMetricsInt
+            canvas.save()
+            canvas.translate(x, y + (metrics.ascent + metrics.descent) / 2f - drawable.bounds.height() / 2f)
+            drawable.draw(canvas)
+            canvas.restore()
+        }
+    }
+
     /** One thing that can be chosen; its tag is its number in the list. */
     private fun choice(ctx: Context, label: String, icon: Int?, idx: Int, ticked: BooleanArray) =
         TextView(ctx).apply {
             tag = idx
-            text = label.replace("  (", "\n(")
+            text = withIcon(ctx, label.replace("  (", "\n("), icon?.let { ctx.getDrawable(it) }, 18)
             textSize = 12.5f
             setTextColor(TEXT)
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER
             minHeight = dp(ctx, 46)
-            setPadding(dp(ctx, 9), dp(ctx, 6), dp(ctx, 7), dp(ctx, 6))
-            icon?.let { res ->
-                val picture = ctx.getDrawable(res)?.mutate()
-                picture?.setTint(TEXT)
-                picture?.setBounds(0, 0, dp(ctx, 19), dp(ctx, 19))
-                setCompoundDrawables(picture, null, null, null)
-                compoundDrawablePadding = dp(ctx, 8)
-            }
+            setPadding(dp(ctx, 7), dp(ctx, 6), dp(ctx, 7), dp(ctx, 6))
             fun mark() {
                 isSelected = ticked[idx]
                 background = if (ticked[idx]) cardBg(ctx, 10, 0xFF17426E.toInt(), ACTION, 1.4f)

@@ -34,11 +34,19 @@ abstract class CrossRemoteScreen : Activity() {
     /** False for a screen that is used without the PC. */
     protected open val connects: Boolean get() = true
 
+    /** The back arrow at the top. */
+    protected open fun leave() = finish()
+
+    /** True once the PC has said that it can paste a picture where its cursor is. */
+    protected var pcPastes = false
+        private set
+
     /** The PC has accepted the session. */
     protected open fun onConnected() {}
 
     private fun onPcCommand(text: String) {
         when {
+            text == "paste 1" -> pcPastes = true
             text.startsWith("volume ") -> text.substring(7).toIntOrNull()?.let { volumeBoard?.setVolume(it) }
             text == "caps 1" -> keyboardView?.setCapsLock(true)
             text == "caps 0" -> keyboardView?.setCapsLock(false)
@@ -62,6 +70,7 @@ abstract class CrossRemoteScreen : Activity() {
         window.decorView.setBackgroundColor(BACKGROUND)
         link = CrossRemoteLink(this, "input", { text, connected ->
             status.text = text
+            if (!connected) pcPastes = false
             status.setTextColor(if (connected) 0xFF3CE08E.toInt() else 0xFFF6BD41.toInt())
             if (connected) {
                 if (volumeBoard != null) link.command("vol?")
@@ -82,7 +91,7 @@ abstract class CrossRemoteScreen : Activity() {
             textSize = 28f
             setTextColor(Color.WHITE)
             setPadding(dp(8), 0, dp(16), dp(4))
-            setOnClickListener { finish() }
+            setOnClickListener { leave() }
         })
         status = TextView(this).apply { textSize = 13f; setTextColor(Color.LTGRAY) }
         header.addView(status, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))

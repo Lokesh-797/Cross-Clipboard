@@ -131,8 +131,10 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
         <activity android:name="helium314.keyboard.cross.CrossShortcutActivity"
                 android:screenOrientation="portrait"
                 android:exported="false" />
+        <!-- the key picker turns the screen: without configChanges the editor would be rebuilt, losing what is open -->
         <activity android:name="helium314.keyboard.cross.CrossShortcutEditorActivity"
                 android:screenOrientation="portrait"
+                android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
                 android:enableOnBackInvokedCallback="false"
                 android:exported="false" />
         <activity android:name="helium314.keyboard.cross.CrossKeyboardSettingsActivity"

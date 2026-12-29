@@ -7,7 +7,7 @@ import time
 
 import pcactions
 
-R_COMMAND, R_FRAME, R_PHOTO, R_PING = 1, 2, 3, 4
+R_COMMAND, R_FRAME, R_PHOTO, R_PING, R_PASTE = 1, 2, 3, 4, 5
 
 BUTTON_FLAGS = {"l": (0x0002, 0x0004), "r": (0x0008, 0x0010), "m": (0x0020, 0x0040)}  # down, up
 # keys Windows expects with the "extended" flag (arrows, navigation block, right side modifiers, media)
@@ -248,7 +248,14 @@ class Injector:
             self.run(f"bu {button}")
 
 
-def serve_input(channel, notify=lambda tool: None, osd=lambda title, value, percent=None: None):
+def press_paste():
+    """Ctrl+V into whatever has the cursor."""
+    injector = Injector()
+    for command in ("kd 17", "kd 86", "ku 86", "ku 17"):
+        injector.run(command)
+
+
+def serve_input(channel, notify=lambda tool: None, osd=lambda title, value, percent=None: None, paste=None):
     """Handles one remote control session until the phone leaves."""
     def tell(text):
         try:
@@ -302,6 +309,10 @@ def serve_input(channel, notify=lambda tool: None, osd=lambda title, value, perc
                 except OSError:
                     pass
                 continue
+            if kind == R_PASTE:
+                if paste and body:
+                    paste(body)
+                continue
             if kind == R_COMMAND:
                 line = body.decode("utf-8", "replace")
                 if line.startswith("notify "):
@@ -320,6 +331,8 @@ def serve_input(channel, notify=lambda tool: None, osd=lambda title, value, perc
                         watcher.start()
                 elif line == "keys?":
                     pcactions.warm_up()
+                    if paste:
+                        tell("paste 1")  # the phone may send pictures to be pasted
                     known_caps[0] = None
                     known_fn[0] = None
                     send_caps(force=True)

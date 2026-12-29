@@ -55,6 +55,9 @@ class CrossRemoteLink(
         connection?.queue?.offer(COMMAND to text.toByteArray())
     }
 
+    /** A picture for the PC to paste where its cursor is. */
+    fun paste(picture: ByteArray): Boolean = connection?.queue?.offer(PASTE to picture) == true
+
     /** Only the newest camera picture is kept when the network is slower than the camera. */
     fun frame(data: ByteArray) {
         connection?.frame?.set(data)
@@ -159,5 +162,6 @@ class CrossRemoteLink(
         private const val FRAME: Byte = 2
         private const val PHOTO: Byte = 3
         private const val PING: Byte = 4
+        private const val PASTE: Byte = 5
     }
 }
