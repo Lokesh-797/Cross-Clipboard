@@ -28,6 +28,16 @@ import android.widget.TextView
 import helium314.keyboard.latin.utils.prefs
 import kotlin.math.roundToInt
 
+/** A system popup with one button has it in the middle, like our own popups. Call after show(). */
+fun AlertDialog.centreLoneButton() {
+    val button = listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE)
+        .mapNotNull { getButton(it) }.firstOrNull { it.visibility == View.VISIBLE } ?: return
+    val bar = button.parent as? LinearLayout ?: return
+    // the spacer and the unused buttons would keep it pushed to one side
+    for (i in 0 until bar.childCount) bar.getChildAt(i).let { if (it !== button) it.visibility = View.GONE }
+    bar.gravity = android.view.Gravity.CENTER
+}
+
 /** Dark card based screens with fixed colours, so switches and buttons stay visible on every phone. */
 abstract class CrossScreen : Activity() {
     protected lateinit var list: LinearLayout

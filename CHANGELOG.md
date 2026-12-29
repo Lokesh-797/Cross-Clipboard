@@ -4,7 +4,7 @@
 
 ### Popup alignment, headings for media and browser keys, readable "Does" list
 Phone update only.
-- A popup with a single button has it in the middle.
+- A popup with a single button has it in the middle, also the OK/Close popups of the Devices, Settings and Clipboard screens.
 - The PC and Android app lists start at the left, as do the buttons of Default shortcuts.
 - "Media keys" and "Browser keys" stand over their columns.
 - The chosen entry in the **Does** list (joystick, D-pad) can be read now.

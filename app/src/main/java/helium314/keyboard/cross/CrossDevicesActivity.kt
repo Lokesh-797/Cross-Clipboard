@@ -162,7 +162,7 @@ class CrossDevicesActivity : CrossScreen() {
             .setView(box)
             .setPositiveButton("Close", null)
             .setOnDismissListener { qrDialog = null }
-            .show()
+            .show().also { it.centreLoneButton() }
     }
 
     private fun launchQrScanner() {
@@ -207,7 +207,7 @@ class CrossDevicesActivity : CrossScreen() {
                     "2. On one device keep this Devices screen open: it shows a 6 digit code.\n" +
                     "3. On the other device enter the code under \"Join Another Device\" or scan the QR code.\n\n" +
                     "Pairing only works while this screen is open. Already paired devices connect automatically in the background.")
-            .setPositiveButton("OK", null).show()
+            .setPositiveButton("OK", null).show().centreLoneButton()
     }
 
     private fun showTroubleshootDialog() {

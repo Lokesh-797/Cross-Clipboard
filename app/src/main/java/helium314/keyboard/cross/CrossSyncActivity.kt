@@ -137,7 +137,7 @@ class CrossSyncActivity : CrossScreen() {
         if (items.isEmpty()) {
             AlertDialog.Builder(this).setTitle("Clipboard History")
                 .setMessage("No synced clipboard items yet.")
-                .setPositiveButton("Close", null).show()
+                .setPositiveButton("Close", null).show().centreLoneButton()
             return
         }
         val labels = items.map { e ->
@@ -168,7 +168,7 @@ class CrossSyncActivity : CrossScreen() {
                 showSnippetsDialog()
             }
             .setNegativeButton("Close") { _, _ -> showSnippetsDialog() }
-            .show()
+            .show().centreLoneButton()
     }
 
     private fun showSnippetsDialog() {
