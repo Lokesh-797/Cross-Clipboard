@@ -187,8 +187,10 @@ object CrossRemoteDialogs {
                     if (onNegative != null) onNegative(dlg) else dlg.dismiss()
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             }
-            // going back sits in one corner, going on in the other
-            btnRow.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+            // going back sits in one corner, going on in the other; a button on its own stands in the middle
+            if (listOfNotNull(negativeText, neutralText, positiveText).size > 1)
+                btnRow.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+            else btnRow.gravity = Gravity.CENTER
             if (neutralText != null) {
                 btnRow.addView(cyanButton(ctx, neutralText) {
                     if (onNeutral != null) onNeutral(dlg) else dlg.dismiss()
@@ -256,14 +258,26 @@ object CrossRemoteDialogs {
      */
     fun showMultiChoice(ctx: Context, title: String, labels: List<String>, icons: List<Int>, columns: List<List<Int>>,
                         ticked: BooleanArray = BooleanArray(labels.size), onBack: (() -> Unit)? = null,
+                        headings: List<String> = emptyList(), // one over each column
+                        fromLeft: Boolean = false, // icon and name start at the left of each cell
                         onDone: (BooleanArray) -> Unit): Dialog {
         val grid = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(ctx, 5), dp(ctx, 5), dp(ctx, 5), dp(ctx, 5))
         }
-        columns.forEach { column ->
+        columns.forEachIndexed { at, column ->
             val side = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-            column.forEach { idx -> side.addView(choice(ctx, labels[idx], icons.getOrNull(idx), idx, ticked),
+            headings.getOrNull(at)?.let { heading ->
+                side.addView(TextView(ctx).apply {
+                    text = heading
+                    textSize = 13f
+                    setTextColor(DIM)
+                    setTypeface(typeface, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(ctx, 3), 0, dp(ctx, 3))
+                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
+            column.forEach { idx -> side.addView(choice(ctx, labels[idx], icons.getOrNull(idx), idx, ticked, fromLeft),
                 LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
                     setMargins(dp(ctx, 3), dp(ctx, 3), dp(ctx, 3), dp(ctx, 3))
                 }) }
@@ -312,13 +326,13 @@ object CrossRemoteDialogs {
     }
 
     /** One thing that can be chosen; its tag is its number in the list. */
-    private fun choice(ctx: Context, label: String, icon: Int?, idx: Int, ticked: BooleanArray) =
+    private fun choice(ctx: Context, label: String, icon: Int?, idx: Int, ticked: BooleanArray, fromLeft: Boolean) =
         TextView(ctx).apply {
             tag = idx
             text = withIcon(ctx, label.replace("  (", "\n("), icon?.let { ctx.getDrawable(it) }, 18)
             textSize = 12.5f
             setTextColor(TEXT)
-            gravity = Gravity.CENTER
+            gravity = if (fromLeft) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
             minHeight = dp(ctx, 46)
             setPadding(dp(ctx, 7), dp(ctx, 6), dp(ctx, 7), dp(ctx, 6))
             fun mark() {

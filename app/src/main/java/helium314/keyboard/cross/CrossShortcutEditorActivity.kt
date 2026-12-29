@@ -12,6 +12,7 @@ import android.text.InputType
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.ArrayAdapter
@@ -249,7 +250,9 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
             listOf(media, browser)
         } else presets.indices.partition { it % 2 == 0 }.toList()
         CrossRemoteDialogs.showMultiChoice(this, title, presets.map { it.label }, presets.map { it.icon }, columns,
-            ticks.getOrPut(title) { BooleanArray(presets.size) }, { addControl() }) { ticked ->
+            ticks.getOrPut(title) { BooleanArray(presets.size) }, { addControl() },
+            headings = if (title.startsWith("Media")) listOf("Media keys", "Browser keys") else emptyList(),
+            fromLeft = title.startsWith("Default")) { ticked ->
             ticks.remove(title)
             var missed = 0
             presets.filterIndexed { i, _ -> ticked[i] }.forEach { preset ->
@@ -390,7 +393,19 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         if (modes.isNotEmpty()) {
             box.addView(caption("Does"))
             mode = Spinner(this).apply {
-                adapter = ArrayAdapter(context, android.R.layout.simple_spinner_dropdown_item, modes.map { it.first })
+                setPopupBackgroundDrawable(CrossRemoteDialogs.cardBg(context, 14, CrossRemoteDialogs.POP_BG,
+                    CrossRemoteDialogs.POP_BORDER, 1f))
+                val names = modes.map { it.first }
+                // our own colours: the phone's theme paints the chosen entry dark, which cannot be read here
+                val list = object : ArrayAdapter<String>(context, android.R.layout.simple_spinner_dropdown_item, names) {
+                    private fun painted(view: View, color: Int) = view.also { (it as TextView).setTextColor(color) }
+                    override fun getView(position: Int, convertView: View?, parent: ViewGroup) =
+                        painted(super.getView(position, convertView, parent), CrossRemoteDialogs.TEXT)
+                    override fun getDropDownView(position: Int, convertView: View?, parent: ViewGroup) =
+                        painted(super.getDropDownView(position, convertView, parent),
+                            if (position == selectedItemPosition) CrossRemoteDialogs.ACTION else CrossRemoteDialogs.TEXT)
+                }
+                adapter = list
                 setSelection(modes.indexOfFirst { it.second == control.mode }.coerceAtLeast(0))
             }
             box.addView(mode)

@@ -102,7 +102,7 @@ object CrossCustomApps {
                 val app = getItem(position)!!
                 row.text = CrossRemoteDialogs.withIcon(activity, app.name, app.picture?.invoke(), 30, tint = false)
                 row.setTextColor(android.graphics.Color.WHITE)
-                row.gravity = android.view.Gravity.CENTER
+                row.gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
                 return row
             }
         }

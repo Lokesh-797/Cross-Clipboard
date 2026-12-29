@@ -2,6 +2,13 @@
 
 ## 2026-12-29
 
+### Popup alignment, headings for media and browser keys, readable "Does" list
+Phone update only.
+- A popup with a single button has it in the middle.
+- The PC and Android app lists start at the left, as do the buttons of Default shortcuts.
+- "Media keys" and "Browser keys" stand over their columns.
+- The chosen entry in the **Does** list (joystick, D-pad) can be read now.
+
 ### Softer key text, mouse icons, screenshots pasted on the PC, editor keeps its popups
 Phone update; the screenshot paste needs the PC update too.
 - **Remote keyboard**: the text and symbols on the keys have about 30% less contrast.
