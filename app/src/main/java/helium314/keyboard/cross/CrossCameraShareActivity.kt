@@ -37,6 +37,7 @@ class CrossCameraShareActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var link: CrossRemoteLink
     private var front = false
     private var torch = false
+    private var flashButton: TextView? = null
     private var rotation = 90
     private var capturing = false
     private val encoder = Executors.newSingleThreadExecutor()
@@ -70,16 +71,17 @@ class CrossCameraShareActivity : Activity(), SurfaceHolder.Callback {
         }
         listOf("Zoom −" to "zoom-", "Zoom +" to "zoom+", "Flash" to "flash", "Switch" to "switch", "Capture" to "capture")
             .forEach { (name, command) ->
-                bar.addView(TextView(this).apply {
+                val btn = TextView(this).apply {
                     text = name
                     textSize = 13f
                     gravity = Gravity.CENTER
                     setTextColor(Color.WHITE)
                     setPadding(0, dp(14), 0, dp(14))
                     background = CrossRemoteDialogs.glass(context)
-                    isSelected = command == "capture" // the main button stays lit
                     setOnClickListener { onCommand(command) }
-                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(3); rightMargin = dp(3) })
+                }
+                if (command == "flash") flashButton = btn
+                bar.addView(btn, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(3); rightMargin = dp(3) })
             }
         root.addView(bar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
         setContentView(root)
@@ -137,6 +139,7 @@ class CrossCameraShareActivity : Activity(), SurfaceHolder.Callback {
             camera = cam
             capturing = false
             torch = false
+            flashButton?.isSelected = false
             rotation = info.orientation % 360 // how far the raw picture must be turned to be upright
             val params = cam.parameters
             val size = params.supportedPreviewSizes.filter { it.width * it.height <= 1280 * 720 }
@@ -227,6 +230,7 @@ class CrossCameraShareActivity : Activity(), SurfaceHolder.Callback {
                     if (params.supportedFlashModes?.contains(Camera.Parameters.FLASH_MODE_TORCH) != true)
                         return toastUnit("This camera has no flash")
                     torch = !torch
+                    flashButton?.isSelected = torch
                     params.flashMode = if (torch) Camera.Parameters.FLASH_MODE_TORCH else Camera.Parameters.FLASH_MODE_OFF
                     cam.parameters = params
                 }

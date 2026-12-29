@@ -368,8 +368,6 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val context = this@CrossRemoteKeyboardActivity
             val card = (convertView as? FrameLayout) ?: FrameLayout(context).apply {
-                background = CrossRemoteDialogs.glass(context, 14, bordered = false)
-                setPadding(dp(7), dp(6), dp(7), dp(6))
                 layoutParams = AbsListView.LayoutParams(MATCH_PARENT, dp(78))
                 addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP },
                     FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -382,10 +380,18 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             }
             val item = shownClips[position]
+            val isImage = item.file != null
+            if (isImage) {
+                card.background = null
+                card.setPadding(0, 0, 0, 0)
+            } else {
+                card.background = CrossRemoteDialogs.glass(context, 14, bordered = false)
+                card.setPadding(dp(7), dp(6), dp(7), dp(6))
+            }
             val picture = card.getChildAt(0) as ImageView
             val label = card.getChildAt(1) as TextView
-            picture.visibility = if (item.file != null) View.VISIBLE else View.GONE
-            label.visibility = if (item.file != null) View.GONE else View.VISIBLE
+            picture.visibility = if (isImage) View.VISIBLE else View.GONE
+            label.visibility = if (isImage) View.GONE else View.VISIBLE
             label.text = item.text?.take(300).orEmpty()
             picture.tag = item.file?.path
             item.file?.let { thumbnail(it, picture) }

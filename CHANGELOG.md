@@ -2,6 +2,15 @@
 
 ## 2026-12-29
 
+### Touchpad 5×2 quick shortcuts, plain clipboard images, Camera highlights, nav & popup polish
+Phone update only.
+- **Touchpad 5×2 quick-shortcut grid** ([CrossTouchpadActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossTouchpadActivity.kt)): Added 2 rows of 5 `+` shortcut boxes above the Tools touchpad. Tapping an empty box opens **Add controls** (Button, Custom app, presets) directly on the Touchpad screen — never navigating away to the shortcut editor, even on Back. Filled slots persist in preferences, show icons/labels, run commands (with confirmation for Power actions), and long-press offers Replace/Remove.
+- **Plain screenshot items in Remote clipboard** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): Removed the glassy background and padding from screenshot image items while keeping text items glassy.
+- **Camera share button highlights** ([CrossCameraShareActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossCameraShareActivity.kt)): Removed the permanently lit state from **Capture** so buttons only highlight while pressed, and **Flash** stays lit only when torch is ON.
+- **Navigation bar pink tint (2×)** ([CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt)): Doubled the bottom navigation bar pale pink overlay alpha (`0x28FFC6E0`, `0x16E89CC0`, `0x2CF4B4D2`).
+- **Popup button border & padding** ([CrossRemoteDialogs.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteDialogs.kt)): Halved `outline()` border opacity (`0x397FB2EA`) and doubled horizontal padding on `cyanButton()` (`32dp` each side).
+- **Default shortcuts left padding (3×)** ([CrossRemoteDialogs.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteDialogs.kt)): Tripled left padding (`21dp`) on `fromLeft` choice rows so **Default shortcuts** entries align cleanly further right.
+
 ### Pink-tinted navigation bar, borderless Keyboard Settings & clipboard items, clean Add keystroke box
 Phone update only.
 - **Navigation bar tint** ([CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt)): Layered a 1/4-opacity pale pink gradient (`0x14FFC6E0`, `0x0BE89CC0`, `0x16F4B4D2`) over the bottom navigation bar glass panel to match the selected tab highlighter.

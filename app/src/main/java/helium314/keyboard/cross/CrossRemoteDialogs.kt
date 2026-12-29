@@ -83,7 +83,7 @@ object CrossRemoteDialogs {
         ColorStateList.valueOf(0x3324B4F2),
         GradientDrawable().apply {
             cornerRadius = dp(ctx, 12).toFloat()
-            setStroke(dp(ctx, 1), 0x737FB2EA)
+            setStroke(dp(ctx, 1), 0x397FB2EA)
         },
         GradientDrawable().apply { cornerRadius = dp(ctx, 12).toFloat(); setColor(Color.WHITE) }
     )
@@ -125,7 +125,7 @@ object CrossRemoteDialogs {
         setTextColor(ACTION)
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.CENTER
-        setPadding(dp(ctx, 16), dp(ctx, 8), dp(ctx, 16), dp(ctx, 8))
+        setPadding(dp(ctx, 32), dp(ctx, 8), dp(ctx, 32), dp(ctx, 8))
         background = outline(ctx)
         isClickable = true
         setOnClickListener { onClick() }
@@ -377,7 +377,7 @@ object CrossRemoteDialogs {
             setTextColor(TEXT)
             gravity = if (fromLeft) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
             minHeight = dp(ctx, 46)
-            setPadding(dp(ctx, 7), dp(ctx, 6), dp(ctx, 7), dp(ctx, 6))
+            setPadding(dp(ctx, if (fromLeft) 21 else 7), dp(ctx, 6), dp(ctx, 7), dp(ctx, 6))
             background = glass(ctx, 16, CrossGlass.FLAT) // lights up while chosen
             isSelected = ticked[idx]
             isClickable = true
