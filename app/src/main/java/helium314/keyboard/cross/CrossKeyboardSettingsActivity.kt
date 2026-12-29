@@ -41,7 +41,7 @@ class CrossKeyboardSettingsActivity : CrossScreen() {
                 AlertDialog.Builder(this@CrossKeyboardSettingsActivity).setTitle("Keyboard Settings")
                     .setMessage("Open the keyboard editor to change keys, colours and sizes right on the keyboard. " +
                             "Use the categories below to customize languages, appearance, typing and more.")
-                    .setPositiveButton("OK", null).show().centreLoneButton()
+                    .setPositiveButton("OK", null).showGlass()
             }
         })
     }

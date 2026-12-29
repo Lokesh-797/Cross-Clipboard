@@ -14,7 +14,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
@@ -72,7 +71,7 @@ class CrossFilesActivity : CrossScreen() {
                 CrossSync.answerApproval(false, false, this)
                 approvalDialogShown = null
             }
-            .show()
+            .showGlass()
     }
 
     private val ticker = object : Runnable {
@@ -196,7 +195,7 @@ class CrossFilesActivity : CrossScreen() {
         }
     }
 
-    override fun onResume() { super.onResume(); handler.post(ticker) }
+    override fun onResume() { super.onResume(); refreshOnReturn(); handler.post(ticker) }
     override fun onPause() { super.onPause(); handler.removeCallbacks(ticker) }
 
     @Deprecated("Deprecated in Java")
@@ -285,14 +284,10 @@ class CrossFilesActivity : CrossScreen() {
             }
             if (custom) {
                 setOnLongClickListener {
-                    val menu = PopupMenu(this@CrossFilesActivity, it)
-                    menu.menu.add(0, 1, 0, "Use Downloads/CrossClipboard")
-                    menu.setOnMenuItemClickListener {
+                    CrossRemoteDialogs.showAnchorMenu(this@CrossFilesActivity, it, listOf("Use Downloads/CrossClipboard")) {
                         prefs().edit().remove(CrossSync.PREF_SAVE_TREE).apply()
                         rebuild()
-                        true
                     }
-                    menu.show()
                     true
                 }
             }
@@ -334,18 +329,14 @@ class CrossFilesActivity : CrossScreen() {
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f))
                 addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 18))
                 setOnClickListener { anchor ->
-                    val pm = PopupMenu(this@CrossFilesActivity, anchor)
-                    devices.forEachIndexed { idx, d ->
-                        val isOn = d.ip in online
+                    val names = devices.map { d ->
                         val isDef = defId.isNotEmpty() && d.id == defId
-                        pm.menu.add(0, idx, idx, "${if (isOn) "●" else "○"}  ${d.name}${if (isDef) " (Default)" else ""}")
+                        "${if (d.ip in online) "●" else "○"}  ${d.name}${if (isDef) " (Default)" else ""}"
                     }
-                    pm.setOnMenuItemClickListener { mi ->
-                        selected = devices[mi.itemId].ip
+                    CrossRemoteDialogs.showAnchorMenu(this@CrossFilesActivity, anchor, names) {
+                        selected = devices[it].ip
                         rebuild()
-                        true
                     }
-                    pm.show()
                 }
             }
             list.addSpaced(selector, 4)
@@ -546,16 +537,13 @@ class CrossFilesActivity : CrossScreen() {
             val dots = icon(R.drawable.ic_cross_more, SECONDARY, 34)
             dots.setPadding(dp(8), dp(6), dp(2), dp(6))
             dots.setOnClickListener { anchor ->
-                val menu = PopupMenu(this, anchor)
-                menu.menu.add(0, 1, 0, if (row.item != null) "Cancel" else "Remove")
-                menu.setOnMenuItemClickListener {
+                val choices = listOf(if (row.item != null) "Cancel" else "Remove")
+                CrossRemoteDialogs.showAnchorMenu(this, anchor, choices) {
                     val item = row.item
                     val waiting = row.waiting
                     if (item != null) CrossSync.cancelItem(item) else if (waiting != null) pending.remove(waiting)
                     refresh()
-                    true
                 }
-                menu.show()
             }
             top.addView(dots)
         } else if (row.state == 3 && !row.cancelled && sending && row.item?.sourceUri != null) {
@@ -584,16 +572,11 @@ class CrossFilesActivity : CrossScreen() {
             val dots = icon(R.drawable.ic_cross_more, SECONDARY, 34)
             dots.setPadding(dp(8), dp(6), dp(2), dp(6))
             dots.setOnClickListener { anchor ->
-                val menu = PopupMenu(this, anchor)
-                menu.menu.add(0, 1, 0, "Open")
-                menu.menu.add(0, 2, 1, "Share")
-                menu.setOnMenuItemClickListener { mi ->
+                CrossRemoteDialogs.showAnchorMenu(this, anchor, listOf("Open", "Share")) {
                     val item = row.item!!
-                    if (mi.itemId == 1) CrossSync.openFile(this, item)
+                    if (it == 0) CrossSync.openFile(this, item)
                     else CrossSync.shareFile(this, item)
-                    true
                 }
-                menu.show()
             }
             top.addView(dots)
             line.isClickable = true

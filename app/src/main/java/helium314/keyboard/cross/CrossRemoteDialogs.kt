@@ -56,7 +56,7 @@ object CrossRemoteDialogs {
     fun glass(ctx: Context, radiusDp: Int = 22, kind: Int = CrossGlass.KEY) =
         CrossGlass(ctx.resources.displayMetrics.density, radiusDp.toFloat(), kind)
 
-    private fun popupBg(ctx: Context) = glass(ctx, 20, CrossGlass.PANEL)
+    private fun popupBg(ctx: Context) = glass(ctx, 26, CrossGlass.PANEL)
 
     /** A line that fades out towards both ends. */
     private fun line() = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
@@ -123,11 +123,11 @@ object CrossRemoteDialogs {
 
     private fun row(ctx: Context, label: String, color: Int, onClick: () -> Unit) = TextView(ctx).apply {
         text = label
-        textSize = 13.5f
+        textSize = 15f
         setTextColor(color)
         gravity = Gravity.CENTER
-        setPadding(dp(ctx, 16), dp(ctx, 11), dp(ctx, 16), dp(ctx, 11))
-        background = glass(ctx)
+        setPadding(dp(ctx, 24), dp(ctx, 13), dp(ctx, 24), dp(ctx, 13))
+        background = glass(ctx, 16, CrossGlass.FLAT)
         isClickable = true
         setOnClickListener { onClick() }
     }
@@ -165,14 +165,13 @@ object CrossRemoteDialogs {
         if (!title.isNullOrEmpty()) {
             root.addView(TextView(ctx).apply {
                 text = title
-                textSize = 16f
+                textSize = 17f
                 setTextColor(ACTION)
                 setShadowLayer(dp(ctx, 6).toFloat(), 0f, 0f, 0x885EB8FF.toInt())
                 setTypeface(typeface, Typeface.BOLD)
-                setPadding(dp(ctx, 16), dp(ctx, 12), dp(ctx, 16), dp(ctx, 10))
+                setPadding(dp(ctx, 20), dp(ctx, 16), dp(ctx, 20), dp(ctx, 10))
                 gravity = Gravity.CENTER_HORIZONTAL
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            root.addView(divider(ctx))
         }
         root.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1f))
 
@@ -243,12 +242,11 @@ object CrossRemoteDialogs {
         }
         var dlg: Dialog? = null
         items.forEachIndexed { idx, label ->
+            if (idx > 0) list.addView(divider(ctx))
             list.addView(row(ctx, label, if (label == "Delete") DANGER else TEXT) {
                 dlg?.dismiss()
                 onPick(idx)
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                setMargins(dp(ctx, 10), dp(ctx, 3), dp(ctx, 10), dp(ctx, 3))
-            })
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         val scroll = ScrollView(ctx).apply { addView(list) }
         dlg = buildDialog(ctx, title = title, body = scroll, narrow = true,
@@ -282,10 +280,13 @@ object CrossRemoteDialogs {
                     setPadding(0, dp(ctx, 3), 0, dp(ctx, 3))
                 }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             }
-            column.forEach { idx -> side.addView(choice(ctx, labels[idx], icons.getOrNull(idx), idx, ticked, fromLeft),
-                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                    setMargins(dp(ctx, 3), dp(ctx, 3), dp(ctx, 3), dp(ctx, 3))
-                }) }
+            column.forEachIndexed { row, idx ->
+                if (row > 0) side.addView(divider(ctx))
+                side.addView(choice(ctx, labels[idx], icons.getOrNull(idx), idx, ticked, fromLeft),
+                    LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                        setMargins(dp(ctx, 3), dp(ctx, 1), dp(ctx, 3), dp(ctx, 1))
+                    })
+            }
             grid.addView(side, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }
         val screen = ctx.resources.displayMetrics
@@ -303,6 +304,32 @@ object CrossRemoteDialogs {
             onNegative = { d -> d.dismiss(); onBack?.invoke() },
             width = minOf((screen.widthPixels * 0.94f).toInt(), dp(ctx, 400))
         )
+    }
+
+    /** A short list of actions that hangs under [anchor]. */
+    fun showAnchorMenu(ctx: Context, anchor: View, labels: List<String>, onPick: (Int) -> Unit) {
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = popupBg(ctx)
+            setPadding(0, dp(ctx, 4), 0, dp(ctx, 4))
+        }
+        var popup: PopupWindow? = null
+        labels.forEachIndexed { idx, label ->
+            if (idx > 0) box.addView(divider(ctx))
+            box.addView(row(ctx, label, if (label == "Delete") DANGER else TEXT) {
+                popup?.dismiss()
+                onPick(idx)
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        val any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+        box.measure(any, any)
+        val width = box.measuredWidth.coerceIn(dp(ctx, 150), (ctx.resources.displayMetrics.widthPixels * 0.85f).toInt())
+        popup = PopupWindow(box, width, WRAP_CONTENT, true).apply {
+            isOutsideTouchable = true
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            elevation = dp(ctx, 8).toFloat()
+        }
+        popup.showAsDropDown(anchor)
     }
 
     /** [label] with [icon] right before it, so that both can be centred together. */
@@ -340,7 +367,7 @@ object CrossRemoteDialogs {
             gravity = if (fromLeft) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
             minHeight = dp(ctx, 46)
             setPadding(dp(ctx, 7), dp(ctx, 6), dp(ctx, 7), dp(ctx, 6))
-            background = glass(ctx) // lights up while chosen
+            background = glass(ctx, 16, CrossGlass.FLAT) // lights up while chosen
             isSelected = ticked[idx]
             isClickable = true
             setOnClickListener {

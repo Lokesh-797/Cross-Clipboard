@@ -58,7 +58,7 @@ class CrossRemoteActivity : CrossScreen() {
 
     override fun onResume() {
         super.onResume()
-        rebuild() // a shortcut may have been added or changed
+        refreshOnReturn() // a shortcut may have been added or changed
     }
 
     private fun openEditor(id: String?) =

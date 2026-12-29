@@ -11,7 +11,6 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.SweepGradient
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.InputFilter
 import android.text.InputType
@@ -155,7 +154,7 @@ class DigitBoxes(context: Context) : LinearLayout(context) {
                 textSize = 18f
                 setTextColor(Color.WHITE)
                 setPadding(0, 0, 0, 0)
-                background = GradientDrawable().apply { setColor(0x22406CFF); cornerRadius = 8f * density; setStroke((1.2f * density).toInt(), 0xFF3A82F7.toInt()) }
+                background = CrossGlass(density, 12f, CrossGlass.WELL)
                 addTextChangedListener(object : TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
                     override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}

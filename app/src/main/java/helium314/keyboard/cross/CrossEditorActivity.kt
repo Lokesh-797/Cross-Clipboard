@@ -108,7 +108,7 @@ class CrossEditorActivity : CrossScreen() {
                         changed()
                     }
                     .setNegativeButton("Cancel", null)
-                    .show()
+                    .showGlass()
             }
         }
     }
@@ -155,7 +155,7 @@ class CrossEditorActivity : CrossScreen() {
             CrossPrefs.setKeyColor(this, colorKey, 0, 0)
             if (setTyped != null) setTyped(null) else changed()
         })
-        AlertDialog.Builder(this).setTitle(title).setItems(options.map { it.first }.toTypedArray()) { _, i -> options[i].second() }.show()
+        AlertDialog.Builder(this).setTitle(title).setItems(options.map { it.first }.toTypedArray()) { _, i -> options[i].second() }.showGlass()
     }
 
     private fun textDialog(title: String, value: String, done: (String?) -> Unit) {
@@ -165,7 +165,7 @@ class CrossEditorActivity : CrossScreen() {
                 val text = edit.text.toString().replace("\t", "").replace("\n", "").trim()
                 if (text.isNotEmpty()) done(text)
             }
-            .setNegativeButton("Cancel", null).show()
+            .setNegativeButton("Cancel", null).showGlass()
     }
 
     /** A key of the letter layout or numpad, whose output can be remapped. */
@@ -319,7 +319,7 @@ class CrossEditorActivity : CrossScreen() {
                 }
                 AlertDialog.Builder(this@CrossEditorActivity).setTitle("One line per row, space between keys").setView(edit)
                     .setPositiveButton("Save") { _, _ -> savePage(page, edit.text.toString().trim()) }
-                    .setNegativeButton("Cancel", null).show()
+                    .setNegativeButton("Cancel", null).showGlass()
             }
             button("Reset this screen") { savePage(page, null) }
         }

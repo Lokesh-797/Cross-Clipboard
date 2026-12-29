@@ -141,7 +141,7 @@ class CrossDiagnosticsActivity : CrossScreen() {
                         rebuild()
                     }
                     .setNegativeButton("Cancel", null)
-                    .show()
+                    .showGlass()
             }, 10)
         }
     }

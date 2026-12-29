@@ -8,10 +8,11 @@ import helium314.keyboard.keyboard.KeyboardSwitcher
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
-import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
@@ -28,14 +29,33 @@ import android.widget.TextView
 import helium314.keyboard.latin.utils.prefs
 import kotlin.math.roundToInt
 
-/** A system popup with one button has it in the middle, like our own popups. Call after show(). */
-fun AlertDialog.centreLoneButton() {
-    val button = listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE)
-        .mapNotNull { getButton(it) }.firstOrNull { it.visibility == View.VISIBLE } ?: return
-    val bar = button.parent as? LinearLayout ?: return
+/** Shows a system popup in the same card as our own popups. */
+fun AlertDialog.Builder.showGlass(): AlertDialog = show().also { it.dressUp() }
+
+/** The card, a centred glowing title, fine lines between rows and, if there is only one button, that in the middle. */
+fun AlertDialog.dressUp() {
+    val density = context.resources.displayMetrics.density
+    window?.setBackgroundDrawable(InsetDrawable(CrossGlass(density, 26f, CrossGlass.PANEL), (14 * density).toInt()))
+    findViewById<TextView>(context.resources.getIdentifier("alertTitle", "id", "android"))?.apply {
+        gravity = Gravity.CENTER
+        textAlignment = View.TEXT_ALIGNMENT_CENTER
+        setTextColor(CrossRemoteDialogs.ACTION)
+        setTypeface(typeface, Typeface.BOLD)
+        setShadowLayer(6 * density, 0f, 0f, 0x885EB8FF.toInt())
+    }
+    findViewById<TextView>(android.R.id.message)?.setTextColor(CrossRemoteDialogs.TEXT)
+    listView?.apply {
+        divider = ColorDrawable(0x3387B9F0)
+        dividerHeight = density.toInt().coerceAtLeast(1)
+    }
+    val buttons = listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL)
+        .mapNotNull { getButton(it) }.filter { it.visibility == View.VISIBLE }
+    buttons.forEach { it.setTextColor(CrossRemoteDialogs.ACTION); it.isAllCaps = false }
+    val only = buttons.singleOrNull() ?: return
+    val bar = only.parent as? LinearLayout ?: return
     // the spacer and the unused buttons would keep it pushed to one side
-    for (i in 0 until bar.childCount) bar.getChildAt(i).let { if (it !== button) it.visibility = View.GONE }
-    bar.gravity = android.view.Gravity.CENTER
+    for (i in 0 until bar.childCount) bar.getChildAt(i).let { if (it !== only) it.visibility = View.GONE }
+    bar.gravity = Gravity.CENTER
 }
 
 /** Dark card based screens with fixed colours, so switches and buttons stay visible on every phone. */
@@ -56,23 +76,36 @@ abstract class CrossScreen : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             fitsSystemWindows = true
-            background = when {
-                tab == 2 -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(0xFF04060D.toInt(), 0xFF070C1F.toInt(), 0xFF050812.toInt()))
-                glass -> GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                    intArrayOf(0xFF070B16.toInt(), 0xFF0B1330.toInt(), 0xFF0A0E1E.toInt()))
-                else -> rounded(BACKGROUND, 0)
-            }
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFF0B1524.toInt(), 0xFF02060C.toInt(), 0xFF081120.toInt()))
         }
         root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         if (tab >= 0) root.addView(bottomBar())
         setContentView(root)
         rebuild()
+        justBuilt = true
+        // back leaves the app from any tab, also with other tabs kept open behind it
+        if (tab >= 0 && android.os.Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { finishAffinity() }
     }
+
+    private var justBuilt = false
+
+    /** For onResume: brings a tab that was kept open up to date, but does not build a new one twice. */
+    protected fun refreshOnReturn() {
+        if (justBuilt) justBuilt = false else rebuild()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (tab >= 0) finishAffinity() else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    protected fun glass(radius: Int, kind: Int = CrossGlass.KEY, lit: Boolean = false) =
+        CrossGlass(resources.displayMetrics.density, radius.toFloat(), kind).also { it.lit = lit }
 
     /** 0 File transfer, 1 Devices, 2 Remote, 3 Settings; -1 for the plain sub screens. */
     protected open val tab: Int get() = -1
-    protected val glass: Boolean get() = tab >= 0
     /** Header of a tab screen; the default is just the title. */
     protected open fun tabHeader(): View? = null
 
@@ -85,7 +118,7 @@ abstract class CrossScreen : Activity() {
                 startActivity(Intent(this, helium314.keyboard.settings.SettingsActivity::class.java))
             }
             .setNegativeButton("Not now") { _, _ -> onSkip?.invoke() }
-            .show()
+            .showGlass()
         return false
     }
 
@@ -106,7 +139,7 @@ abstract class CrossScreen : Activity() {
             Triple("Remote", helium314.keyboard.latin.R.drawable.ic_cross_remote, CrossRemoteActivity::class.java),
             Triple("Settings", helium314.keyboard.latin.R.drawable.ic_cross_settings, CrossSyncActivity::class.java))
         val bar = LinearLayout(this).apply {
-            setBackgroundColor(if (tab == 2) 0xFF060912.toInt() else 0xFF0A101F.toInt())
+            background = glass(24, CrossGlass.PANEL)
             setPadding(dp(4), dp(6), dp(4), dp(8))
         }
         tabs.forEachIndexed { index, (name, iconRes, target) ->
@@ -119,8 +152,8 @@ abstract class CrossScreen : Activity() {
                 isClickable = true
                 setOnClickListener {
                     if (!chosen) {
-                        startActivity(Intent(this@CrossScreen, target).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION))
-                        finish()
+                        startActivity(Intent(this@CrossScreen, target)
+                            .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
                         overridePendingTransition(0, 0)
                     }
                 }
@@ -155,8 +188,13 @@ abstract class CrossScreen : Activity() {
         layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
     }
 
-    protected fun glassDrawable(radius: Int, fill: Int = GLASS, stroke: Int = GLASS_STROKE) =
-        GradientDrawable().apply { setColor(fill); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke) }
+    /** The glass for a card or control; [fill] and [stroke] say what it is used for. */
+    protected fun glassDrawable(radius: Int, fill: Int = GLASS, stroke: Int = GLASS_STROKE): Drawable = when {
+        stroke == WARNING -> GradientDrawable().apply { setColor(fill); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke) }
+        fill == INPUT -> glass(radius, CrossGlass.WELL)
+        stroke == ACCENT || stroke == CHOSEN -> glass(radius, lit = true)
+        else -> glass(radius, if (radius >= 16) CrossGlass.PANEL else CrossGlass.KEY)
+    }
 
     protected fun pill(text: String, textColor: Int, background: Int, size: Float = 12f) = label(text, size, textColor).apply {
         setPadding(dp(10), dp(3), dp(10), dp(3))
@@ -166,10 +204,7 @@ abstract class CrossScreen : Activity() {
     /** Round icon holder as used for devices and settings rows. */
     protected fun iconTile(res: Int, tint: Int = 0xFF6CB8FF.toInt(), size: Int = 44, round: Boolean = true) = LinearLayout(this).apply {
         gravity = Gravity.CENTER
-        background = GradientDrawable().apply {
-            setColor(0x33406CFF); setStroke(dp(1), 0x44406CFF)
-            if (round) shape = GradientDrawable.OVAL else cornerRadius = dp(12).toFloat()
-        }
+        background = glass(if (round) 999 else 14)
         addView(icon(res, tint, size / 2))
         layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
     }
@@ -178,8 +213,7 @@ abstract class CrossScreen : Activity() {
     protected fun fancyButton(text: String, iconRes: Int? = null, danger: Boolean = false, action: () -> Unit) = LinearLayout(this).apply {
         gravity = Gravity.CENTER
         setPadding(dp(14), dp(14), dp(14), dp(14))
-        background = if (danger) GradientDrawable().apply { setColor(0x33B00020); cornerRadius = dp(14).toFloat(); setStroke(dp(1), 0xFF7A2630.toInt()) }
-        else GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFF6A5CF5.toInt(), 0xFF22B8EA.toInt())).apply { cornerRadius = dp(14).toFloat() }
+        background = glass(22, lit = !danger)
         isClickable = true
         setOnClickListener { action() }
         val color = if (danger) 0xFFFF6B6B.toInt() else Color.WHITE
@@ -231,7 +265,7 @@ abstract class CrossScreen : Activity() {
                 catch (e: IllegalArgumentException) { Toast.makeText(this, "Not a colour", Toast.LENGTH_SHORT).show() }
             }
             .setNeutralButton("Default") { _, _ -> done(0) }
-            .show()
+            .showGlass()
     }
 
 
@@ -261,9 +295,6 @@ abstract class CrossScreen : Activity() {
 
     protected fun rounded(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
 
-    private fun pressable(color: Int, radius: Int) =
-        RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), rounded(color, radius), rounded(Color.WHITE, radius))
-
     protected fun LinearLayout.addSpaced(view: View, top: Int) =
         addView(view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(top) })
 
@@ -271,7 +302,7 @@ abstract class CrossScreen : Activity() {
         if (title != null) list.addSpaced(label(title, 14f, ACCENT).apply { setPadding(dp(8), 0, 0, 0) }, 16)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = if (glass) glassDrawable(20) else rounded(CARD, 20)
+            background = glass(22, CrossGlass.PANEL)
             setPadding(dp(14), dp(10), dp(14), dp(14))
             build()
         }
@@ -291,7 +322,7 @@ abstract class CrossScreen : Activity() {
         label(text, 15f, TEXT).apply {
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = pressable(if (primary) ACCENT else BUTTON, 24)
+            background = glass(24, lit = primary)
             isClickable = true
             setOnClickListener { action() }
         }.also { addSpaced(it, 8) }
@@ -299,8 +330,8 @@ abstract class CrossScreen : Activity() {
     /** A row that opens another screen. */
     protected fun LinearLayout.entry(title: String, summary: String, action: () -> Unit) = addSpaced(LinearLayout(context).apply {
         gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(6), dp(10), dp(6), dp(10))
-        background = pressable(CARD, 12)
+        setPadding(dp(14), dp(10), dp(12), dp(10))
+        background = glass(18)
         isClickable = true
         setOnClickListener { action() }
         addView(LinearLayout(context).apply {
@@ -309,7 +340,7 @@ abstract class CrossScreen : Activity() {
             addView(label(summary, 13f, SECONDARY))
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         addView(label("›", 26f, SECONDARY))
-    }, 2)
+    }, 6)
 
     protected fun LinearLayout.toggle(text: String, checked: Boolean, changed: (Boolean) -> Unit) = Switch(context).apply {
         this.text = text
@@ -329,7 +360,7 @@ abstract class CrossScreen : Activity() {
         textSize = 16f
         setTextColor(TEXT)
         setHintTextColor(SECONDARY)
-        background = rounded(BUTTON, 14)
+        background = glass(16, CrossGlass.WELL)
         setPadding(dp(14), dp(12), dp(14), dp(12))
     }.also { addSpaced(it, 8) }
 
@@ -352,14 +383,17 @@ abstract class CrossScreen : Activity() {
     }
 
     companion object {
-        const val BACKGROUND = 0xFF0F0F11.toInt()
-        const val CARD = 0xFF1D1D21.toInt()
-        const val BUTTON = 0xFF33333A.toInt()
+        const val BACKGROUND = 0xFF02060C.toInt()
+        const val CARD = 0xFF131E2F.toInt()
+        const val BUTTON = 0xFF1B2940.toInt()
         const val ACCENT = 0xFF3A82F7.toInt()
         const val TEXT = 0xFFF5F5F7.toInt()
         const val SECONDARY = 0xFFA2A2AB.toInt()
         const val GLASS = 0x99111B33.toInt()
         const val GLASS_STROKE = 0x663A82F7
+        private const val INPUT = 0x22000000 // fill of a box that is typed into
+        private const val CHOSEN = 0xFF5EB8FF.toInt()
+        private const val WARNING = 0xFFB8860B.toInt()
         const val LAST_TAB = "cross_last_tab"
     }
 }

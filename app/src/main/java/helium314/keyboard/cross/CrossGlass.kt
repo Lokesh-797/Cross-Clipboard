@@ -80,6 +80,7 @@ class CrossGlass(private val density: Float, private val radius: Float, private 
         val r = corner(box)
         // a circle, like the joystick, gets a round gloss that stays inside it
         val round = r >= box.width() / 2 - 1 && r >= box.height() / 2 - 1
+        if (kind == FLAT && !lit && !pressed) return // a row of a list: the line under it is all it shows
         canvas.drawRoundRect(box, r, r, body)
         if (round) canvas.drawOval(box.left + box.width() * 0.17f, box.top + box.height() * 0.05f,
             box.right - box.width() * 0.17f, box.top + box.height() * 0.46f, shine)
@@ -117,5 +118,6 @@ class CrossGlass(private val density: Float, private val radius: Float, private 
         const val KEY = 0 // something to press
         const val PANEL = 1 // a card or popup that holds things
         const val WELL = 2 // a large sunken surface, like the touchpad
+        const val FLAT = 3 // a row or cell of a list
     }
 }

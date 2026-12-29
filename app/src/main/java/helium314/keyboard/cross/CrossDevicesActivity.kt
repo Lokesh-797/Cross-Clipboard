@@ -19,7 +19,6 @@ import android.view.Gravity
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.PopupMenu
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
@@ -162,7 +161,7 @@ class CrossDevicesActivity : CrossScreen() {
             .setView(box)
             .setPositiveButton("Close", null)
             .setOnDismissListener { qrDialog = null }
-            .show().also { it.centreLoneButton() }
+            .showGlass()
     }
 
     private fun launchQrScanner() {
@@ -207,7 +206,7 @@ class CrossDevicesActivity : CrossScreen() {
                     "2. On one device keep this Devices screen open: it shows a 6 digit code.\n" +
                     "3. On the other device enter the code under \"Join Another Device\" or scan the QR code.\n\n" +
                     "Pairing only works while this screen is open. Already paired devices connect automatically in the background.")
-            .setPositiveButton("OK", null).show().centreLoneButton()
+            .setPositiveButton("OK", null).showGlass()
     }
 
     private fun showTroubleshootDialog() {
@@ -272,26 +271,19 @@ class CrossDevicesActivity : CrossScreen() {
                 }
             }
             .setNegativeButton("Close", null)
-            .show()
+            .showGlass()
     }
 
     /** Pairing-related actions only (clipboard actions live on Settings tab). */
     private fun menu(anchor: View) {
-        PopupMenu(this, anchor).apply {
-            menu.add(0, 1, 0, "Troubleshoot / Connect via IP")
-            menu.add(0, 2, 1, "Forget all devices")
-            setOnMenuItemClickListener {
-                when (it.itemId) {
-                    1 -> showTroubleshootDialog()
-                    2 -> AlertDialog.Builder(this@CrossDevicesActivity).setTitle("Forget all saved devices?")
+        CrossRemoteDialogs.showAnchorMenu(this, anchor, listOf("Troubleshoot / Connect via IP", "Forget all devices")) {
+            if (it == 0) showTroubleshootDialog()
+            else AlertDialog.Builder(this@CrossDevicesActivity).setTitle("Forget all saved devices?")
                         .setPositiveButton("Forget") { _, _ ->
                             CrossSync.saved(this@CrossDevicesActivity).forEach { d -> CrossSync.forget(this@CrossDevicesActivity, d) }
                             rebuild()
-                        }.setNegativeButton("Cancel", null).show()
-                }
-                true
-            }
-        }.show()
+                        }.setNegativeButton("Cancel", null).showGlass()
+        }
     }
 
     private fun styledSwitch(checked: Boolean, changed: (Boolean) -> Unit) = Switch(this).apply {
@@ -336,7 +328,7 @@ class CrossDevicesActivity : CrossScreen() {
         val isDefault = CrossSync.defaultDeviceId(this) == device.id
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = glassDrawable(14, 0xFF101D3B.toInt(), 0xFF2D5190.toInt())
+            background = glassDrawable(18, 0xFF101D3B.toInt(), 0xFF2D5190.toInt())
             setPadding(dp(12), dp(8), dp(12), dp(8))
         }
         val popup = android.widget.PopupWindow(container, dp(200), android.view.ViewGroup.LayoutParams.WRAP_CONTENT, true).apply {
@@ -393,7 +385,7 @@ class CrossDevicesActivity : CrossScreen() {
             AlertDialog.Builder(this).setTitle("Forget ${device.name}?")
                 .setMessage("This device will be disconnected on both sides until re-paired.")
                 .setPositiveButton("Forget") { _, _ -> CrossSync.forget(this, device); rebuild() }
-                .setNegativeButton("Cancel", null).show()
+                .setNegativeButton("Cancel", null).showGlass()
         }
         container.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         val xOff = anchor.width - container.measuredWidth

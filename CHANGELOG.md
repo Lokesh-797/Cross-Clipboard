@@ -2,6 +2,13 @@
 
 ## 2026-12-29
 
+### Glass look in the whole app and on the PC, popups as plain lists, quicker tabs
+Phone and PC update.
+- Every popup is a rounded glass card with a glowing centred title and fine lines between the rows. Chosen cells light up. This includes the File transfer and Devices menus and the system messages.
+- All phone screens (File transfer, Devices, Remote, Settings and their sub screens) use the glass cards, buttons and boxes. The keys of the keyboards look as before.
+- The PC app has the same cards and buttons, lines in its small menus, and its own popups in place of the Windows message boxes.
+- Changing tabs on the phone is quicker: a tab that was open is brought back instead of being built again. Back still leaves the app.
+
 ### Glass look on the Remote tab
 Phone update only.
 - The Remote tab, its popups and its screens have a dark glass look: glowing rims, glossy rounded buttons that light up blue while pressed or chosen, and lines that fade out at the ends.

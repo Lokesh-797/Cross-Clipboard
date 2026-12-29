@@ -103,15 +103,15 @@ object CrossCustomApps {
                 row.text = CrossRemoteDialogs.withIcon(activity, app.name, app.picture?.invoke(), 30, tint = false)
                 row.setTextColor(android.graphics.Color.WHITE)
                 row.gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
-                row.background = CrossRemoteDialogs.glass(activity)
+                row.background = CrossRemoteDialogs.glass(activity, 16, CrossGlass.FLAT)
                 return row
             }
         }
 
         init {
             val list = ListView(activity).apply {
-                divider = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
-                dividerHeight = (5 * density).toInt()
+                divider = android.graphics.drawable.ColorDrawable(0x3387B9F0)
+                dividerHeight = density.toInt().coerceAtLeast(1)
                 selector = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
             }
             list.adapter = adapter

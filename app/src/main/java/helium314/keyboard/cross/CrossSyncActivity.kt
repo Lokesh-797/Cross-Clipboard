@@ -65,7 +65,7 @@ class CrossSyncActivity : CrossScreen() {
                 CrossSync.answerApproval(false, false, this)
                 approvalDialogShown = null
             }
-            .show()
+            .showGlass()
     }
 
     private val ticker = object : Runnable {
@@ -80,7 +80,7 @@ class CrossSyncActivity : CrossScreen() {
         super.onResume()
         resumed = true
         CrossSync.onChange = { if (resumed && !isFinishing) updateChip() }
-        rebuild()
+        refreshOnReturn()
         handler.post(ticker)
     }
 
@@ -137,7 +137,7 @@ class CrossSyncActivity : CrossScreen() {
         if (items.isEmpty()) {
             AlertDialog.Builder(this).setTitle("Clipboard History")
                 .setMessage("No synced clipboard items yet.")
-                .setPositiveButton("Close", null).show().centreLoneButton()
+                .setPositiveButton("Close", null).showGlass()
             return
         }
         val labels = items.map { e ->
@@ -154,7 +154,7 @@ class CrossSyncActivity : CrossScreen() {
                 toast("Clipboard history cleared")
             }
             .setNegativeButton("Close", null)
-            .show()
+            .showGlass()
     }
 
     private fun showRestoreSnippetsDialog(hidden: Set<String>) {
@@ -168,7 +168,7 @@ class CrossSyncActivity : CrossScreen() {
                 showSnippetsDialog()
             }
             .setNegativeButton("Close") { _, _ -> showSnippetsDialog() }
-            .show().centreLoneButton()
+            .showGlass()
     }
 
     private fun showSnippetsDialog() {
@@ -202,7 +202,7 @@ class CrossSyncActivity : CrossScreen() {
                         }
                     }
                     .setNegativeButton("Cancel", null)
-                    .show()
+                    .showGlass()
             }
             .setNegativeButton("Close", null)
         if (hidden.isNotEmpty()) {
@@ -230,11 +230,12 @@ class CrossSyncActivity : CrossScreen() {
                         showSnippetsDialog()
                     }
                     .setNegativeButton("Cancel", null)
-                    .show()
+                    .showGlass()
                 true
             }
         }
         snippetDialog.show()
+        snippetDialog.dressUp()
     }
 
     private fun styledSwitch(checked: Boolean, changed: (Boolean) -> Unit) = Switch(this).apply {

@@ -2407,12 +2407,12 @@ def tray_image():
 
 
 # ---------------------------------------------------------------- UI theme and HD widgets
-BG1, BG2 = "#060d20", "#0b1736"          # deep midnight navy gradient (matches Android)
-BG, CARD, CARD2 = "#08122b", "#0f1e40", "#172b57"
-CARD_TOP = "#345996"                     # subtle glass top rim highlight
-BORDER, ACCENT, INDIGO = "#274b85", "#2fd8f5", "#6d5df6"
+BG1, BG2 = "#0b1524", "#081120"          # deep navy gradient (matches Android)
+BG, CARD, CARD2 = "#0a1322", "#131e2f", "#1b2940"
+CARD_TOP = "#afcdf2"                     # the light on the upper rim of the glass
+BORDER, ACCENT, INDIGO = "#46658c", "#2fd8f5", "#6d5df6"
 GREEN, AMBER, RED = "#3ce08e", "#f6bd41", "#f45562"
-FG, DIM, TRACK, NAVBG = "#f5f8ff", "#98aed2", "#1c2d52", "#0c1836"
+FG, DIM, TRACK, NAVBG = "#f5f8ff", "#98aed2", "#1c2a44", "#0d1728"
 EMOJI = "Segoe UI Emoji"
 
 
@@ -2625,41 +2625,69 @@ def make_widgets(tk, ttk, scale=1.0):
         lbl._img = img
         return lbl
 
-    def _rounded_card_photo(w, h, r, fill, outline, bg, top_rim=None):
-        key = ("card", w, h, r, fill, outline, bg, top_rim)
+    def _rim(size, box, r, width, top, middle, bottom):
+        """An outline that catches the light: bright above, dim at the sides, brighter again below."""
+        w, h = size
+        mask = Image.new("L", size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle(box, r, outline=255, width=width)
+        light = _vgrad_rgb(w, h, top, bottom, c_mid=middle).convert("RGBA")
+        light.putalpha(mask)
+        return light
+
+    def _gloss(img, box, r, height, strength):
+        """A shine that fades out downwards, kept inside the rounded shape [box]."""
+        x0, y0, x1, y1 = box
+        height = max(1, int(min(height, y1 - y0)))
+        fade = Image.linear_gradient("L").resize((img.width, height)).point(lambda v: (255 - v) * strength // 255)
+        alpha = Image.new("L", img.size, 0)
+        alpha.paste(fade, (0, y0))
+        shape = Image.new("L", img.size, 0)
+        ImageDraw.Draw(shape).rounded_rectangle(box, r, fill=255)
+        shine = Image.new("RGBA", img.size, (255, 255, 255, 0))
+        shine.putalpha(Image.composite(alpha, Image.new("L", img.size, 0), shape))
+        img.alpha_composite(shine)
+
+    def _rounded_card_photo(w, h, r, fill, outline, bg, sheen=0):
+        key = ("card", w, h, r, fill, outline, bg, sheen)
 
         def build():
             aa = 2
             W_, H_, R_ = w * aa, h * aa, max(2, int(r * aa))
+            box = (aa, aa, W_ - aa - 1, H_ - aa - 1)
             img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
-            d = ImageDraw.Draw(img)
-            d.rounded_rectangle((aa, aa, W_ - aa - 1, H_ - aa - 1), R_,
-                                fill=_hex_rgba(fill), outline=_hex_rgba(outline) if outline else None, width=aa)
-            if top_rim and W_ > R_ * 2 + 8:
-                d.line([(R_ + 2, aa + 1), (W_ - R_ - 2, aa + 1)], fill=_hex_rgba(top_rim, 140), width=aa)
+            ImageDraw.Draw(img).rounded_rectangle(box, R_, fill=_hex_rgba(fill))
+            # the shine stays in the padding: the widgets inside have the flat colour
+            if sheen:
+                _gloss(img, box, R_, sheen * aa, 24)
+            if outline:
+                img.alpha_composite(_rim((W_, H_), box, R_, aa + 1, mix(outline, CARD_TOP, 0.75),
+                                         mix(outline, bg, 0.3), outline))
             return _to_photo(img.resize((w, h), RS), bg=bg)
         return _keep(key, build)
 
-    def _pill_photo(w, h, r, fill, c1, c2, outline, bg, alpha=255):
-        key = ("pill", w, h, r, fill, c1, c2, outline, bg, alpha)
+    def _pill_photo(w, h, r, fill, c1, c2, outline, bg, lit=False):
+        key = ("pill", w, h, r, fill, c1, c2, outline, bg, lit)
 
         def build():
             aa = 2
-            W_, H_, R_ = w * aa, h * aa, min(int(r * aa), (h * aa) // 2 - 1, (w * aa) // 2 - 1)
-            R_ = max(R_, 2)
+            W_, H_ = w * aa, h * aa
+            R_ = max(min(int(r * aa), H_ // 2 - 1, W_ // 2 - 1), 2)
             box = (aa, aa, W_ - aa - 1, H_ - aa - 1)
-            img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
-            if c1 and c2:
-                grad = _hgrad_rgba(W_, H_, c1, c2, alpha=alpha)
-                mask = Image.new("L", (W_, H_), 0)
-                ImageDraw.Draw(mask).rounded_rectangle(box, R_, fill=255)
-                img.paste(grad, (0, 0), mask)
-                if outline:
-                    ImageDraw.Draw(img).rounded_rectangle(box, R_, outline=_hex_rgba(outline), width=aa)
+            shape = Image.new("L", (W_, H_), 0)
+            ImageDraw.Draw(shape).rounded_rectangle(box, R_, fill=255)
+            if c1 and c2:  # top and bottom of the glass, with its darker middle
+                body = _vgrad_rgb(W_, H_, c1, c2, c_mid=fill)
             else:
-                ImageDraw.Draw(img).rounded_rectangle(
-                    box, R_, fill=_hex_rgba(fill, alpha) if fill else None,
-                    outline=_hex_rgba(outline) if outline else None, width=aa if outline else 0)
+                body = _vgrad_rgb(W_, H_, mix(fill, "#ffffff", 0.13), mix(fill, "#ffffff", 0.05),
+                                  c_mid=mix(fill, "#000000", 0.2))
+            img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
+            img.paste(body.convert("RGBA"), (0, 0), shape)
+            side = min(int((H_ - 2 * aa) * 0.2), 7 * aa)
+            _gloss(img, (box[0] + side, box[1] + aa, box[2] - side, box[1] + int(H_ * 0.5)),
+                   max(2, R_ - side), H_ * 0.5, 80 if lit else 52)
+            edge = outline or "#5f86b8"
+            img.alpha_composite(_rim((W_, H_), box, R_, aa + 1, "#d6ecff" if lit else mix(edge, "#afcdf2", 0.7),
+                                     mix(edge, bg, 0.3), "#8ccbff" if lit else mix(edge, "#7fb2ea", 0.5)))
             return _to_photo(img.resize((w, h), RS), bg=bg)
         return _keep(key, build)
 
@@ -2686,8 +2714,7 @@ def make_widgets(tk, ttk, scale=1.0):
             self._draw_job = None
             if not self.winfo_exists():
                 return
-            rim = CARD_TOP if self.outline == BORDER else None
-            self._img = _rounded_card_photo(w, h, self.radius, self.fill, self.outline, self.pbg, top_rim=rim)
+            self._img = _rounded_card_photo(w, h, self.radius, self.fill, self.outline, self.pbg, sheen=self.pad)
             if self.bg_item is None:
                 self.bg_item = self.create_image(0, 0, image=self._img, anchor="nw", tags="frame")
             else:
@@ -2829,9 +2856,11 @@ def make_widgets(tk, ttk, scale=1.0):
             if not self.enabled:
                 self._img = _pill_photo(w, h, self.radius, "#131d36", None, None, "#223357", self.pbg)
                 fg = "#53688d"
-            elif self.kind == "grad":
-                a, b = (mix(fill, "#ffffff", 0.12), mix(hover, "#ffffff", 0.12)) if self.hover else (fill, hover)
-                self._img = _pill_photo(w, h, self.radius, None, a, b, None, self.pbg)
+            elif self.kind in ("grad", "pill_on"):  # lit glass: the main button, or the chosen one
+                lift = 0.1 if self.hover else 0
+                self._img = _pill_photo(w, h, self.radius, mix("#1d3f64", "#ffffff", lift),
+                                        mix("#4a76a6", "#ffffff", lift), mix("#336092", "#ffffff", lift),
+                                        None, self.pbg, lit=True)
             else:
                 now = hover if self.hover else fill
                 if self.kind == "danger" and self.hover:
@@ -3062,7 +3091,7 @@ def make_widgets(tk, ttk, scale=1.0):
                 d = ImageDraw.Draw(img)
                 pad = max(2, aa)
                 d.ellipse((pad, pad, S - pad, S - pad), fill=_hex_rgba("#12244c"),
-                          outline=_hex_rgba(ACCENT if active else "#315b9e", 225), width=max(2, int(1.6 * aa)))
+                          outline=_hex_rgba(ACCENT if active else "#45688e", 225), width=max(2, int(1.6 * aa)))
                 _draw_vector_icon(d, icon_name, S / 2.0, S / 2.0, S * 0.56,
                                   "#59c6ff" if active else "#6f9bd8", stroke=max(2, int(1.7 * aa)))
                 return _to_photo(img.resize((diam, diam), RS), bg=self.pbg)
@@ -3172,7 +3201,7 @@ def make_widgets(tk, ttk, scale=1.0):
                 y0, y1 = 4 * aa, H_ - 5 * aa
                 img = Image.new("RGBA", (W_, H_), _hex_rgba(NAVBG))
                 d = ImageDraw.Draw(img)
-                d.line([(0, 0), (W_, 0)], fill=_hex_rgba("#294a86"), width=aa * 2)
+                d.line([(0, 0), (W_, 0)], fill=_hex_rgba("#33496b"), width=aa * 2)
                 seg = W_ / len(self.items)
                 for i, (item_key, icon_name, label) in enumerate(self.items):
                     x0 = seg * i
@@ -3248,8 +3277,8 @@ def make_widgets(tk, ttk, scale=1.0):
                 for i in range(6):
                     active = i == cur_idx
                     d.rounded_rectangle((x, y, x + sz, y + sz), int(sz * 0.28),
-                                        fill=_hex_rgba("#091632"),
-                                        outline=_hex_rgba(ACCENT if active else "#315b9f"),
+                                        fill=_hex_rgba("#0b1320"),
+                                        outline=_hex_rgba(ACCENT if active else "#45688e"),
                                         width=max(aa, int((2.0 if active else 1.2) * aa)))
                     x += sz + gap * aa
                 return _to_photo(img.resize((w, h), RS), bg=self.pbg)
@@ -3280,7 +3309,7 @@ def make_widgets(tk, ttk, scale=1.0):
             self._bg_job = None
             if not self.winfo_exists():
                 return
-            strip = _vgrad_rgb(4, ph, BG1, BG2, c_mid="#091532")
+            strip = _vgrad_rgb(4, ph, BG1, BG2, c_mid="#0a1222")
             self._bg_img = ImageTk.PhotoImage(strip.resize((pw, ph), Image.NEAREST))
             if self.bg_item is None:
                 self.bg_item = self.create_image(0, 0, image=self._bg_img, anchor="nw", tags="bg")
@@ -3678,7 +3707,7 @@ def main():
     def make_modal(parent=root):
         """Creates a centered rounded dialog positioned ONLY after measuring so it never flashes small then grows."""
         close_modal()
-        card_wrap = W.Card(root, pad=4, fill=CARD, outline="#4a8be0", radius=16)
+        card_wrap = W.Card(root, pad=9, fill=CARD, outline="#7fb2ea", radius=18)
 
         class _ModalHandle(tk.Frame):
             def __init__(self, master):
@@ -3766,8 +3795,8 @@ def main():
             "sticky": "ns",
         })
     ])
-    style.configure("Dark.Vertical.TScrollbar", background="#2a4a82", troughcolor=CARD,
-                    bordercolor=CARD, lightcolor="#2a4a82", darkcolor="#2a4a82",
+    style.configure("Dark.Vertical.TScrollbar", background="#3b5a84", troughcolor=CARD,
+                    bordercolor=CARD, lightcolor="#3b5a84", darkcolor="#3b5a84",
                     relief="flat", borderwidth=0, width=S(6))
     style.map("Dark.Vertical.TScrollbar", background=[("active", "#3f6bb3"), ("pressed", "#4f7ec9")])
 
@@ -3800,7 +3829,7 @@ def main():
             widget.fit_width()
 
     def entry_box(parent, var, **kw):
-        return tk.Entry(parent, textvariable=var, bg="#091632", fg=FG, insertbackground=FG, relief="flat", font=font(11),
+        return tk.Entry(parent, textvariable=var, bg="#0b1320", fg=FG, insertbackground=FG, relief="flat", font=font(11),
                         highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT, **kw)
 
     # ------------------------------------------------------------------ transfer model
@@ -4229,7 +4258,7 @@ def main():
         """Short message above the tab bar, so a click visibly did something."""
         if popup_toast["label"] is None:
             popup_toast["label"] = tk.Label(root, bg="#1c3a6e", fg=FG, font=font(9, True), padx=S(18), pady=S(9),
-                                            highlightthickness=1, highlightbackground="#4a8be0")
+                                            highlightthickness=1, highlightbackground="#7fb2ea")
         label = popup_toast["label"]
         label.configure(text=text)
         label.place(relx=0.5, rely=1.0, y=-S(72), anchor="s")
@@ -4657,25 +4686,27 @@ def main():
         can_open = f["state"] == "done" and bool(target_path) and os.path.exists(target_path)
         menu_items = []
         if can_open:
-            menu_items.append(("open", "Open file", "file", FG, "#ffffff", "#183768", True))
-            menu_items.append(("reveal", "Show in folder", "folder", ACCENT, "#ffffff", "#183768", True))
+            menu_items.append(("open", "Open file", "file", FG, "#ffffff", "#27405f", True))
+            menu_items.append(("reveal", "Show in folder", "folder", ACCENT, "#ffffff", "#27405f", True))
         elif can_retry:
-            menu_items.append(("retry", "Retry", "refresh", ACCENT, "#ffffff", "#183768", True))
+            menu_items.append(("retry", "Retry", "refresh", ACCENT, "#ffffff", "#27405f", True))
         elif can_cancel:
             menu_items.append(("cancel", "Cancel", "cancel", "#ff7582", "#ffb0b8", "#3d1a2c", True))
         else:
             menu_items.append((None, ("Cancelled" if f["state"] == "cancelled" else "Cancel"), "cancel",
-                               "#5c7094", "#5c7094", "#122347", False))
+                               "#5c7094", "#5c7094", "#131e2f", False))
         win = tk.Toplevel(root)
         active_menu["win"] = win
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg="#2d5190")
-        body = tk.Frame(win, bg="#122347", padx=S(4), pady=S(3))
+        win.configure(bg="#6a90bf")
+        body = tk.Frame(win, bg="#131e2f", padx=S(4), pady=S(3))
         body.pack(fill="both", expand=True, padx=1, pady=1)
         item_w, item_h = S(142 if can_open else 112), S(32)
-        for action, label, icon_name, fg_norm, fg_hov, bg_hov, enabled in menu_items:
-            item = tk.Canvas(body, width=item_w, height=item_h, bg="#122347",
+        for index, (action, label, icon_name, fg_norm, fg_hov, bg_hov, enabled) in enumerate(menu_items):
+            if index:
+                tk.Frame(body, height=1, bg="#2b3f5e").pack(fill="x", padx=S(8))
+            item = tk.Canvas(body, width=item_w, height=item_h, bg="#131e2f",
                              highlightthickness=0, bd=0, cursor="hand2" if enabled else "arrow")
             item.pack(fill="x")
             item._icon = W.make_icon(icon_name, 15, fg_norm, bg=None)
@@ -4823,7 +4854,7 @@ def main():
                 line = tk.Frame(rows_frame, bg=CARD)
                 line.pack(fill="x", pady=S(5))
                 W.icon_widget(line, file_icon(f["name"]), size=38, color="#6cb8ff",
-                              tile_bg="#162e5e", tile_border="#2a4f8f", round_tile=False, bg=CARD).pack(side="left", padx=(0, S(10)))
+                              tile_bg="#1d2e47", tile_border="#45688e", round_tile=False, bg=CARD).pack(side="left", padx=(0, S(10)))
                 menu_button = W.icon_widget(line, "dots", size=22, color=DIM, bg=CARD)
                 menu_button.configure(cursor="hand2")
                 menu_button.pack(side="right", padx=(S(4), 0))
@@ -4915,22 +4946,24 @@ def main():
             active_menu["win"] = win
             win.overrideredirect(True)
             win.attributes("-topmost", True)
-            win.configure(bg="#2d5190")
-            body = tk.Frame(win, bg="#122347", padx=S(3), pady=S(3))
+            win.configure(bg="#6a90bf")
+            body = tk.Frame(win, bg="#131e2f", padx=S(3), pady=S(3))
             body.pack(fill="both", expand=True, padx=1, pady=1)
-            for d in devs:
+            for index, d in enumerate(devs):
+                if index:
+                    tk.Frame(body, height=1, bg="#2b3f5e").pack(fill="x", padx=S(8))
                 d_on = d["ip"] in online
                 d_def = bool(def_id and d.get("id") == def_id)
                 d_txt = f"{'●' if d_on else '○'}  {d['name']}{'  (Default)' if d_def else ''}"
                 iw, ih = S(230), S(30)
-                cv = tk.Canvas(body, width=iw, height=ih, bg="#122347", highlightthickness=0, bd=0, cursor="hand2")
+                cv = tk.Canvas(body, width=iw, height=ih, bg="#131e2f", highlightthickness=0, bd=0, cursor="hand2")
                 cv.pack(fill="x")
                 cv._hover = False
 
                 def draw(cv=cv, t=d_txt, sel=(d["ip"] == state["target"])):
                     cv.delete("all")
                     if cv._hover or sel:
-                        cv.create_rectangle(0, 0, iw, ih, fill="#1f3b70" if cv._hover else "#17305c", outline="")
+                        cv.create_rectangle(0, 0, iw, ih, fill="#27405f" if cv._hover else "#22344e", outline="")
                     cv.create_text(S(12), ih // 2, text=t, fill=FG, font=font(9, sel), anchor="w")
 
                 cv.bind("<Enter>", lambda e, cv=cv, dr=draw: (setattr(cv, "_hover", True), dr()))
@@ -5244,18 +5277,18 @@ def main():
                 prev = txt.replace("\r\n", " ").replace("\n", " ").strip()
                 if len(prev) > 120:
                     prev = prev[:117] + "..."
-                row = tk.Frame(sc.inner, bg="#0d1f45", padx=S(12), pady=S(9),
-                               highlightthickness=1, highlightbackground="#254275")
+                row = tk.Frame(sc.inner, bg="#18253a", padx=S(12), pady=S(9),
+                               highlightthickness=1, highlightbackground="#33496b")
                 row.pack(fill="x", pady=(0, S(8)), padx=(0, S(4)))
-                left = tk.Frame(row, bg="#0d1f45")
+                left = tk.Frame(row, bg="#18253a")
                 left.pack(side="left", fill="x", expand=True, padx=(0, S(10)))
-                lbl_txt = tk.Label(left, text=prev, bg="#0d1f45", fg=FG, font=font(9),
+                lbl_txt = tk.Label(left, text=prev, bg="#18253a", fg=FG, font=font(9),
                                    anchor="w", justify="left", wraplength=S(330))
                 lbl_txt.pack(fill="x", anchor="w")
-                badge_row = tk.Frame(left, bg="#0d1f45")
+                badge_row = tk.Frame(left, bg="#18253a")
                 badge_row.pack(fill="x", pady=(S(4), 0))
                 is_pc = src == "This PC"
-                tk.Label(badge_row, text=src, bg="#1b3461" if not is_pc else "#182b4f",
+                tk.Label(badge_row, text=src, bg="#1d2e47" if not is_pc else "#1a273d",
                          fg="#7cc4ff" if not is_pc else DIM, font=font(7, True),
                          padx=S(7), pady=S(1)).pack(side="left")
                 W.Btn(row, "Copy", lambda t=txt: send_item(t),
@@ -5271,7 +5304,7 @@ def main():
         rbody = tk.Frame(rdlg, bg=CARD, padx=S(16), pady=S(14))
         rbody.pack(fill="both", expand=True, padx=1, pady=1)
         lab(rbody, "Select one snippet to restore", 12, FG, True, bg=CARD).pack(anchor="w", pady=(0, S(8)))
-        rlb = tk.Listbox(rbody, bg="#0b1d42", fg=FG, selectbackground="#2453a6", selectforeground="#ffffff",
+        rlb = tk.Listbox(rbody, bg="#0d1522", fg=FG, selectbackground="#2453a6", selectforeground="#ffffff",
                          relief="flat", bd=0, highlightthickness=1, highlightbackground=BORDER,
                          font=(EMOJI, 10), height=min(10, max(4, len(hidden_list))), width=38)
         rlb.pack(fill="both", expand=True)
@@ -5325,7 +5358,7 @@ def main():
             row_widgets.clear()
             for idx, (item, is_custom) in enumerate(combined):
                 sel = idx == selected_idx["i"]
-                rbg = "#204485" if sel else "#0d1f45"
+                rbg = "#204485" if sel else "#18253a"
                 rbor = "#4aa8ff" if sel else "#213c6e"
                 rf = tk.Frame(sc.inner, bg=rbg, padx=S(10), pady=S(6),
                               highlightthickness=1, highlightbackground=rbor, cursor="hand2")
@@ -5418,9 +5451,27 @@ def main():
     bd.columnconfigure(1, weight=1)
     bd.rowconfigure(1, weight=1)
 
+    def popup(title, text, ok="OK", on_ok=None):
+        """A message or question in the glass card. With [on_ok] there is also a Back button."""
+        handle = make_modal()
+        tk.Label(handle, text=title, bg=CARD, fg="#5eb8ff", font=font(13, True)).pack(padx=S(28), pady=(S(14), S(8)))
+        tk.Frame(handle, height=1, bg="#2b3f5e").pack(fill="x", padx=S(12))
+        tk.Label(handle, text=text, bg=CARD, fg=FG, font=font(10), justify="center",
+                 wraplength=S(360)).pack(padx=S(20), pady=S(14))
+        buttons = tk.Frame(handle, bg=CARD)
+        buttons.pack(pady=(0, S(12)))
+
+        def done():
+            handle.destroy()
+            if on_ok:
+                on_ok()
+
+        if on_ok:
+            W.Btn(buttons, "Back", handle.destroy, kind="pill", height=32, width=96).pack(side="left", padx=S(6))
+        W.Btn(buttons, ok, done, kind="grad", height=32, width=96).pack(side="left", padx=S(6))
+
     def show_devices_help():
-        from tkinter import messagebox
-        messagebox.showinfo(
+        popup(
             "How to pair",
             "1. Put both devices on the same WiFi or hotspot.\n"
             "2. Keep this Devices screen open on one device to show its 6-digit code or QR.\n"
@@ -5429,14 +5480,14 @@ def main():
         )
 
     def forget_all_devices():
-        from tkinter import messagebox
         if not config.get("devices"):
             toast("No saved devices to forget")
             return
-        if not messagebox.askyesno("Forget all devices?", "Disconnect and forget every saved device on both sides?"):
-            return
-        for d in list(config.get("devices", [])):
-            forget_device(d)
+        def forget():
+            for d in list(config.get("devices", [])):
+                forget_device(d)
+
+        popup("Forget all devices?", "Disconnect and forget every saved device on both sides?", "Forget", forget)
 
     def devices_menu(anchor):
         close_menu()
@@ -5444,13 +5495,13 @@ def main():
         active_menu["win"] = win
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg="#2d5190")
-        body = tk.Frame(win, bg="#122347", padx=S(3), pady=S(3))
+        win.configure(bg="#6a90bf")
+        body = tk.Frame(win, bg="#131e2f", padx=S(3), pady=S(3))
         body.pack(fill="both", expand=True, padx=1, pady=1)
 
         def add_item(label_text, icon_name, action):
             iw, ih = S(218), S(30)
-            cv = tk.Canvas(body, width=iw, height=ih, bg="#122347", highlightthickness=0, bd=0, cursor="hand2")
+            cv = tk.Canvas(body, width=iw, height=ih, bg="#131e2f", highlightthickness=0, bd=0, cursor="hand2")
             cv.pack(fill="x")
             cv._icon = W.make_icon(icon_name, 14, FG, bg=None)
             cv._hover = False
@@ -5458,7 +5509,7 @@ def main():
             def draw():
                 cv.delete("all")
                 if cv._hover:
-                    cv.create_rectangle(0, 0, iw, ih, fill="#1f3b70", outline="")
+                    cv.create_rectangle(0, 0, iw, ih, fill="#27405f", outline="")
                 cv.create_image(S(14), ih // 2, image=cv._icon)
                 cv.create_text(S(30), ih // 2, text=label_text, fill=FG, font=font(9, False), anchor="w")
 
@@ -5551,9 +5602,9 @@ def main():
 
     pair_left = tk.Frame(pair_body_grid, bg=CARD)
     pair_left.grid(row=0, column=0, sticky="nsew", padx=(0, S(10)))
-    pin_box = W.Card(pair_left, pad=6, fill="#0b1d42", outline="#34b3f0", radius=14)
+    pin_box = W.Card(pair_left, pad=6, fill="#0d1522", outline="#34b3f0", radius=14)
     pin_box.pack(fill="x", pady=(0, S(8)))
-    tk.Label(pin_box.body, textvariable=pin_var, font=("Consolas", 22, "bold"), bg="#0b1d42", fg="#52e2ff").pack(fill="x")
+    tk.Label(pin_box.body, textvariable=pin_var, font=("Consolas", 22, "bold"), bg="#0d1522", fg="#52e2ff").pack(fill="x")
     pin_btns = tk.Frame(pair_left, bg=CARD)
     pin_btns.pack(fill="x")
     pin_btns.columnconfigure(0, weight=1, uniform="q")
@@ -5564,7 +5615,7 @@ def main():
     # Tall right QR preview tile with faint dummy QR pattern + centered "Show QR" label
     qr_size = S(96)
     qr_cv = tk.Canvas(pair_body_grid, width=qr_size, height=qr_size, bg="#0a1633",
-                      highlightthickness=1, highlightbackground="#2d5190", bd=0, cursor="hand2")
+                      highlightthickness=1, highlightbackground="#6a90bf", bd=0, cursor="hand2")
     qr_cv.grid(row=0, column=1, sticky="ns")
     _dummy_qr = qr_image("crossclip://preview/show-qr", qr_size)
     if _dummy_qr is not None:
@@ -5685,16 +5736,16 @@ def main():
         active_menu["win"] = win
         win.overrideredirect(True)
         win.attributes("-topmost", True)
-        win.configure(bg="#2d5190")
-        body = tk.Frame(win, bg="#101d3b", padx=S(6), pady=S(6))
+        win.configure(bg="#6a90bf")
+        body = tk.Frame(win, bg="#18253a", padx=S(6), pady=S(6))
         body.pack(fill="both", expand=True, padx=1, pady=1)
 
         def add_action_row(label_text, action, color=FG, bold=False, toggle_val=None):
             iw, ih = S(204), S(36)
-            row = tk.Frame(body, bg="#101d3b", width=iw, height=ih, cursor="hand2")
+            row = tk.Frame(body, bg="#18253a", width=iw, height=ih, cursor="hand2")
             row.pack_propagate(False)
             row.pack(fill="x", pady=1)
-            lbl = tk.Label(row, text=label_text, bg="#101d3b",
+            lbl = tk.Label(row, text=label_text, bg="#18253a",
                            fg=color, font=font(9, bold), anchor="w")
             lbl.pack(side="left", padx=(S(10), 0))
             tog = None
@@ -5713,22 +5764,22 @@ def main():
                 cy = (th * aa) // 2
                 dr.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(255, 255, 255, 255))
                 photo = _ITk.PhotoImage(im.resize((tw, th), _Img.LANCZOS))
-                sw_lbl = tk.Label(row, image=photo, bg="#101d3b", bd=0, cursor="hand2")
+                sw_lbl = tk.Label(row, image=photo, bg="#18253a", bd=0, cursor="hand2")
                 sw_lbl._img = photo
                 sw_lbl.pack(side="right", padx=(0, S(8)))
                 tog = sw_lbl
 
             def on_enter(_e):
-                row.configure(bg="#1c3464")
-                lbl.configure(bg="#1c3464")
+                row.configure(bg="#22344e")
+                lbl.configure(bg="#22344e")
                 if tog:
-                    tog.configure(bg="#1c3464")
+                    tog.configure(bg="#22344e")
 
             def on_leave(_e):
-                row.configure(bg="#101d3b")
-                lbl.configure(bg="#101d3b")
+                row.configure(bg="#18253a")
+                lbl.configure(bg="#18253a")
                 if tog:
-                    tog.configure(bg="#101d3b")
+                    tog.configure(bg="#18253a")
 
             def on_click(_e):
                 close_menu()
@@ -5862,9 +5913,9 @@ def main():
                 frame.pack_forget()
         for k, (row_f, lbl_w) in s_nav_btns.items():
             active = (k == key)
-            row_f.configure(bg="#192a4d" if active else s_left_bg,
+            row_f.configure(bg="#1a273d" if active else s_left_bg,
                             highlightbackground="#2f528f" if active else s_left_bg)
-            lbl_w.configure(bg="#192a4d" if active else s_left_bg,
+            lbl_w.configure(bg="#1a273d" if active else s_left_bg,
                             fg="#ffffff" if active else "#9db3d6")
         if key == "diagnostics":
             try:
@@ -5943,7 +5994,7 @@ def main():
             shots["mark"] = time.time()
         save()
 
-    tk.Frame(sync_sub_frame, bg="#254275", height=1).pack(fill="x", pady=(S(4), S(6)))
+    tk.Frame(sync_sub_frame, bg="#33496b", height=1).pack(fill="x", pady=(S(4), S(6)))
     sync_options.append(setting(sync_sub_frame, "Sync Text & Links", "Share copied text and URLs with enabled devices.",
             bool(config.get("sync_text", True)), lambda v: (config.__setitem__("sync_text", bool(v)), save())))
     sync_options.append(setting(sync_sub_frame, "Auto-Sync Screenshots",
@@ -6045,9 +6096,10 @@ def main():
             toast(f"Import failed: {e}")
 
     def reset_settings():
-        from tkinter import messagebox
-        if not messagebox.askyesno("Reset settings?", "Clear manual IPs, clipboard history, and custom snippets? Paired devices stay saved."):
-            return
+        popup("Reset settings?", "Clear manual IPs, clipboard history, and custom snippets? Paired devices stay saved.",
+              "Reset", do_reset)
+
+    def do_reset():
         config["hosts"] = ""
         config["clip_history"] = []
         config["snippets"] = []

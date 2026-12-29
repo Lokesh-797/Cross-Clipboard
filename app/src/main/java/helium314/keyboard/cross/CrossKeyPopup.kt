@@ -34,7 +34,7 @@ class CrossKeyPopup(private val anchor: View) {
     private fun dp(v: Int) = (v * density).roundToInt()
 
     init {
-        window.setBackgroundDrawable(GradientDrawable().apply { setColor(0xF2161619.toInt()); cornerRadius = dp(18).toFloat() })
+        window.setBackgroundDrawable(CrossGlass(density, 24f, CrossGlass.PANEL))
         window.isClippingEnabled = false
         window.isOutsideTouchable = false
     }
@@ -48,7 +48,7 @@ class CrossKeyPopup(private val anchor: View) {
     private fun button(text: String, accent: Boolean = false, action: () -> Unit) = label(text, 14f).apply {
         gravity = Gravity.CENTER
         setPadding(dp(14), dp(8), dp(14), dp(8))
-        background = GradientDrawable().apply { setColor(if (accent) 0xFF3A82F7.toInt() else 0xFF38383F.toInt()); cornerRadius = dp(16).toFloat() }
+        background = CrossGlass(density, 18f).also { it.lit = accent }
         setOnClickListener { action() }
     }
 
