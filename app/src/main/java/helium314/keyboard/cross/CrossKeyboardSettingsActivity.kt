@@ -58,7 +58,7 @@ class CrossKeyboardSettingsActivity : CrossScreen() {
     private fun group(vararg rows: Row) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = glassDrawable(20)
+            background = glassDrawable(20, bordered = false)
         }
         rows.forEachIndexed { index, row ->
             if (index > 0) box.addView(View(this).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1).apply { leftMargin = dp(70) })
@@ -68,13 +68,13 @@ class CrossKeyboardSettingsActivity : CrossScreen() {
                 isClickable = true
                 setOnClickListener { openSettings(row.route) }
             }
-            line.addView(iconTile(row.icon, size = 42, round = false))
+            line.addView(iconTile(row.icon, size = 42, round = false, bordered = false))
             val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
             text.addView(label(row.title, 17f, TEXT))
             text.addView(label(row.summary, 13f, SECONDARY))
             line.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
             if (row.badge != null) line.addView(pill(row.badge, 0xFF6CB8FF.toInt(), 0x223A82F7, 12f).apply {
-                background = glassDrawable(12, 0x223A82F7, 0xFF3A82F7.toInt())
+                background = glassDrawable(12, 0x223A82F7, 0xFF3A82F7.toInt(), bordered = false)
             }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = dp(8) })
             line.addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
             box.addView(line)
@@ -88,7 +88,7 @@ class CrossKeyboardSettingsActivity : CrossScreen() {
         // preview of the active keyboard and the editor
         list.addSpaced(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = glassDrawable(22, 0x99142347.toInt(), 0x883A82F7.toInt())
+            background = glassDrawable(22, 0x99142347.toInt(), 0x883A82F7.toInt(), bordered = false)
             setPadding(dp(16), dp(16), dp(16), dp(16))
             val top = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
             val names = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -99,12 +99,12 @@ class CrossKeyboardSettingsActivity : CrossScreen() {
             addView(top)
             val editor = LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                background = glassDrawable(14, 0x33FFFFFF, 0x44FFFFFF)
+                background = glassDrawable(14, 0x33FFFFFF, 0x44FFFFFF, bordered = false)
                 setPadding(dp(12), dp(10), dp(12), dp(10))
                 isClickable = true
                 setOnClickListener { startActivity(Intent(this@CrossKeyboardSettingsActivity, CrossEditorActivity::class.java)) }
             }
-            editor.addView(iconTile(R.drawable.ic_cross_edit, size = 40, round = false))
+            editor.addView(iconTile(R.drawable.ic_cross_edit, size = 40, round = false, bordered = false))
             val text = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), 0, dp(8), 0) }
             text.addView(label("Keyboard editor", 16f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
             text.addView(label("Keys, colours, sizes, symbol screens →", 12f, SECONDARY))

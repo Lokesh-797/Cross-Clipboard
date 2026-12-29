@@ -53,8 +53,8 @@ object CrossRemoteDialogs {
 
     fun dp(ctx: Context, v: Int) = (v * ctx.resources.displayMetrics.density).roundToInt()
 
-    fun glass(ctx: Context, radiusDp: Int = 22, kind: Int = CrossGlass.KEY) =
-        CrossGlass(ctx.resources.displayMetrics.density, radiusDp.toFloat(), kind)
+    fun glass(ctx: Context, radiusDp: Int = 22, kind: Int = CrossGlass.KEY, bordered: Boolean = true) =
+        CrossGlass(ctx.resources.displayMetrics.density, radiusDp.toFloat(), kind, bordered)
 
     private fun popupBg(ctx: Context) = glass(ctx, 26, CrossGlass.PANEL)
 

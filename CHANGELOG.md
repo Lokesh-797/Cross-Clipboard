@@ -2,6 +2,13 @@
 
 ## 2026-12-29
 
+### Pink-tinted navigation bar, borderless Keyboard Settings & clipboard items, clean Add keystroke box
+Phone update only.
+- **Navigation bar tint** ([CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt)): Layered a 1/4-opacity pale pink gradient (`0x14FFC6E0`, `0x0BE89CC0`, `0x16F4B4D2`) over the bottom navigation bar glass panel to match the selected tab highlighter.
+- **Borderless glassy Keyboard Settings** ([CrossKeyboardSettingsActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossKeyboardSettingsActivity.kt)): Removed border lines (`bordered = false`) from the preview card, editor sub-card, option groups, inner icon tiles, and badge while keeping their glassy fill and sheen.
+- **Borderless Remote clipboard items** ([CrossRemoteDialogs.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteDialogs.kt), [CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): Added `bordered` option to `CrossRemoteDialogs.glass()` and disabled the border on clipboard grid items.
+- **Removed outer border on `+ Add keystroke`** ([CrossShortcutEditorActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutEditorActivity.kt)): Disabled the border on the `strokes` container so only the `+ Add keystroke` button's own border is shown.
+
 ### Softer popup button borders, inward buttons, restored Default shortcuts columns
 Phone update only.
 - **Popup button borders & spacing** ([CrossRemoteDialogs.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteDialogs.kt)): Halved the border opacity on popup footer buttons (`Back`, `Add`, `Delete`, `Close`, `OK`) from `0x73` to `0x39` (`0x397FB2EA`) and increased horizontal/bottom row padding (`28dp` / `18dp`) so the buttons sit further inside the rounded corners.

@@ -158,7 +158,11 @@ abstract class CrossScreen : Activity() {
             Triple("Remote", helium314.keyboard.latin.R.drawable.ic_cross_remote, CrossRemoteActivity::class.java),
             Triple("Settings", helium314.keyboard.latin.R.drawable.ic_cross_settings, CrossSyncActivity::class.java))
         val bar = LinearLayout(this).apply {
-            background = glass(24, CrossGlass.PANEL)
+            val tint = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0x14FFC6E0, 0x0BE89CC0, 0x16F4B4D2)).apply {
+                cornerRadius = dp(24).toFloat()
+            }
+            background = LayerDrawable(arrayOf(glass(24, CrossGlass.PANEL), tint))
             setPadding(dp(4), dp(6), dp(4), dp(8))
         }
         tabs.forEachIndexed { index, (name, iconRes, target) ->

@@ -368,7 +368,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val context = this@CrossRemoteKeyboardActivity
             val card = (convertView as? FrameLayout) ?: FrameLayout(context).apply {
-                background = CrossRemoteDialogs.glass(context, 14)
+                background = CrossRemoteDialogs.glass(context, 14, bordered = false)
                 setPadding(dp(7), dp(6), dp(7), dp(6))
                 layoutParams = AbsListView.LayoutParams(MATCH_PARENT, dp(78))
                 addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP },
