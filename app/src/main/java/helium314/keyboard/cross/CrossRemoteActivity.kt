@@ -3,11 +3,8 @@ package helium314.keyboard.cross
 
 import android.app.AlertDialog
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -35,10 +32,7 @@ class CrossRemoteActivity : CrossScreen() {
     private fun sectionBar(title: String): View = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        background = GradientDrawable().apply {
-            setColor(0x55081224)
-            cornerRadius = dp(10).toFloat()
-        }
+        background = CrossRemoteDialogs.glass(context, 14, CrossGlass.PANEL)
         setPadding(dp(12), dp(8), dp(12), dp(8))
         addView(label(title, 18f, REMOTE_CYAN).apply {
             setTypeface(typeface, Typeface.BOLD)
@@ -49,8 +43,8 @@ class CrossRemoteActivity : CrossScreen() {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
         setPadding(dp(6), dp(12), dp(6), dp(12))
-        val mask = rounded(Color.WHITE, 14)
-        background = RippleDrawable(ColorStateList.valueOf(0x3324B4F2), null, mask)
+        background = CrossRemoteDialogs.glass(context, 20)
+        minimumHeight = dp(92)
         isClickable = true
         isFocusable = true
         setOnClickListener { onClick() }
@@ -113,11 +107,7 @@ class CrossRemoteActivity : CrossScreen() {
     override fun content() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                setColor(0xCC060C19.toInt())
-                cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), 0x8824A8F0.toInt())
-            }
+            background = CrossRemoteDialogs.glass(context, 22, CrossGlass.PANEL)
             setPadding(dp(14), dp(16), dp(14), dp(20))
         }
 
@@ -137,7 +127,7 @@ class CrossRemoteActivity : CrossScreen() {
         tools.forEach { (title, iconRes, target) ->
             toolsRow.addView(
                 toolTile(title, iconRes) { startActivity(Intent(this, target)) },
-                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(4), 0, dp(4), 0) }
             )
         }
         panel.addView(toolsRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -150,8 +140,12 @@ class CrossRemoteActivity : CrossScreen() {
             toolTile("Add", R.drawable.ic_cross_add, iconSize = 42) { openEditor(null) }
         tiles.chunked(3).forEach { row ->
             val line = LinearLayout(this).apply { setPadding(0, dp(8), 0, 0) }
-            row.forEach { line.addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)) }
-            repeat(3 - row.size) { line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+            row.forEach {
+                line.addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+            }
+            repeat(3 - row.size) {
+                line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+            }
             panel.addView(line, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
 

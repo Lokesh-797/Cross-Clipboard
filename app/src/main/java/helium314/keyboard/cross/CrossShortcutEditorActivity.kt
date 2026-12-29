@@ -6,7 +6,6 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
@@ -54,10 +53,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
             text = "Touchpad"
             gravity = Gravity.CENTER
             setTextColor(Color.GRAY)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
-                setStroke(dp(1), 0x5527AAF0)
-            }
+            background = CrossRemoteDialogs.glass(context, 18, CrossGlass.WELL)
         }
         return CrossPadSplit(this, board, placeholder, shortcut.pad) { shortcut.pad = it }
     }
@@ -68,9 +64,12 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
             text = label
             textSize = 14f
             setTextColor(0xFF29B6F6.toInt())
-            setPadding(dp(7), dp(10), dp(7), dp(10))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = CrossRemoteDialogs.glass(context)
             setOnClickListener { run() }
-        }.also { header.addView(it) }
+        }.also {
+            header.addView(it, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
+        }
         action("Add") { addControl() }
         preview = action("Preview") {
             board.editing = !board.editing
@@ -393,8 +392,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         if (modes.isNotEmpty()) {
             box.addView(caption("Does"))
             mode = Spinner(this).apply {
-                setPopupBackgroundDrawable(CrossRemoteDialogs.cardBg(context, 14, CrossRemoteDialogs.POP_BG,
-                    CrossRemoteDialogs.POP_BORDER, 1f))
+                setPopupBackgroundDrawable(CrossRemoteDialogs.glass(context, 16, CrossGlass.PANEL))
                 val names = modes.map { it.first }
                 // our own colours: the phone's theme paints the chosen entry dark, which cannot be read here
                 val list = object : ArrayAdapter<String>(context, android.R.layout.simple_spinner_dropdown_item, names) {
@@ -413,7 +411,7 @@ class CrossShortcutEditorActivity : CrossRemoteScreen() {
         if (control.type == "button") {
             val strokes = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = CrossRemoteDialogs.cardBg(context, 12, fill = 0xFF0C142A.toInt(), stroke = CrossRemoteDialogs.POP_BORDER, strokeDp = 1f)
+                background = CrossRemoteDialogs.glass(context, 16, CrossGlass.PANEL)
                 setPadding(dp(12), dp(8), dp(12), dp(8))
             }
             fun showStrokes() {

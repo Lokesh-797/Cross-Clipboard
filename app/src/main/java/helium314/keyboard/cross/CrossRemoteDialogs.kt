@@ -53,17 +53,17 @@ object CrossRemoteDialogs {
 
     fun dp(ctx: Context, v: Int) = (v * ctx.resources.displayMetrics.density).roundToInt()
 
-    fun cardBg(ctx: Context, radiusDp: Int = 16, fill: Int = BG, stroke: Int = BORDER, strokeDp: Float = 1.2f) =
-        GradientDrawable().apply {
-            setColor(fill)
-            cornerRadius = dp(ctx, radiusDp).toFloat()
-            setStroke((strokeDp * ctx.resources.displayMetrics.density).roundToInt().coerceAtLeast(1), stroke)
-        }
+    fun glass(ctx: Context, radiusDp: Int = 22, kind: Int = CrossGlass.KEY) =
+        CrossGlass(ctx.resources.displayMetrics.density, radiusDp.toFloat(), kind)
 
-    private fun popupBg(ctx: Context) = cardBg(ctx, 14, POP_BG, POP_BORDER, 1f)
+    private fun popupBg(ctx: Context) = glass(ctx, 20, CrossGlass.PANEL)
+
+    /** A line that fades out towards both ends. */
+    private fun line() = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+        intArrayOf(0x0087B9F0, 0x6687B9F0, 0x0087B9F0))
 
     fun divider(ctx: Context) = View(ctx).apply {
-        setBackgroundColor(POP_LINE)
+        background = line()
         layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, 1).apply {
             leftMargin = dp(ctx, 12)
             rightMargin = dp(ctx, 12)
@@ -127,7 +127,7 @@ object CrossRemoteDialogs {
         setTextColor(color)
         gravity = Gravity.CENTER
         setPadding(dp(ctx, 16), dp(ctx, 11), dp(ctx, 16), dp(ctx, 11))
-        background = rowBg(ctx)
+        background = glass(ctx)
         isClickable = true
         setOnClickListener { onClick() }
     }
@@ -165,8 +165,9 @@ object CrossRemoteDialogs {
         if (!title.isNullOrEmpty()) {
             root.addView(TextView(ctx).apply {
                 text = title
-                textSize = 14.5f
+                textSize = 16f
                 setTextColor(ACTION)
+                setShadowLayer(dp(ctx, 6).toFloat(), 0f, 0f, 0x885EB8FF.toInt())
                 setTypeface(typeface, Typeface.BOLD)
                 setPadding(dp(ctx, 16), dp(ctx, 12), dp(ctx, 16), dp(ctx, 10))
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -236,14 +237,18 @@ object CrossRemoteDialogs {
     /** A list of actions in the popup card. */
     fun showMenu(ctx: Context, title: String? = null, items: List<String>, onBack: (() -> Unit)? = null,
                  onPick: (Int) -> Unit): Dialog {
-        val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        val list = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(ctx, 4), 0, dp(ctx, 4))
+        }
         var dlg: Dialog? = null
         items.forEachIndexed { idx, label ->
-            if (idx > 0) list.addView(divider(ctx))
             list.addView(row(ctx, label, if (label == "Delete") DANGER else TEXT) {
                 dlg?.dismiss()
                 onPick(idx)
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                setMargins(dp(ctx, 10), dp(ctx, 3), dp(ctx, 10), dp(ctx, 3))
+            })
         }
         val scroll = ScrollView(ctx).apply { addView(list) }
         dlg = buildDialog(ctx, title = title, body = scroll, narrow = true,
@@ -335,16 +340,12 @@ object CrossRemoteDialogs {
             gravity = if (fromLeft) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
             minHeight = dp(ctx, 46)
             setPadding(dp(ctx, 7), dp(ctx, 6), dp(ctx, 7), dp(ctx, 6))
-            fun mark() {
-                isSelected = ticked[idx]
-                background = if (ticked[idx]) cardBg(ctx, 10, 0xFF17426E.toInt(), ACTION, 1.4f)
-                    else cardBg(ctx, 10, Color.TRANSPARENT, POP_LINE, 1f)
-            }
-            mark()
+            background = glass(ctx) // lights up while chosen
+            isSelected = ticked[idx]
             isClickable = true
             setOnClickListener {
                 ticked[idx] = !ticked[idx]
-                mark()
+                isSelected = ticked[idx]
             }
         }
 

@@ -2,6 +2,12 @@
 
 ## 2026-12-29
 
+### Glass look on the Remote tab
+Phone update only.
+- The Remote tab, its popups and its screens have a dark glass look: glowing rims, glossy rounded buttons that light up blue while pressed or chosen, and lines that fade out at the ends.
+- This covers the tool and shortcut tiles, shortcut controls (buttons, joystick, D-pad, slider, volume), the touchpad, menus, the app list, clipboard, suggestions and the camera share buttons.
+- The keys of the remote keyboard look as before.
+
 ### Popup alignment, headings for media and browser keys, readable "Does" list
 Phone update only.
 - A popup with a single button has it in the middle, also the OK/Close popups of the Devices, Settings and Clipboard screens.

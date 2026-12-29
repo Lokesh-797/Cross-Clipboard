@@ -30,7 +30,6 @@ import android.widget.AbsListView
 import android.widget.BaseAdapter
 import android.widget.GridView
 import java.util.concurrent.Executors
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -215,7 +214,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 setTextColor(Color.WHITE)
                 setTypeface(typeface, Typeface.BOLD)
                 gravity = Gravity.CENTER
-                background = CrossRemoteDialogs.cardBg(context, 10, fill = 0xFF0A1B2E.toInt(), stroke = 0xFF2370A6.toInt(), strokeDp = 1f)
+                background = CrossRemoteDialogs.glass(context)
                 setPadding(dp(14), dp(2), dp(14), dp(2))
                 isClickable = true
                 setOnClickListener { applySuggestion(word) }
@@ -241,7 +240,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
     private fun buildClipboardOverlay(): LinearLayout {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = CrossRemoteDialogs.cardBg(context, 14, fill = 0xF5040A14.toInt(), stroke = CrossRemoteDialogs.BORDER)
+            background = CrossRemoteDialogs.glass(context, 18, CrossGlass.PANEL)
             setPadding(dp(12), dp(10), dp(12), dp(10))
             isClickable = true // touches on the panel must not reach the keys under it
         }
@@ -262,9 +261,8 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                 text = label
                 textSize = 12.5f
                 setTextColor(if (clipFilter == key) Color.WHITE else CrossRemoteDialogs.DIM)
-                background = CrossRemoteDialogs.cardBg(context, 12,
-                    fill = if (clipFilter == key) 0xFF14507A.toInt() else 0xFF091321.toInt(),
-                    stroke = if (clipFilter == key) CrossRemoteDialogs.CYAN_SOFT else CrossRemoteDialogs.DIVIDER)
+                background = CrossRemoteDialogs.glass(context)
+                isSelected = clipFilter == key
                 setPadding(dp(12), dp(4), dp(12), dp(4))
                 isClickable = true
                 setOnClickListener {
@@ -277,9 +275,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
                             (idx == 2 && clipFilter == "text") ||
                             (idx == 3 && clipFilter == "image")
                         chip.setTextColor(if (active) Color.WHITE else CrossRemoteDialogs.DIM)
-                        chip.background = CrossRemoteDialogs.cardBg(context, 12,
-                            fill = if (active) 0xFF14507A.toInt() else 0xFF091321.toInt(),
-                            stroke = if (active) CrossRemoteDialogs.CYAN_SOFT else CrossRemoteDialogs.DIVIDER)
+                        chip.isSelected = active
                     }
                 }
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { leftMargin = dp(6) })
@@ -372,7 +368,7 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val context = this@CrossRemoteKeyboardActivity
             val card = (convertView as? FrameLayout) ?: FrameLayout(context).apply {
-                background = CrossRemoteDialogs.cardBg(context, 12, fill = 0xFF071322.toInt(), stroke = 0xFF2370A6.toInt())
+                background = CrossRemoteDialogs.glass(context, 14)
                 setPadding(dp(7), dp(6), dp(7), dp(6))
                 layoutParams = AbsListView.LayoutParams(MATCH_PARENT, dp(78))
                 addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP },

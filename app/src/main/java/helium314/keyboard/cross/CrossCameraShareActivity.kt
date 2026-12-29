@@ -10,7 +10,6 @@ import android.graphics.Color
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
-import android.graphics.drawable.GradientDrawable
 import android.hardware.Camera
 import android.os.Build
 import android.os.Bundle
@@ -77,10 +76,8 @@ class CrossCameraShareActivity : Activity(), SurfaceHolder.Callback {
                     gravity = Gravity.CENTER
                     setTextColor(Color.WHITE)
                     setPadding(0, dp(14), 0, dp(14))
-                    background = GradientDrawable().apply {
-                        setColor(if (command == "capture") 0xFF3A82F7.toInt() else 0x55FFFFFF)
-                        cornerRadius = dp(14).toFloat()
-                    }
+                    background = CrossRemoteDialogs.glass(context)
+                    isSelected = command == "capture" // the main button stays lit
                     setOnClickListener { onCommand(command) }
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(3); rightMargin = dp(3) })
             }

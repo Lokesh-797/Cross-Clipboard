@@ -21,9 +21,9 @@ class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : 
     private val strip = RectF()
     private val buttons = listOf("l" to RectF(), "m" to RectF(), "r" to RectF())
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE; strokeWidth = 1.2f * density; color = 0xFF27AAF0.toInt()
-    }
+    private val surface = CrossGlass(density, 20f, CrossGlass.WELL)
+    private val scrollGlass = CrossGlass(density, 999f, CrossGlass.WELL)
+    private val keys = CrossGlass(density, 22f)
 
     private class Touch(var x: Float, var y: Float, val button: String?, val scroll: Boolean)
 
@@ -50,19 +50,14 @@ class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : 
     }
 
     override fun onDraw(canvas: Canvas) {
-        val radius = 14f * density
-        fill.color = 0xFF020B14.toInt()
-        canvas.drawRoundRect(pad, radius, radius, fill)
-        canvas.drawRoundRect(pad, radius, radius, border)
-        canvas.drawRoundRect(strip, strip.width() / 2, strip.width() / 2, border)
+        surface.drawAt(canvas, pad)
+        scrollGlass.drawAt(canvas, strip)
         fill.color = 0xFF14B4F0.toInt()
         val inset = strip.height() * 0.08f
         canvas.drawRoundRect(strip.centerX() - 3 * density, strip.top + inset, strip.centerX() + 3 * density,
             strip.bottom - inset, 3 * density, 3 * density, fill)
         buttons.forEach { (name, box) ->
-            fill.color = if (touches.values.any { it.button == name }) 0xFF14507A.toInt() else 0xFF03131C.toInt()
-            canvas.drawRoundRect(box, radius, radius, fill)
-            canvas.drawRoundRect(box, radius, radius, border)
+            keys.drawAt(canvas, box, touches.values.any { it.button == name })
             drawMouse(canvas, box, name)
         }
     }
@@ -93,7 +88,7 @@ class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : 
         canvas.drawLine(body.centerX(), body.top, body.centerX(), split, mouse)
         val wheel = RectF(body.centerX() - w * 0.11f, body.top + h * 0.1f, body.centerX() + w * 0.11f, split - h * 0.08f)
         mouse.style = Paint.Style.FILL
-        if (button != "m") mouse.color = 0xFF03131C.toInt()
+        if (button != "m") mouse.color = 0xFF1B283A.toInt()
         canvas.drawRoundRect(wheel, wheel.width() / 2, wheel.width() / 2, mouse)
         mouse.color = 0xFFB9DDF2.toInt()
         mouse.style = Paint.Style.STROKE

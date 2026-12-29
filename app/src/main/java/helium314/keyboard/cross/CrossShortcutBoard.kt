@@ -154,9 +154,10 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
     private inner class ControlView(context: Context, private val control: CrossControl) : View(context) {
         private val density = resources.displayMetrics.density
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = 1.4f * density; color = 0xFF27AAF0.toInt()
-        }
+        private val key = CrossGlass(density, 22f) // the whole control, or its mute key
+        private val round = CrossGlass(density, 999f) // the joystick or D-pad itself
+        private val knobGlass = CrossGlass(density, 999f)
+        private val muteGlass = CrossGlass(density, 999f)
         private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
         }
@@ -233,24 +234,22 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
 
         override fun onDraw(canvas: Canvas) {
             val box = RectF(2 * density, 2 * density, width - 2 * density, height - 2 * density)
-            val radius = 14 * density
             // controls with several keys light up only the pressed part, not the whole box
             val whole = control.type == "button" && pressedNow
-            fill.color = if (whole) PRESSED else 0xFF03131C.toInt()
             when (control.type) {
                 "joystick", "dpad" -> {
                     val r = minOf(box.width(), box.height()) / 2
-                    canvas.drawCircle(box.centerX(), box.centerY(), r, fill)
-                    canvas.drawCircle(box.centerX(), box.centerY(), r, border)
+                    fun circle(x: Float, y: Float, size: Float) = RectF(x - size, y - size, x + size, y + size)
+                    round.drawAt(canvas, circle(box.centerX(), box.centerY(), r))
                     if (control.type == "joystick") {
-                        fill.color = 0xFF27AAF0.toInt()
-                        canvas.drawCircle(box.centerX() + knobX * r * 0.55f, box.centerY() + knobY * r * 0.55f, r * 0.36f, fill)
+                        knobGlass.drawAt(canvas, circle(box.centerX() + knobX * r * 0.55f,
+                            box.centerY() + knobY * r * 0.55f, r * 0.36f), true)
                     } else {
                         val codes = directionCodes()
                         listOf(-1f to 0f, 1f to 0f, 0f to -1f, 0f to 1f).forEachIndexed { i, (dx, dy) ->
                             if ("kd ${codes[i]}" !in down) return@forEachIndexed
-                            fill.color = PRESSED
-                            canvas.drawCircle(box.centerX() + dx * r * 0.62f, box.centerY() + dy * r * 0.62f, r * 0.3f, fill)
+                            knobGlass.drawAt(canvas, circle(box.centerX() + dx * r * 0.62f,
+                                box.centerY() + dy * r * 0.62f, r * 0.3f), true)
                         }
                         text.textSize = r * 0.34f
                         val mid = box.centerY() + text.textSize * 0.36f
@@ -261,8 +260,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                     }
                 }
                 else -> {
-                    canvas.drawRoundRect(box, radius, radius, fill)
-                    canvas.drawRoundRect(box, radius, radius, border)
+                    if (control.type != "volume") key.drawAt(canvas, box, whole)
                     when (control.type) {
                         "slider" -> {
                             fill.color = 0xFF14B4F0.toInt()
@@ -292,11 +290,8 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
 
         private fun drawVolume(canvas: Canvas, box: RectF) {
             val mute = muteBox(box)
-            if (muting) {
-                fill.color = PRESSED
-                canvas.drawRoundRect(mute, 14 * density, 14 * density, fill)
-            }
-            canvas.drawRoundRect(mute, 14 * density, 14 * density, border)
+            key.drawAt(canvas, box) // the mute key lies on the glass of the whole control
+            muteGlass.drawAt(canvas, mute, muting)
             drawSymbol(canvas, muteSymbol, mute, 0.6f)
             val (from, to) = track(box)
             val at = from + (to - from) * pcVolume / 100f
@@ -308,10 +303,10 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             fill.color = 0xFF14B4F0.toInt()
             if (vertical()) {
                 canvas.drawRoundRect(box.centerX() - t, at, box.centerX() + t, from, t, t, fill)
-                canvas.drawCircle(box.centerX(), at, knob, fill)
+                knobGlass.drawAt(canvas, RectF(box.centerX() - knob, at - knob, box.centerX() + knob, at + knob), true)
             } else {
                 canvas.drawRoundRect(from, box.centerY() - t, at, box.centerY() + t, t, t, fill)
-                canvas.drawCircle(at, box.centerY(), knob, fill)
+                knobGlass.drawAt(canvas, RectF(at - knob, box.centerY() - knob, at + knob, box.centerY() + knob), true)
             }
         }
 
@@ -535,9 +530,5 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                 }
             }
         }
-    }
-
-    private companion object {
-        const val PRESSED = 0xFF14507A.toInt()
     }
 }

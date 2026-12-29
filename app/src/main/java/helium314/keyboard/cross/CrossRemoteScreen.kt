@@ -67,7 +67,9 @@ abstract class CrossRemoteScreen : Activity() {
         setTheme(android.R.style.Theme_DeviceDefault_NoActionBar)
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.decorView.setBackgroundColor(BACKGROUND)
+        window.decorView.background = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xFF0B1524.toInt(), BACKGROUND, 0xFF081120.toInt()))
         link = CrossRemoteLink(this, "input", { text, connected ->
             status.text = text
             if (!connected) pcPastes = false
