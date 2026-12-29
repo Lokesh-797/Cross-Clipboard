@@ -214,6 +214,28 @@ class CrossShortcutTest {
         draw(root)
     }
 
+    /** Power, media and default buttons are listed well in from the left of their cells. */
+    @Test
+    @Config(qualifiers = "w400dp-h850dp-xhdpi")
+    fun presetEntriesAreIndented() {
+        CrossShortcutPresets.GROUPS.forEachIndexed { index, (title, presets) ->
+            val activity = Robolectric.buildActivity(CrossShortcutEditorActivity::class.java).setup().get()
+            val root = activity.window.decorView
+            draw(root)
+            find(root, "Add")!!.performClick()
+            ShadowLooper.idleMainLooper()
+            tap(ShadowDialog.getLatestDialog(), 5 + index)
+            val window = ShadowDialog.getLatestDialog().window!!
+            picture(window.decorView, "indent-$index", window.attributes.width, 1700, View.MeasureSpec.AT_MOST)
+            val indent = (if (title.startsWith("Default")) 54 else 42) * activity.resources.displayMetrics.density
+            presets.indices.forEach {
+                val cell = window.decorView.findViewWithTag<TextView>(it)
+                assertEquals(indent.toInt(), cell.paddingLeft, "$title: ${presets[it].label}")
+                assertEquals(0f, cell.layout.getLineLeft(0), "$title starts at the left: ${presets[it].label}")
+            }
+        }
+    }
+
     /** Every group under "Add controls", with everything ticked, through the real editor screen. */
     @Test
     fun readyMadeButtonsAreAddedAndDrawn() {

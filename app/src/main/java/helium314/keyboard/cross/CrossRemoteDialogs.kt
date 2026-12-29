@@ -279,11 +279,12 @@ object CrossRemoteDialogs {
         val isDefault = title.startsWith("Default")
         val isMediaOrPower = title.startsWith("Media") || title.startsWith("Power")
         val alignLeft = fromLeft || isMediaOrPower
-        val leftPadDp = if (isDefault) 18 else if (isMediaOrPower) 14 else 7
+        val leftPadDp = if (isDefault) 54 else if (isMediaOrPower) 42 else 7
         val buttonPadDp = if (isDefault) 28 else if (isMediaOrPower) 32 else 16
         val grid = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(ctx, 5), dp(ctx, 5), dp(ctx, 5), dp(ctx, 5))
+            val edge = if (alignLeft) 0 else 5
+            setPadding(dp(ctx, edge), dp(ctx, 5), dp(ctx, edge), dp(ctx, 5))
         }
         columns.forEachIndexed { at, column ->
             val side = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
@@ -301,7 +302,8 @@ object CrossRemoteDialogs {
                 if (row > 0) side.addView(divider(ctx))
                 side.addView(choice(ctx, labels[idx], icons.getOrNull(idx), idx, ticked, alignLeft, leftPadDp),
                     LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                        setMargins(dp(ctx, 3), dp(ctx, 1), dp(ctx, 3), dp(ctx, 1))
+                        val gap = if (alignLeft) 1 else 3
+                        setMargins(dp(ctx, gap), dp(ctx, 1), dp(ctx, gap), dp(ctx, 1))
                     })
             }
             grid.addView(side, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
@@ -319,7 +321,7 @@ object CrossRemoteDialogs {
             },
             negativeText = "Back",
             onNegative = { d -> d.dismiss(); onBack?.invoke() },
-            width = minOf((screen.widthPixels * 0.94f).toInt(), dp(ctx, 400)),
+            width = minOf((screen.widthPixels * if (alignLeft) 0.96f else 0.94f).toInt(), dp(ctx, if (alignLeft) 440 else 400)),
             buttonPadDp = buttonPadDp
         )
     }
@@ -384,7 +386,7 @@ object CrossRemoteDialogs {
             setTextColor(TEXT)
             gravity = if (fromLeft) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
             minHeight = dp(ctx, 46)
-            setPadding(dp(ctx, leftPadDp), dp(ctx, 6), dp(ctx, 7), dp(ctx, 6))
+            setPadding(dp(ctx, leftPadDp), dp(ctx, 6), dp(ctx, if (fromLeft) 2 else 7), dp(ctx, 6))
             background = glass(ctx, 16, CrossGlass.FLAT) // lights up while chosen
             isSelected = ticked[idx]
             isClickable = true

@@ -2,6 +2,12 @@
 
 ## 2026-12-29
 
+### Entries of Power keys, Media & browser keys and Default shortcuts further in from the left
+Phone update only.
+- The space left of each entry is three times what it was: 54dp in Default shortcuts (was 18dp), 42dp in Media & browser keys and Power keys (was 14dp).
+- These popups are a little wider, so that names still fit.
+- A test checks the indent in all three.
+
 ### Clipboard screenshot border, preset popup alignment & padding, merged Settings cards
 Phone update only.
 - **Remote keyboard clipboard screenshot border** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): Added a thin `1dp` rounded border (`0x55A8C8F0`) with `2dp` inset around screenshot image items (keeping them free of glassy fill).
