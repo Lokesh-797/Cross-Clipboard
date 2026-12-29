@@ -14,8 +14,8 @@ import android.graphics.drawable.Drawable
 import kotlin.math.min
 
 /**
- * The glass of the Remote tab: a dark blue body, a rim that catches the light and, on things to press, a gloss
- * over the upper half. It lights up blue while pressed or chosen, or when [lit] says so.
+ * The glass of the app: cards are dark blue with a rim that catches the light; things to press are a solid,
+ * lighter blue with squarer corners. Those turn bright blue while pressed or chosen, or when [lit] says so.
  */
 class CrossGlass(private val density: Float, private val radius: Float, private val kind: Int = KEY) : Drawable() {
     private val body = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -25,7 +25,6 @@ class CrossGlass(private val density: Float, private val radius: Float, private 
         style = Paint.Style.STROKE; strokeWidth = 3.5f * density; color = 0x445EB8FF
     }
     private val box = RectF()
-    private val top = RectF()
     private var pressed = false
 
     var lit = false
@@ -57,35 +56,32 @@ class CrossGlass(private val density: Float, private val radius: Float, private 
         fun down(colors: IntArray) =
             LinearGradient(0f, box.top, 0f, box.bottom, colors, floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
         body.shader = down(when {
-            on -> intArrayOf(0xFF4A76A6.toInt(), 0xFF1D3F64.toInt(), 0xFF336092.toInt())
+            on -> intArrayOf(0xFF3A8AF0.toInt(), 0xFF2870D8.toInt(), 0xFF2262C0.toInt())
             kind == PANEL -> intArrayOf(0xFA192638.toInt(), 0xFA0C1420.toInt(), 0xFA101C2D.toInt())
             kind == WELL -> intArrayOf(0xFF090F19.toInt(), 0xFF0D1624.toInt(), 0xFF142236.toInt())
-            else -> intArrayOf(0xFF35465D.toInt(), 0xFF172232.toInt(), 0xFF22354E.toInt())
+            else -> intArrayOf(0xFF2C4266.toInt(), 0xFF243756.toInt(), 0xFF20314D.toInt())
         })
-        rim.shader = down(if (on) intArrayOf(0xFFD6ECFF.toInt(), 0x995EB8FF.toInt(), 0xFF8CCBFF.toInt())
+        rim.shader = down(if (on) intArrayOf(0xCCA8D4FF.toInt(), 0x665EB8FF, 0x884A90E2.toInt())
+            else if (kind == KEY) intArrayOf(0x80AFCDF2.toInt(), 0x40688EC0, 0x406A90C0)
             else intArrayOf(0xB3AFCDF2.toInt(), 0x45688EC0, 0x8F7FB2EA.toInt()))
-        // the gloss: on the upper half of a key, a faint sheen on the top of a panel
-        val side = min(box.height() * 0.2f, 7f * density)
-        top.set(box.left + side, box.top + 1.6f * density, box.right - side,
-            if (kind == KEY) box.top + box.height() * 0.46f else box.top + min(box.height() * 0.3f, 56f * density))
-        shine.shader = LinearGradient(0f, top.top, 0f, top.bottom,
-            when (kind) { KEY -> if (on) 0x4DFFFFFF else 0x2EFFFFFF; PANEL -> 0x16FFFFFF; else -> 0x0AFFFFFF },
-            if (kind == KEY) 0x02FFFFFF else 0x00FFFFFF, Shader.TileMode.CLAMP)
+        // a faint sheen at the top, fading out without an edge of its own
+        shine.shader = LinearGradient(0f, box.top, 0f, box.top + min(box.height() * 0.5f, 56f * density),
+            when (kind) { KEY -> 0x14FFFFFF; PANEL -> 0x16FFFFFF; else -> 0x0AFFFFFF }, 0x00FFFFFF, Shader.TileMode.CLAMP)
     }
 
-    private fun corner(of: RectF) = min(radius * density, min(of.width(), of.height()) / 2)
+    /** The corner for [width] x [height]: round things stay round, other keys are not drawn as capsules. */
+    private fun corner(width: Float, height: Float): Float {
+        val asked = min(radius * density, min(width, height) / 2)
+        val round = radius >= 100 // the joystick, its knob, round icons and the like
+        return if (kind == KEY && !round) min(asked, 14 * density) else asked
+    }
 
     override fun draw(canvas: Canvas) {
         if (box.isEmpty) return
-        val r = corner(box)
-        // a circle, like the joystick, gets a round gloss that stays inside it
-        val round = r >= box.width() / 2 - 1 && r >= box.height() / 2 - 1
+        val r = corner(box.width(), box.height())
         if (kind == FLAT && !lit && !pressed) return // a row of a list: the line under it is all it shows
         canvas.drawRoundRect(box, r, r, body)
-        if (round) canvas.drawOval(box.left + box.width() * 0.17f, box.top + box.height() * 0.05f,
-            box.right - box.width() * 0.17f, box.top + box.height() * 0.46f, shine)
-        else if (kind == KEY) canvas.drawRoundRect(top, corner(top), corner(top), shine)
-        else canvas.drawRoundRect(box, r, r, shine) // no edge of its own on a large surface: it just fades out
+        canvas.drawRoundRect(box, r, r, shine)
         if (lit || pressed) canvas.drawRoundRect(box, r, r, halo)
         canvas.drawRoundRect(box, r, r, rim)
     }
@@ -98,7 +94,7 @@ class CrossGlass(private val density: Float, private val radius: Float, private 
     }
 
     override fun getOutline(outline: Outline) {
-        outline.setRoundRect(bounds, min(radius * density, min(bounds.width(), bounds.height()) / 2f))
+        outline.setRoundRect(bounds, corner(bounds.width().toFloat(), bounds.height().toFloat()))
     }
 
     override fun setAlpha(alpha: Int) {

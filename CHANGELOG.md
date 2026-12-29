@@ -2,6 +2,13 @@
 
 ## 2026-12-29
 
+### Back from Settings pages, plainer buttons, popup title line and outlined buttons
+Phone update only.
+- Back from About, Backup & Restore, Diagnostics and Keyboard Settings goes to Settings again instead of leaving the app.
+- Buttons are solid with squarer corners and no bubble of gloss, so they stand apart from the cards and tabs. The pairing code is shown in a sunken box.
+- Popups have a line under the title. Their Back, Add, OK and Close buttons have a thin border and stand further in from the edges.
+- The two columns of Default shortcuts stand in the middle, with their entries lined up on the left.
+
 ### Glass look in the whole app and on the PC, popups as plain lists, quicker tabs
 Phone and PC update.
 - Every popup is a rounded glass card with a glowing centred title and fine lines between the rows. Chosen cells light up. This includes the File transfer and Devices menus and the system messages.

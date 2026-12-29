@@ -78,6 +78,16 @@ object CrossRemoteDialogs {
         trackTintMode = android.graphics.PorterDuff.Mode.SRC_IN
     }
 
+    /** A thin round border for the words that are pressed at the foot of a popup. */
+    fun outline(ctx: Context) = RippleDrawable(
+        ColorStateList.valueOf(0x3324B4F2),
+        GradientDrawable().apply {
+            cornerRadius = dp(ctx, 12).toFloat()
+            setStroke(dp(ctx, 1), 0x737FB2EA)
+        },
+        GradientDrawable().apply { cornerRadius = dp(ctx, 12).toFloat(); setColor(Color.WHITE) }
+    )
+
     private fun rowBg(ctx: Context) = RippleDrawable(
         ColorStateList.valueOf(0x3324B4F2),
         ColorDrawable(Color.TRANSPARENT),
@@ -115,8 +125,8 @@ object CrossRemoteDialogs {
         setTextColor(ACTION)
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.CENTER
-        setPadding(dp(ctx, 10), dp(ctx, 9), dp(ctx, 10), dp(ctx, 9))
-        background = rowBg(ctx)
+        setPadding(dp(ctx, 16), dp(ctx, 8), dp(ctx, 16), dp(ctx, 8))
+        background = outline(ctx)
         isClickable = true
         setOnClickListener { onClick() }
     }
@@ -173,6 +183,7 @@ object CrossRemoteDialogs {
                 gravity = Gravity.CENTER_HORIZONTAL
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
+        if (!title.isNullOrEmpty()) root.addView(divider(ctx))
         root.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1f))
 
         if (positiveText != null || negativeText != null || neutralText != null) {
@@ -180,7 +191,7 @@ object CrossRemoteDialogs {
             val btnRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2))
+                setPadding(dp(ctx, 18), dp(ctx, 10), dp(ctx, 18), dp(ctx, 16))
             }
             if (negativeText != null) {
                 btnRow.addView(cyanButton(ctx, negativeText) {
@@ -266,6 +277,7 @@ object CrossRemoteDialogs {
                         onDone: (BooleanArray) -> Unit): Dialog {
         val grid = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(ctx, 5), dp(ctx, 5), dp(ctx, 5), dp(ctx, 5))
         }
         columns.forEachIndexed { at, column ->
@@ -287,7 +299,11 @@ object CrossRemoteDialogs {
                         setMargins(dp(ctx, 3), dp(ctx, 1), dp(ctx, 3), dp(ctx, 1))
                     })
             }
-            grid.addView(side, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            // from the left, a column is only as wide as its longest entry, so it stands in the middle
+            grid.addView(side, if (!fromLeft) LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+                else LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                    setMargins(dp(ctx, 8), 0, dp(ctx, 8), 0)
+                })
         }
         val screen = ctx.resources.displayMetrics
         return buildDialog(

@@ -448,7 +448,7 @@ class CrossDevicesActivity : CrossScreen() {
             addSpaced(label(shown, 30f, 0xFF4FD8FF.toInt()).apply {
                 gravity = Gravity.CENTER; typeface = Typeface.MONOSPACE
                 setPadding(0, dp(12), 0, dp(12))
-                background = glassDrawable(14, 0x22406CFF, 0xFF3A82F7.toInt())
+                background = glass(14, CrossGlass.WELL)
             }, 10)
             val buttons = LinearLayout(context)
             buttons.addView(smallButton("New code", R.drawable.ic_cross_refresh, textSizeSp = 11.5f, padH = 5) {

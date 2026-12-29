@@ -43,6 +43,13 @@ fun AlertDialog.dressUp() {
         setTypeface(typeface, Typeface.BOLD)
         setShadowLayer(6 * density, 0f, 0f, 0x885EB8FF.toInt())
     }
+    val titleRow = findViewById<TextView>(context.resources.getIdentifier("alertTitle", "id", "android"))?.parent as? View
+    (titleRow?.parent as? LinearLayout)?.let { top ->
+        top.addView(CrossRemoteDialogs.divider(context), top.indexOfChild(titleRow) + 1,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, density.toInt().coerceAtLeast(1)).apply {
+                setMargins((24 * density).toInt(), (10 * density).toInt(), (24 * density).toInt(), 0)
+            })
+    }
     findViewById<TextView>(android.R.id.message)?.setTextColor(CrossRemoteDialogs.TEXT)
     listView?.apply {
         divider = ColorDrawable(0x3387B9F0)
@@ -50,7 +57,15 @@ fun AlertDialog.dressUp() {
     }
     val buttons = listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL)
         .mapNotNull { getButton(it) }.filter { it.visibility == View.VISIBLE }
-    buttons.forEach { it.setTextColor(CrossRemoteDialogs.ACTION); it.isAllCaps = false }
+    buttons.forEach {
+        it.setTextColor(CrossRemoteDialogs.ACTION)
+        it.isAllCaps = false
+        it.background = CrossRemoteDialogs.outline(context)
+        (it.layoutParams as? LinearLayout.LayoutParams)?.let { at ->
+            at.setMargins((4 * density).toInt(), 0, (4 * density).toInt(), 0)
+            it.layoutParams = at
+        }
+    }
     val only = buttons.singleOrNull() ?: return
     val bar = only.parent as? LinearLayout ?: return
     // the spacer and the unused buttons would keep it pushed to one side
@@ -85,11 +100,15 @@ abstract class CrossScreen : Activity() {
         rebuild()
         justBuilt = true
         // back leaves the app from any tab, also with other tabs kept open behind it
-        if (tab >= 0 && android.os.Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(
+        if (isTabScreen && android.os.Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(
             android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { finishAffinity() }
     }
 
     private var justBuilt = false
+
+    /** One of the four screens of the bottom bar. About, Backup and the like show the bar too, but are not. */
+    private val isTabScreen get() = this is CrossFilesActivity || this is CrossDevicesActivity ||
+        this is CrossRemoteActivity || this is CrossSyncActivity
 
     /** For onResume: brings a tab that was kept open up to date, but does not build a new one twice. */
     protected fun refreshOnReturn() {
@@ -98,7 +117,7 @@ abstract class CrossScreen : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        if (tab >= 0) finishAffinity() else @Suppress("DEPRECATION") super.onBackPressed()
+        if (isTabScreen) finishAffinity() else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
     protected fun glass(radius: Int, kind: Int = CrossGlass.KEY, lit: Boolean = false) =
