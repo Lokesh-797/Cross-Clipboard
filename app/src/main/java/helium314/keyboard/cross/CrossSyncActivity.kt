@@ -249,7 +249,7 @@ class CrossSyncActivity : CrossScreen() {
 
     private fun makeCard(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        background = glassDrawable(20)
+        background = glassDrawable(20, bordered = false)
         setPadding(dp(14), dp(12), dp(14), dp(14))
     }
 
@@ -397,7 +397,7 @@ class CrossSyncActivity : CrossScreen() {
                     setPadding(0, dp(10), 0, dp(10))
                     isClickable = true
                     setOnClickListener { showHistoryDialog() }
-                    addView(iconTile(R.drawable.ic_cross_clipboard, size = 40, round = false))
+                    addView(iconTile(R.drawable.ic_cross_clipboard, size = 40, round = false, bordered = false))
                     addView(LinearLayout(context).apply {
                         orientation = LinearLayout.VERTICAL
                         setPadding(dp(12), 0, dp(6), 0)
@@ -413,7 +413,7 @@ class CrossSyncActivity : CrossScreen() {
                     setPadding(0, dp(10), 0, dp(2))
                     isClickable = true
                     setOnClickListener { showSnippetsDialog() }
-                    addView(iconTile(R.drawable.ic_cross_copy, size = 40, round = false))
+                    addView(iconTile(R.drawable.ic_cross_copy, size = 40, round = false, bordered = false))
                     addView(LinearLayout(context).apply {
                         orientation = LinearLayout.VERTICAL
                         setPadding(dp(12), 0, dp(6), 0)
@@ -431,7 +431,7 @@ class CrossSyncActivity : CrossScreen() {
         // 3. Keyboard Settings (moved from bottom navigation bar)
         list.addSpaced(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            background = glassDrawable(20)
+            background = glassDrawable(20, bordered = false)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             isClickable = true
             setOnClickListener {
@@ -441,7 +441,7 @@ class CrossSyncActivity : CrossScreen() {
                 }
                 startActivity(Intent(this@CrossSyncActivity, CrossKeyboardSettingsActivity::class.java))
             }
-            addView(iconTile(R.drawable.ic_cross_keyboard, size = 42, round = false))
+            addView(iconTile(R.drawable.ic_cross_keyboard, size = 42, round = false, bordered = false))
             val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
             txt.addView(label("Keyboard Settings", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
             txt.addView(label("Editor, languages, appearance & typing", 12.5f, SECONDARY))
@@ -508,11 +508,11 @@ class CrossSyncActivity : CrossScreen() {
         // 4. Diagnostics
         list.addSpaced(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            background = glassDrawable(20)
+            background = glassDrawable(20, bordered = false)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             isClickable = true
             setOnClickListener { startActivity(Intent(this@CrossSyncActivity, CrossDiagnosticsActivity::class.java)) }
-            addView(iconTile(R.drawable.ic_cross_settings, size = 42, round = false))
+            addView(iconTile(R.drawable.ic_cross_settings, size = 42, round = false, bordered = false))
             val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
             txt.addView(label("Diagnostics", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
             txt.addView(label("Network status, keys & sync report", 12.5f, SECONDARY))
@@ -523,11 +523,11 @@ class CrossSyncActivity : CrossScreen() {
         // 5. Full Backup & Restore (app + keyboard customization via file wizard)
         list.addSpaced(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            background = glassDrawable(20)
+            background = glassDrawable(20, bordered = false)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             isClickable = true
             setOnClickListener { startActivity(Intent(this@CrossSyncActivity, CrossBackupActivity::class.java)) }
-            addView(iconTile(R.drawable.ic_cross_folder, size = 42, round = false))
+            addView(iconTile(R.drawable.ic_cross_folder, size = 42, round = false, bordered = false))
             val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
             txt.addView(label("Backup & Restore", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
             txt.addView(label("Save or restore full app & keyboard settings", 12.5f, SECONDARY))
@@ -538,11 +538,11 @@ class CrossSyncActivity : CrossScreen() {
         // 6. About (moved from Keyboard settings)
         list.addSpaced(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            background = glassDrawable(20)
+            background = glassDrawable(20, bordered = false)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             isClickable = true
             setOnClickListener { startActivity(Intent(this@CrossSyncActivity, CrossAboutActivity::class.java)) }
-            addView(iconTile(R.drawable.ic_settings_about, size = 42, round = false))
+            addView(iconTile(R.drawable.ic_settings_about, size = 42, round = false, bordered = false))
             val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
             txt.addView(label("About", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
             txt.addView(label("Version, privacy and source code", 12.5f, SECONDARY))

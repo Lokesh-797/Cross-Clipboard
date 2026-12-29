@@ -3,8 +3,11 @@ package helium314.keyboard.cross
 
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -22,37 +25,40 @@ class CrossRemoteActivity : CrossScreen() {
 
     override fun tabHeader(): View = LinearLayout(this).apply {
         gravity = Gravity.CENTER
-        setPadding(dp(4), dp(10), dp(4), dp(10))
-        addView(label("Remote", 24f, Color.WHITE).apply {
+        setPadding(dp(4), dp(12), dp(4), dp(14))
+        addView(label("Remote", 25f, Color.WHITE).apply {
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
         })
     }
 
-    private fun sectionBar(title: String): View = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        background = CrossRemoteDialogs.glass(context, 14, CrossGlass.PANEL)
-        setPadding(dp(12), dp(8), dp(12), dp(8))
-        addView(label(title, 18f, REMOTE_CYAN).apply {
-            setTypeface(typeface, Typeface.BOLD)
-        })
+    private fun sectionTitle(title: String): View = label(title, 18.5f, REMOTE_BLUE).apply {
+        setTypeface(typeface, Typeface.BOLD)
+        setPadding(dp(10), dp(6), dp(10), dp(8))
     }
 
-    private fun toolTile(name: String, iconRes: Int, iconSize: Int = 38, onClick: () -> Unit): View = LinearLayout(this).apply {
+    private fun tileRipple(): RippleDrawable {
+        val mask = GradientDrawable().apply {
+            setColor(Color.WHITE)
+            cornerRadius = dp(18).toFloat()
+        }
+        return RippleDrawable(ColorStateList.valueOf(0x28FFFFFF), null, mask)
+    }
+
+    private fun toolTile(name: String, iconRes: Int, iconSize: Int = 40, onClick: () -> Unit): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(dp(6), dp(12), dp(6), dp(12))
-        background = CrossRemoteDialogs.glass(context, 20)
-        minimumHeight = dp(92)
+        setPadding(dp(6), dp(14), dp(6), dp(12))
+        background = tileRipple()
+        minimumHeight = dp(94)
         isClickable = true
         isFocusable = true
         setOnClickListener { onClick() }
         addView(icon(iconRes, Color.WHITE, iconSize))
-        addView(label(name, 12.5f, Color.WHITE).apply {
+        addView(label(name, 13f, Color.WHITE).apply {
             gravity = Gravity.CENTER
             maxLines = 2
-            setPadding(0, dp(8), 0, 0)
+            setPadding(0, dp(10), 0, 0)
         })
     }
 
@@ -65,7 +71,7 @@ class CrossRemoteActivity : CrossScreen() {
         startActivity(Intent(this, CrossShortcutEditorActivity::class.java).putExtra("id", id))
 
     private fun shortcutTile(shortcut: CrossShortcut): View = FrameLayout(this).apply {
-        val tile = toolTile(shortcut.name, R.drawable.ic_cross_remote) {
+        val tile = toolTile(shortcut.name, R.drawable.ic_cross_remote, iconSize = 42) {
             startActivity(Intent(context, CrossShortcutActivity::class.java).putExtra("id", shortcut.id))
         } as LinearLayout
         shortcut.bitmap()?.let { picture ->
@@ -75,7 +81,7 @@ class CrossRemoteActivity : CrossScreen() {
         }
         addView(tile, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         addView(label("⋮", 20f, Color.WHITE).apply {
-            setPadding(dp(10), dp(2), dp(8), dp(8))
+            setPadding(dp(8), dp(2), dp(2), dp(8))
             setOnClickListener { anchor ->
                 CrossRemoteDialogs.showPopupMenu(context, anchor, listOf(
                     Triple("Edit", R.drawable.ic_cross_edit, CrossRemoteDialogs.ACTION),
@@ -107,17 +113,17 @@ class CrossRemoteActivity : CrossScreen() {
     override fun content() {
         val panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = CrossRemoteDialogs.glass(context, 22, CrossGlass.PANEL)
-            setPadding(dp(14), dp(16), dp(14), dp(20))
+            background = glass(28, CrossGlass.PANEL)
+            setPadding(dp(16), dp(20), dp(16), dp(24))
         }
 
         // Tools section
-        panel.addView(sectionBar("Tools"), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        panel.addView(sectionTitle("Tools"), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         val toolsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.TOP
-            setPadding(0, dp(8), 0, dp(16))
+            setPadding(0, dp(6), 0, dp(22))
         }
         val tools = listOf(
             Triple("Keyboard", R.drawable.ic_cross_keyboard, CrossRemoteKeyboardActivity::class.java),
@@ -127,35 +133,35 @@ class CrossRemoteActivity : CrossScreen() {
         tools.forEach { (title, iconRes, target) ->
             toolsRow.addView(
                 toolTile(title, iconRes) { startActivity(Intent(this, target)) },
-                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(4), 0, dp(4), 0) }
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(2), 0, dp(2), 0) }
             )
         }
         panel.addView(toolsRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         // Shortcuts section
-        panel.addView(sectionBar("Shortcuts"), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        panel.addView(sectionTitle("Shortcuts"), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         // saved shortcuts, then Add; three to a row
         val tiles = CrossShortcutStore.load(this).map { shortcutTile(it) } +
-            toolTile("Add", R.drawable.ic_cross_add, iconSize = 42) { openEditor(null) }
-        tiles.chunked(3).forEach { row ->
-            val line = LinearLayout(this).apply { setPadding(0, dp(8), 0, 0) }
+            toolTile("Add", R.drawable.ic_cross_add, iconSize = 46) { openEditor(null) }
+        tiles.chunked(3).forEachIndexed { rowIdx, row ->
+            val line = LinearLayout(this).apply { setPadding(0, dp(if (rowIdx == 0) 6 else 18), 0, 0) }
             row.forEach {
-                line.addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+                line.addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
             }
             repeat(3 - row.size) {
-                line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+                line.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
             }
             panel.addView(line, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
 
         list.addView(panel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, 1f).apply {
-            topMargin = dp(4)
-            bottomMargin = dp(4)
+            topMargin = dp(2)
+            bottomMargin = dp(6)
         })
     }
 
     private companion object {
-        const val REMOTE_CYAN = 0xFF24B4F2.toInt()
+        const val REMOTE_BLUE = 0xFF3AA6F0.toInt()
     }
 }

@@ -2,6 +2,12 @@
 
 ## 2026-12-29
 
+### Clean Remote tab layout, borderless glassy Settings cards, soft pink tab highlighter
+Phone update only.
+- **Remote tab outer look** ([CrossRemoteActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteActivity.kt)): Placed Tools and Shortcuts directly inside one tall frosted-glass rounded card (`28dp`), removed the boxed section header bars and individual tile borders, and added subtle press ripples.
+- **Borderless glassy Settings options** ([CrossGlass.kt](app/src/main/java/helium314/keyboard/cross/CrossGlass.kt), [CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt), [CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt)): Added `bordered` option to `CrossGlass` and disabled the rim border line on Settings cards, option rows, and inner icon tiles while keeping their glassy gradient fill and top sheen.
+- **Soft pale pink glassy tab highlighter** ([CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt)): Restyled the selected bottom-bar water-drop pill (`waterDrop()`) and selected tab icon tint to a soft translucent pale pink with a glossy highlight.
+
 ### Back from Settings pages, plainer buttons, popup title line and outlined buttons
 Phone update only.
 - Back from About, Backup & Restore, Diagnostics and Keyboard Settings goes to Settings again instead of leaving the app.

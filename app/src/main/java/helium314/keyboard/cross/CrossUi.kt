@@ -120,8 +120,8 @@ abstract class CrossScreen : Activity() {
         if (isTabScreen) finishAffinity() else @Suppress("DEPRECATION") super.onBackPressed()
     }
 
-    protected fun glass(radius: Int, kind: Int = CrossGlass.KEY, lit: Boolean = false) =
-        CrossGlass(resources.displayMetrics.density, radius.toFloat(), kind).also { it.lit = lit }
+    protected fun glass(radius: Int, kind: Int = CrossGlass.KEY, lit: Boolean = false, bordered: Boolean = true) =
+        CrossGlass(resources.displayMetrics.density, radius.toFloat(), kind, bordered).also { it.lit = lit }
 
     /** 0 File transfer, 1 Devices, 2 Remote, 3 Settings; -1 for the plain sub screens. */
     protected open val tab: Int get() = -1
@@ -179,7 +179,7 @@ abstract class CrossScreen : Activity() {
             }
             val holder = LinearLayout(this).apply {
                 gravity = Gravity.CENTER
-                addView(icon(iconRes, if (chosen) 0xFFBFE0FF.toInt() else SECONDARY, 22))
+                addView(icon(iconRes, if (chosen) 0xFFFFD8EC.toInt() else SECONDARY, 22))
             }
             item.addView(holder, LinearLayout.LayoutParams(dp(56), dp(26)))
             item.addView(label(name, 10.5f, if (chosen) Color.WHITE else SECONDARY).apply { gravity = Gravity.CENTER; maxLines = 1 },
@@ -189,12 +189,12 @@ abstract class CrossScreen : Activity() {
         return bar
     }
 
-    /** Selected tab: a light, see-through "water drop" with a soft shine on top. */
+    /** Selected tab: a soft pale pink, see-through "water drop" with a glassy shine on top. */
     private fun waterDrop(): Drawable {
         val body = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0x4D9FD4FF, 0x2E6FA8FF, 0x596CC4FF)).apply {
+            intArrayOf(0x52FFC6E0, 0x2EE89CC0, 0x59F4B4D2)).apply {
             cornerRadius = dp(28).toFloat()
-            setStroke(dp(1), 0x99BFE3FF.toInt())
+            setStroke(dp(1), 0x99FFD4E8.toInt())
         }
         val shine = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(0x66FFFFFF, 0x00FFFFFF)).apply { cornerRadius = dp(20).toFloat() }
@@ -208,11 +208,11 @@ abstract class CrossScreen : Activity() {
     }
 
     /** The glass for a card or control; [fill] and [stroke] say what it is used for. */
-    protected fun glassDrawable(radius: Int, fill: Int = GLASS, stroke: Int = GLASS_STROKE): Drawable = when {
+    protected fun glassDrawable(radius: Int, fill: Int = GLASS, stroke: Int = GLASS_STROKE, bordered: Boolean = true): Drawable = when {
         stroke == WARNING -> GradientDrawable().apply { setColor(fill); cornerRadius = dp(radius).toFloat(); setStroke(dp(1), stroke) }
-        fill == INPUT -> glass(radius, CrossGlass.WELL)
-        stroke == ACCENT || stroke == CHOSEN -> glass(radius, lit = true)
-        else -> glass(radius, if (radius >= 16) CrossGlass.PANEL else CrossGlass.KEY)
+        fill == INPUT -> glass(radius, CrossGlass.WELL, bordered = bordered)
+        stroke == ACCENT || stroke == CHOSEN -> glass(radius, lit = true, bordered = bordered)
+        else -> glass(radius, if (radius >= 16) CrossGlass.PANEL else CrossGlass.KEY, bordered = bordered)
     }
 
     protected fun pill(text: String, textColor: Int, background: Int, size: Float = 12f) = label(text, size, textColor).apply {
@@ -221,9 +221,9 @@ abstract class CrossScreen : Activity() {
     }
 
     /** Round icon holder as used for devices and settings rows. */
-    protected fun iconTile(res: Int, tint: Int = 0xFF6CB8FF.toInt(), size: Int = 44, round: Boolean = true) = LinearLayout(this).apply {
+    protected fun iconTile(res: Int, tint: Int = 0xFF6CB8FF.toInt(), size: Int = 44, round: Boolean = true, bordered: Boolean = true) = LinearLayout(this).apply {
         gravity = Gravity.CENTER
-        background = glass(if (round) 999 else 14)
+        background = glass(if (round) 999 else 14, bordered = bordered)
         addView(icon(res, tint, size / 2))
         layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
     }

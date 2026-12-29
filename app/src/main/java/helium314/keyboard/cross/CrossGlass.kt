@@ -17,7 +17,7 @@ import kotlin.math.min
  * The glass of the app: cards are dark blue with a rim that catches the light; things to press are a solid,
  * lighter blue with squarer corners. Those turn bright blue while pressed or chosen, or when [lit] says so.
  */
-class CrossGlass(private val density: Float, private val radius: Float, private val kind: Int = KEY) : Drawable() {
+class CrossGlass(private val density: Float, private val radius: Float, private val kind: Int = KEY, private val bordered: Boolean = true) : Drawable() {
     private val body = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shine = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.3f * density }
@@ -83,7 +83,7 @@ class CrossGlass(private val density: Float, private val radius: Float, private 
         canvas.drawRoundRect(box, r, r, body)
         canvas.drawRoundRect(box, r, r, shine)
         if (lit || pressed) canvas.drawRoundRect(box, r, r, halo)
-        canvas.drawRoundRect(box, r, r, rim)
+        if (bordered) canvas.drawRoundRect(box, r, r, rim)
     }
 
     /** Draws itself at [at], for the views that paint their own controls. */
