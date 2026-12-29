@@ -449,105 +449,84 @@ class CrossSyncActivity : CrossScreen() {
             addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
         }, 12)
 
-        // 4. Keep in recents toggle
+        // 4. Merged Preferences card (Keep in recents, Remote notifications, Remote keys vibration)
         list.addSpaced(makeCard().apply {
-            val row = LinearLayout(context).apply {
+            addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                val txt = LinearLayout(context).apply {
+                setPadding(0, dp(2), 0, dp(10))
+                addView(LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
-                    addView(label("Keep in recents", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+                    addView(label("Keep in recents", 16.5f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
                     addView(label("Show Cross Clipboard in recent apps list", 12.5f, SECONDARY))
-                }
-                addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(styledSwitch(prefs.getBoolean(CrossSync.PREF_KEEP_IN_RECENTS, true)) { keep ->
                     prefs.edit().putBoolean(CrossSync.PREF_KEEP_IN_RECENTS, keep).apply()
                     applyRecentsPreference()
                 })
-            }
-            addView(row)
-        }, 12)
-
-        // Remote: tell the connected device when a tool or shortcut opens
-        list.addSpaced(makeCard().apply {
+            })
+            addView(View(context).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1))
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(10), 0, dp(10))
                 addView(LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL
-                    addView(label("Remote notifications", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+                    addView(label("Remote notifications", 16.5f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
                     addView(label("Notify the connected device when a remote tool or shortcut opens", 12.5f, SECONDARY))
                 }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(styledSwitch(prefs.getBoolean(CrossRemoteLink.PREF_NOTIFY, true)) { on ->
                     prefs.edit().putBoolean(CrossRemoteLink.PREF_NOTIFY, on).apply()
                 })
             })
-        }, 12)
-
-        list.addSpaced(makeCard().apply {
-            val key = CrossVibration.PREF
-            var ms = prefs.getInt(key, CrossVibration.DEFAULT)
-            fun shown() = "Keyboard and shortcut keys · " + if (ms == 0) "Off" else "$ms ms"
-            val value = label(shown(), 12.5f, SECONDARY)
-            addView(label("Remote keys vibration duration", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
-            addView(value)
-            addView(android.widget.SeekBar(context).apply {
-                max = 100
-                progress = ms
-                setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(bar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
-                        ms = progress
-                        value.text = shown()
-                    }
-                    override fun onStartTrackingTouch(bar: android.widget.SeekBar?) {}
-                    override fun onStopTrackingTouch(bar: android.widget.SeekBar?) {
-                        prefs.edit().putInt(key, ms).apply()
-                    }
+            addView(View(context).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(10), 0, dp(2))
+                val key = CrossVibration.PREF
+                var ms = prefs.getInt(key, CrossVibration.DEFAULT)
+                fun shown() = "Keyboard and shortcut keys · " + if (ms == 0) "Off" else "$ms ms"
+                val value = label(shown(), 12.5f, SECONDARY)
+                addView(label("Remote keys vibration duration", 16.5f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+                addView(value)
+                addView(android.widget.SeekBar(context).apply {
+                    max = 100
+                    progress = ms
+                    setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                        override fun onProgressChanged(bar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
+                            ms = progress
+                            value.text = shown()
+                        }
+                        override fun onStartTrackingTouch(bar: android.widget.SeekBar?) {}
+                        override fun onStopTrackingTouch(bar: android.widget.SeekBar?) {
+                            prefs.edit().putInt(key, ms).apply()
+                        }
+                    })
                 })
             })
         }, 12)
 
-        // 4. Diagnostics
-        list.addSpaced(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = glassDrawable(20, bordered = false)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            isClickable = true
-            setOnClickListener { startActivity(Intent(this@CrossSyncActivity, CrossDiagnosticsActivity::class.java)) }
-            addView(iconTile(R.drawable.ic_cross_settings, size = 42, round = false, bordered = false))
-            val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
-            txt.addView(label("Diagnostics", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
-            txt.addView(label("Network status, keys & sync report", 12.5f, SECONDARY))
-            addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
-        }, 12)
-
-        // 5. Full Backup & Restore (app + keyboard customization via file wizard)
-        list.addSpaced(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = glassDrawable(20, bordered = false)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            isClickable = true
-            setOnClickListener { startActivity(Intent(this@CrossSyncActivity, CrossBackupActivity::class.java)) }
-            addView(iconTile(R.drawable.ic_cross_folder, size = 42, round = false, bordered = false))
-            val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
-            txt.addView(label("Backup & Restore", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
-            txt.addView(label("Save or restore full app & keyboard settings", 12.5f, SECONDARY))
-            addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
-        }, 12)
-
-        // 6. About (moved from Keyboard settings)
-        list.addSpaced(LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            background = glassDrawable(20, bordered = false)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            isClickable = true
-            setOnClickListener { startActivity(Intent(this@CrossSyncActivity, CrossAboutActivity::class.java)) }
-            addView(iconTile(R.drawable.ic_settings_about, size = 42, round = false, bordered = false))
-            val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
-            txt.addView(label("About", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
-            txt.addView(label("Version, privacy and source code", 12.5f, SECONDARY))
-            addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
+        // 5. Merged System & Info card (Diagnostics, Backup & Restore, About)
+        list.addSpaced(makeCard().apply {
+            setPadding(dp(14), dp(4), dp(14), dp(4))
+            val entries = listOf(
+                Triple("Diagnostics", "Network status, keys & sync report", R.drawable.ic_cross_settings to CrossDiagnosticsActivity::class.java),
+                Triple("Backup & Restore", "Save or restore full app & keyboard settings", R.drawable.ic_cross_folder to CrossBackupActivity::class.java),
+                Triple("About", "Version, privacy and source code", R.drawable.ic_settings_about to CrossAboutActivity::class.java)
+            )
+            entries.forEachIndexed { idx, (title, summary, iconAndTarget) ->
+                if (idx > 0) addView(View(context).apply { setBackgroundColor(0x22FFFFFF) }, LinearLayout.LayoutParams(-1, 1).apply { leftMargin = dp(56) })
+                addView(LinearLayout(context).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(10), 0, dp(10))
+                    isClickable = true
+                    setOnClickListener { startActivity(Intent(this@CrossSyncActivity, iconAndTarget.second)) }
+                    addView(iconTile(iconAndTarget.first, size = 42, round = false, bordered = false))
+                    val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
+                    txt.addView(label(title, 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+                    txt.addView(label(summary, 12.5f, SECONDARY))
+                    addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
+                })
+            }
         }, 12)
     }
 }

@@ -2,6 +2,16 @@
 
 ## 2026-12-29
 
+### Clipboard screenshot border, preset popup alignment & padding, merged Settings cards
+Phone update only.
+- **Remote keyboard clipboard screenshot border** ([CrossRemoteKeyboardActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteKeyboardActivity.kt)): Added a thin `1dp` rounded border (`0x55A8C8F0`) with `2dp` inset around screenshot image items (keeping them free of glassy fill).
+- **Default shortcuts & Media/Power popups (Shortcuts & Touchpad)** ([CrossRemoteDialogs.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteDialogs.kt)):
+  - Added `buttonPadDp` to `buildDialog()` (`16dp` default for other popups).
+  - **Default shortcuts**: Left item padding set to `18dp` (`2.5×` of `7dp`), **Back** / **Add** horizontal padding set to `28dp` (`1.75×` of `16dp`).
+  - **Media & browser keys** and **Power keys**: Aligned items cleanly on the left (`14dp` left padding), **Back** / **Add** horizontal padding set to `32dp` (`2×` of `16dp`).
+- **Touchpad Add keystroke** ([CrossTouchpadActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossTouchpadActivity.kt)): Removed the **Mouse click** option from the Touchpad's **Add keystroke** menu.
+- **Merged Settings option cards** ([CrossSyncActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossSyncActivity.kt)): Combined **Keep in recents**, **Remote notifications**, and **Remote keys vibration duration** into one borderless glassy card, and combined **Diagnostics**, **Backup & Restore**, and **About** into one card with subtle dividers.
+
 ### Touchpad 5×2 quick shortcuts, plain clipboard images, Camera highlights, nav & popup polish
 Phone update only.
 - **Touchpad 5×2 quick-shortcut grid** ([CrossTouchpadActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossTouchpadActivity.kt)): Added 2 rows of 5 `+` shortcut boxes above the Tools touchpad. Tapping an empty box opens **Add controls** (Button, Custom app, presets) directly on the Touchpad screen — never navigating away to the shortcut editor, even on Back. Filled slots persist in preferences, show icons/labels, run commands (with confirmation for Power actions), and long-press offers Replace/Remove.

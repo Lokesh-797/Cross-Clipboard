@@ -382,8 +382,12 @@ class CrossRemoteKeyboardActivity : CrossRemoteScreen() {
             val item = shownClips[position]
             val isImage = item.file != null
             if (isImage) {
-                card.background = null
-                card.setPadding(0, 0, 0, 0)
+                card.background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(Color.TRANSPARENT)
+                    cornerRadius = dp(8).toFloat()
+                    setStroke(dp(1), 0x55A8C8F0)
+                }
+                card.setPadding(dp(2), dp(2), dp(2), dp(2))
             } else {
                 card.background = CrossRemoteDialogs.glass(context, 14, bordered = false)
                 card.setPadding(dp(7), dp(6), dp(7), dp(6))

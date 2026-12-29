@@ -119,13 +119,13 @@ object CrossRemoteDialogs {
     }
 
     /** A text button: blue words on the card, like "Connect" in the device menu. */
-    fun cyanButton(ctx: Context, text: String, onClick: () -> Unit) = TextView(ctx).apply {
+    fun cyanButton(ctx: Context, text: String, padX: Int = 16, onClick: () -> Unit) = TextView(ctx).apply {
         this.text = text
         textSize = 13.5f
         setTextColor(ACTION)
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.CENTER
-        setPadding(dp(ctx, 32), dp(ctx, 8), dp(ctx, 32), dp(ctx, 8))
+        setPadding(dp(ctx, padX), dp(ctx, 8), dp(ctx, padX), dp(ctx, 8))
         background = outline(ctx)
         isClickable = true
         setOnClickListener { onClick() }
@@ -154,7 +154,8 @@ object CrossRemoteDialogs {
         onNeutral: ((Dialog) -> Unit)? = null,
         centered: Boolean = true,
         narrow: Boolean = false, // a short list: no wider than its words
-        width: Int = 0 // a set width in pixels, 0 fits the content
+        width: Int = 0, // a set width in pixels, 0 fits the content
+        buttonPadDp: Int = 16 // horizontal padding of footer action buttons
     ): Dialog {
         val dlg = Dialog(ctx)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -194,7 +195,7 @@ object CrossRemoteDialogs {
                 setPadding(dp(ctx, 28), dp(ctx, 10), dp(ctx, 28), dp(ctx, 18))
             }
             if (negativeText != null) {
-                btnRow.addView(cyanButton(ctx, negativeText) {
+                btnRow.addView(cyanButton(ctx, negativeText, buttonPadDp) {
                     if (onNegative != null) onNegative(dlg) else dlg.dismiss()
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             }
@@ -203,12 +204,12 @@ object CrossRemoteDialogs {
                 btnRow.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
             else btnRow.gravity = Gravity.CENTER
             if (neutralText != null) {
-                btnRow.addView(cyanButton(ctx, neutralText) {
+                btnRow.addView(cyanButton(ctx, neutralText, buttonPadDp) {
                     if (onNeutral != null) onNeutral(dlg) else dlg.dismiss()
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             }
             if (positiveText != null) {
-                btnRow.addView(cyanButton(ctx, positiveText) {
+                btnRow.addView(cyanButton(ctx, positiveText, buttonPadDp) {
                     if (onPositive != null) onPositive(dlg) else dlg.dismiss()
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             }
@@ -275,6 +276,11 @@ object CrossRemoteDialogs {
                         headings: List<String> = emptyList(), // one over each column
                         fromLeft: Boolean = false, // icon and name start at the left of each cell
                         onDone: (BooleanArray) -> Unit): Dialog {
+        val isDefault = title.startsWith("Default")
+        val isMediaOrPower = title.startsWith("Media") || title.startsWith("Power")
+        val alignLeft = fromLeft || isMediaOrPower
+        val leftPadDp = if (isDefault) 18 else if (isMediaOrPower) 14 else 7
+        val buttonPadDp = if (isDefault) 28 else if (isMediaOrPower) 32 else 16
         val grid = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(dp(ctx, 5), dp(ctx, 5), dp(ctx, 5), dp(ctx, 5))
@@ -293,7 +299,7 @@ object CrossRemoteDialogs {
             }
             column.forEachIndexed { row, idx ->
                 if (row > 0) side.addView(divider(ctx))
-                side.addView(choice(ctx, labels[idx], icons.getOrNull(idx), idx, ticked, fromLeft),
+                side.addView(choice(ctx, labels[idx], icons.getOrNull(idx), idx, ticked, alignLeft, leftPadDp),
                     LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
                         setMargins(dp(ctx, 3), dp(ctx, 1), dp(ctx, 3), dp(ctx, 1))
                     })
@@ -313,7 +319,8 @@ object CrossRemoteDialogs {
             },
             negativeText = "Back",
             onNegative = { d -> d.dismiss(); onBack?.invoke() },
-            width = minOf((screen.widthPixels * 0.94f).toInt(), dp(ctx, 400))
+            width = minOf((screen.widthPixels * 0.94f).toInt(), dp(ctx, 400)),
+            buttonPadDp = buttonPadDp
         )
     }
 
@@ -369,7 +376,7 @@ object CrossRemoteDialogs {
     }
 
     /** One thing that can be chosen; its tag is its number in the list. */
-    private fun choice(ctx: Context, label: String, icon: Int?, idx: Int, ticked: BooleanArray, fromLeft: Boolean) =
+    private fun choice(ctx: Context, label: String, icon: Int?, idx: Int, ticked: BooleanArray, fromLeft: Boolean, leftPadDp: Int = 7) =
         TextView(ctx).apply {
             tag = idx
             text = withIcon(ctx, label.replace("  (", "\n("), icon?.let { ctx.getDrawable(it) }, 18)
@@ -377,7 +384,7 @@ object CrossRemoteDialogs {
             setTextColor(TEXT)
             gravity = if (fromLeft) Gravity.CENTER_VERTICAL or Gravity.START else Gravity.CENTER
             minHeight = dp(ctx, 46)
-            setPadding(dp(ctx, if (fromLeft) 21 else 7), dp(ctx, 6), dp(ctx, 7), dp(ctx, 6))
+            setPadding(dp(ctx, leftPadDp), dp(ctx, 6), dp(ctx, 7), dp(ctx, 6))
             background = glass(ctx, 16, CrossGlass.FLAT) // lights up while chosen
             isSelected = ticked[idx]
             isClickable = true

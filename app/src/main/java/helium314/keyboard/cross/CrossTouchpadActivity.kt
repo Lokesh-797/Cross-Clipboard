@@ -336,20 +336,14 @@ class CrossTouchpadActivity : CrossRemoteScreen() {
         CrossRemoteDialogs.showMenu(
             this,
             title = "Add keystroke",
-            items = listOf("Keyboard", "Wait between", "Mouse click", "Open app"),
+            items = listOf("Keyboard", "Wait between", "Open app"),
             onBack = {}
         ) { i ->
             val again = { addStroke(targetIndex, keys, changed) }
             when (i) {
                 0 -> pickKey(again) { keys.add(it); changed() }
                 1 -> askWait { keys.add("wait $it"); changed() }
-                2 -> {
-                    val clicks = CrossRemoteKeys.MOUSE.keys.toList()
-                    CrossRemoteDialogs.showMenu(this, title = "Mouse click", items = clicks, onBack = again) { c ->
-                        keys.add(clicks[c]); changed()
-                    }
-                }
-                3 -> pickApp(targetIndex, again) { keys.add(it.entry); changed() }
+                2 -> pickApp(targetIndex, again) { keys.add(it.entry); changed() }
             }
         }
     }
