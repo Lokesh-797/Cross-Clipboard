@@ -191,7 +191,7 @@ object CrossRemoteDialogs {
             val btnRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(ctx, 18), dp(ctx, 10), dp(ctx, 18), dp(ctx, 16))
+                setPadding(dp(ctx, 28), dp(ctx, 10), dp(ctx, 28), dp(ctx, 18))
             }
             if (negativeText != null) {
                 btnRow.addView(cyanButton(ctx, negativeText) {
@@ -277,7 +277,6 @@ object CrossRemoteDialogs {
                         onDone: (BooleanArray) -> Unit): Dialog {
         val grid = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(ctx, 5), dp(ctx, 5), dp(ctx, 5), dp(ctx, 5))
         }
         columns.forEachIndexed { at, column ->
@@ -299,11 +298,7 @@ object CrossRemoteDialogs {
                         setMargins(dp(ctx, 3), dp(ctx, 1), dp(ctx, 3), dp(ctx, 1))
                     })
             }
-            // from the left, a column is only as wide as its longest entry, so it stands in the middle
-            grid.addView(side, if (!fromLeft) LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
-                else LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-                    setMargins(dp(ctx, 8), 0, dp(ctx, 8), 0)
-                })
+            grid.addView(side, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }
         val screen = ctx.resources.displayMetrics
         return buildDialog(

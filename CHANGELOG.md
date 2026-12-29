@@ -2,6 +2,11 @@
 
 ## 2026-12-29
 
+### Softer popup button borders, inward buttons, restored Default shortcuts columns
+Phone update only.
+- **Popup button borders & spacing** ([CrossRemoteDialogs.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteDialogs.kt)): Halved the border opacity on popup footer buttons (`Back`, `Add`, `Delete`, `Close`, `OK`) from `0x73` to `0x39` (`0x397FB2EA`) and increased horizontal/bottom row padding (`28dp` / `18dp`) so the buttons sit further inside the rounded corners.
+- **Default shortcuts columns** ([CrossRemoteDialogs.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteDialogs.kt)): Reverted the `e2cddce` centered-shrink column change so **Default shortcuts** uses two full equal-width columns again (`LayoutParams(0, WRAP_CONTENT, 1f)`).
+
 ### Clean Remote tab layout, borderless glassy Settings cards, soft pink tab highlighter
 Phone update only.
 - **Remote tab outer look** ([CrossRemoteActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteActivity.kt)): Placed Tools and Shortcuts directly inside one tall frosted-glass rounded card (`28dp`), removed the boxed section header bars and individual tile borders, and added subtle press ripples.
