@@ -2,6 +2,11 @@
 
 ## 2026-12-29
 
+### Power keys, Media & browser keys and Default shortcuts popups only as wide as needed
+Phone update only.
+- The three popups are as wide as their longest name needs.
+- **Back** stands under the left column and **Add** under the right one.
+
 ### Entries of Power keys, Media & browser keys and Default shortcuts further in from the left
 Phone update only.
 - The space left of each entry is three times what it was: 54dp in Default shortcuts (was 18dp), 42dp in Media & browser keys and Power keys (was 14dp).

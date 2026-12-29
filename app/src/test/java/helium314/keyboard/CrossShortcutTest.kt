@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.text.Layout
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -232,7 +233,27 @@ class CrossShortcutTest {
                 val cell = window.decorView.findViewWithTag<TextView>(it)
                 assertEquals(indent.toInt(), cell.paddingLeft, "$title: ${presets[it].label}")
                 assertEquals(0f, cell.layout.getLineLeft(0), "$title starts at the left: ${presets[it].label}")
+                val lines = 1 + presets[it].label.split("  (").size - 1
+                assertEquals(lines, cell.lineCount, "$title: ${presets[it].label} is not wrapped")
             }
+            // no wider than needed, with Back under the left column and Add under the right one
+            val widest = presets.indices.maxOf {
+                val cell = window.decorView.findViewWithTag<TextView>(it)
+                Layout.getDesiredWidth(cell.text, cell.paint).toInt() + cell.paddingLeft + cell.paddingRight
+            }
+            val width = window.attributes.width
+            assertTrue(width <= 2 * widest + 20 * activity.resources.displayMetrics.density, "$title: $width for $widest")
+            fun middle(label: String): Int {
+                var view: View = find(window.decorView, label)!!
+                var x = view.width / 2
+                while (view !== window.decorView) {
+                    x += view.left
+                    view = view.parent as View
+                }
+                return x
+            }
+            assertTrue(middle("Back") < width / 2, "$title: Back at ${middle("Back")} of $width")
+            assertTrue(middle("Add") > width / 2, "$title: Add at ${middle("Add")} of $width")
         }
     }
 
