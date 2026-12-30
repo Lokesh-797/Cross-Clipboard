@@ -3,6 +3,7 @@ package helium314.keyboard.cross
 
 import android.app.AlertDialog
 import android.content.Intent
+import android.text.InputFilter
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -45,7 +46,41 @@ class CrossEditorActivity : CrossScreen() {
             MEMORY -> memoryScreen()
             else -> menu()
         }
-        if (screen != MENU && screen != MEMORY) card("Try it") { field("Tap here to open the keyboard", "") }
+        if (screen != MENU && screen != MEMORY) card("Try it") { testBox(field("Tap here to open the keyboard", "")) }
+    }
+
+    /** The box that opens the keyboard on these screens. */
+    private var previewBox: EditText? = null
+
+    /** In editor mode this box only brings up the keyboard: its keys open the editor and nothing is typed into it. */
+    private fun testBox(box: EditText) {
+        previewBox = box
+        box.filters = arrayOf(InputFilter { _, _, _, _, _, _ -> if (CrossPrefs.editMode) "" else null })
+        box.setOnFocusChangeListener { _, _ -> applyTestBox() }
+    }
+
+    /** Keys type as usual on our own screens (dialogs need that), except while the box has the keyboard. */
+    private fun applyTestBox() {
+        CrossPrefs.editPaused = !(previewBox?.hasFocus() == true && hasWindowFocus())
+    }
+
+    private var lifecycleResumed = false
+
+    override fun onResume() {
+        super.onResume()
+        lifecycleResumed = true
+        applyTestBox()
+    }
+
+    override fun onPause() {
+        lifecycleResumed = false
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // a dialog of this screen takes the window focus: type normally in it
+        if (hasFocus) applyTestBox() else if (!isFinishing && lifecycleResumed) CrossPrefs.editPaused = true
     }
 
     private fun changed() {
@@ -61,6 +96,8 @@ class CrossEditorActivity : CrossScreen() {
         card("Edit on the keyboard") {
             toggle("Editor mode", CrossPrefs.editMode) {
                 CrossPrefs.setEditMode(this@CrossEditorActivity, it)
+                if (it) testField?.text?.clear()
+                applyTestBox()
                 if (it) {
                     testField?.let { et ->
                         et.requestFocus()
@@ -76,6 +113,7 @@ class CrossEditorActivity : CrossScreen() {
             note("While this is on, tapping any key of the real keyboard opens a small editor above the keyboard instead of typing. " +
                     "Size, gap, colours and what the key types can be changed there and you see the result at once. Turn it off here or with Done.")
             val tf = field("Tap here to preview / edit the keyboard", "")
+            testBox(tf)
             testField = tf
         }
         card("Reset") {

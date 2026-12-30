@@ -171,8 +171,9 @@ abstract class CrossScreen : Activity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(0, dp(6), 0, dp(6))
-                // raised like the "New code" and "Copy" buttons
-                if (chosen) background = CrossGlass(resources.displayMetrics.density, 14f, raised = true)
+                // a fully rounded pill in a deeper blue, raised a little
+                if (chosen) background = CrossGlass(resources.displayMetrics.density, 100f, raised = true,
+                    tone = intArrayOf(0xFF1D4683.toInt(), 0xFF15376B.toInt(), 0xFF102C58.toInt()))
                 isClickable = true
                 setOnClickListener {
                     if (!chosen) {
@@ -222,14 +223,18 @@ abstract class CrossScreen : Activity() {
     }
 
     /** Gradient button as in the mock ups; [danger] gives the red outlined one. */
-    protected fun fancyButton(text: String, iconRes: Int? = null, danger: Boolean = false, action: () -> Unit) = LinearLayout(this).apply {
+    protected fun fancyButton(text: String, iconRes: Int? = null, danger: Boolean = false, quiet: Boolean = false,
+                              action: () -> Unit) = LinearLayout(this).apply {
         gravity = Gravity.CENTER
         setPadding(dp(14), dp(14), dp(14), dp(14))
-        background = glass(22, lit = !danger)
+        // quiet: dark like the screen, with only the rim and a blue icon
+        background = if (quiet) CrossGlass(resources.displayMetrics.density, 22f,
+            tone = intArrayOf(0xFF1B2A44.toInt(), 0xFF142136.toInt(), 0xFF101B2E.toInt()))
+            else glass(22, lit = !danger)
         isClickable = true
         setOnClickListener { action() }
         val color = if (danger) 0xFFFF6B6B.toInt() else Color.WHITE
-        if (iconRes != null) addView(icon(iconRes, color, 20).apply { (layoutParams as LinearLayout.LayoutParams).rightMargin = dp(8) })
+        if (iconRes != null) addView(icon(iconRes, if (quiet) 0xFF6CB8FF.toInt() else color, 20).apply { (layoutParams as LinearLayout.LayoutParams).rightMargin = dp(8) })
         addView(label(text, 16f, color).apply { setTypeface(typeface, Typeface.BOLD) })
     }
 

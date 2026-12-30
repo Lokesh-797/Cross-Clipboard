@@ -2,6 +2,14 @@
 
 ## 2026-12-30
 
+### Solid 3D shortcut controls, rounder tab highlight, quieter buttons, more touchpad shortcuts
+- **3D shortcut controls**: buttons, D-pad, joystick, slider, volume and mouse keys are now thick blocks with a side wall, shadow and lit edge; their lettering and icons have thickness too, and the mute key stands on the volume control ([CrossGlass.kt](app/src/main/java/helium314/keyboard/cross/CrossGlass.kt), [CrossShortcutBoard.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutBoard.kt), [CrossTouchpadView.kt](app/src/main/java/helium314/keyboard/cross/CrossTouchpadView.kt)).
+- **Tab highlight**: a fully rounded pill again, in a deeper blue ([CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt)).
+- **Files, Folder, Send and Join Device**: dark like the screen, with blue icons ([CrossFilesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossFilesActivity.kt), [CrossDevicesActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossDevicesActivity.kt)).
+- **Editor mode**: the "Tap here" box only opens the keyboard; keys open the editor and nothing is typed into the box ([CrossEditorActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossEditorActivity.kt)).
+- **Touchpad**: 4 rows of shortcut slots instead of 2, and the scroll bar vibration is 30% softer ([CrossTouchpadActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossTouchpadActivity.kt), [CrossVibration.kt](app/src/main/java/helium314/keyboard/cross/CrossVibration.kt)).
+- **PC toggles**: same glass look as the rest of the app ([crossclip.py](windows/crossclip.py)).
+
 ### Even popup buttons, raised shortcuts and tab highlight, rolling scroll bar
 Phone update only.
 - **Power keys, Media & browser keys, Default shortcuts** ([CrossRemoteDialogs.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteDialogs.kt)): **Back** and **Add** stand the same distance (40dp) from both edges, their words stay on one line, and the right column has twice the room at the card's edge. The left column is where it was.

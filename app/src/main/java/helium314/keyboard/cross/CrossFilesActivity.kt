@@ -368,17 +368,17 @@ class CrossFilesActivity : CrossScreen() {
 
         // Files + Folder + Send + Cancel all placed just above the Transferring list
         val buttons = LinearLayout(this)
-        buttons.addView(fancyButton("Files", R.drawable.ic_cross_add) {
+        buttons.addView(fancyButton("Files", R.drawable.ic_cross_add, quiet = true) {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"; putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
             }, 5)
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { rightMargin = dp(4) })
-        buttons.addView(fancyButton("Folder", R.drawable.ic_cross_folder) {
+        buttons.addView(fancyButton("Folder", R.drawable.ic_cross_folder, quiet = true) {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION
             ), 7)
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
-        val sendView = fancyButton("Send", R.drawable.ic_cross_send) { send(devices) }
+        val sendView = fancyButton("Send", R.drawable.ic_cross_send, quiet = true) { send(devices) }
         sendButton = sendView
         buttons.addView(sendView, LinearLayout.LayoutParams(0, WRAP_CONTENT_, 1f).apply { leftMargin = dp(4) })
         list.addSpaced(buttons, 10)

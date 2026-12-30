@@ -23,7 +23,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
-/** Tools Touchpad screen with a 5x2 quick-shortcut slot grid above the touchpad. */
+/** Tools Touchpad screen with a 5x4 quick-shortcut slot grid above the touchpad. */
 class CrossTouchpadActivity : CrossRemoteScreen() {
     private var touchpad: CrossTouchpadView? = null
     private lateinit var slotGrid: LinearLayout
@@ -97,6 +97,8 @@ class CrossTouchpadActivity : CrossRemoteScreen() {
 
     private fun renderSlots() {
         slotGrid.removeAllViews()
+        // four rows must still leave room for the touchpad on a short screen
+        val tileHeight = (resources.displayMetrics.heightPixels / 16).coerceIn(dp(34), dp(50))
         for (row in 0 until ROWS) {
             val line = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -151,7 +153,7 @@ class CrossTouchpadActivity : CrossRemoteScreen() {
                         setPadding(0, if (bmp != null || res != null) dp(2) else 0, 0, 0)
                     }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
                 }
-                line.addView(tile, LinearLayout.LayoutParams(0, dp(54), 1f).apply {
+                line.addView(tile, LinearLayout.LayoutParams(0, tileHeight, 1f).apply {
                     leftMargin = if (col == 0) 0 else dp(2)
                     rightMargin = if (col == COLS - 1) 0 else dp(2)
                 })
@@ -438,7 +440,7 @@ class CrossTouchpadActivity : CrossRemoteScreen() {
     private companion object {
         const val PREF_SLOTS = "cross_touchpad_slots"
         const val COLS = 5
-        const val ROWS = 2
+        const val ROWS = 4
         const val SLOT_COUNT = COLS * ROWS
         const val PICK_KEY = 2001
     }

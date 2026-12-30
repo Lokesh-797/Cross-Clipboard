@@ -16,7 +16,7 @@ import kotlin.math.abs
 class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : View(context) {
     private val density = resources.displayMetrics.density
     private val click = CrossVibration(context, 5) // mouse buttons
-    private val notch = CrossVibration(context, 4) // one light bump per step of the scroll bar, like a wheel
+    private val notch = CrossVibration(context, 4, 0.7f) // one light bump per step of the scroll bar, like a wheel
     private var rolled = 0f // how far the dots of the scroll bar have moved
     private var sinceNotch = 0f
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -26,7 +26,7 @@ class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val surface = CrossGlass(density, 20f, CrossGlass.WELL)
     private val scrollGlass = CrossGlass(density, 999f, CrossGlass.WELL)
-    private val keys = CrossGlass(density, 22f)
+    private val keys = CrossGlass(density, 22f, solid = true)
 
     private class Touch(var x: Float, var y: Float, val button: String?, val scroll: Boolean)
 
@@ -67,7 +67,11 @@ class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : 
         }
         buttons.forEach { (name, box) ->
             keys.drawAt(canvas, box, touches.values.any { it.button == name })
-            drawMouse(canvas, box, name)
+            val sink = if (touches.values.any { it.button == name }) CrossGlass.SOLID_DEPTH - 1 else 0f
+            val face = RectF(box.left, box.top + sink * density, box.right,
+                box.bottom - (CrossGlass.SOLID_DEPTH - sink) * density)
+            drawMouse(canvas, RectF(face).apply { offset(0f, 2 * density) }, name, 0xFF0C1830.toInt())
+            drawMouse(canvas, face, name, 0xFFCDE9FA.toInt())
         }
     }
 
@@ -75,7 +79,8 @@ class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : 
     private val shell = android.graphics.Path()
 
     /** A small mouse with the part filled that the button clicks: left, wheel or right. */
-    private fun drawMouse(canvas: Canvas, box: RectF, button: String) {
+    private fun drawMouse(canvas: Canvas, box: RectF, button: String, colour: Int) {
+        mouse.color = colour
         val h = minOf(box.height() * 0.56f, 34f * density)
         val w = h * 0.68f
         val body = RectF(box.centerX() - w / 2, box.centerY() - h / 2, box.centerX() + w / 2, box.centerY() + h / 2)
@@ -99,7 +104,7 @@ class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : 
         mouse.style = Paint.Style.FILL
         if (button != "m") mouse.color = 0xFF1B283A.toInt()
         canvas.drawRoundRect(wheel, wheel.width() / 2, wheel.width() / 2, mouse)
-        mouse.color = 0xFFB9DDF2.toInt()
+        mouse.color = colour
         mouse.style = Paint.Style.STROKE
         canvas.drawRoundRect(wheel, wheel.width() / 2, wheel.width() / 2, mouse)
     }

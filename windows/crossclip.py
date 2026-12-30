@@ -2905,21 +2905,28 @@ def make_widgets(tk, ttk, scale=1.0):
                 img = Image.new("RGBA", (W_, H_), (0, 0, 0, 0))
                 box = (pad, pad, W_ - pad - 1, H_ - pad - 1)
                 r = (H_ - pad * 2) // 2
-                if self.value and self.enabled:
-                    grad = _hgrad_rgba(W_, H_, "#5e62f6", "#2ed6f5")
-                    mask = Image.new("L", (W_, H_), 0)
-                    ImageDraw.Draw(mask).rounded_rectangle(box, r, fill=255)
-                    img.paste(grad, (0, 0), mask)
-                else:
-                    ImageDraw.Draw(img).rounded_rectangle(box, r, fill=_hex_rgba("#273553"),
-                                                          outline=_hex_rgba("#3c517a"), width=aa)
-                # White thumb with soft shadow
+                # the same glass as the buttons: blue and lit when on, a dark well when off
+                lit = self.value and self.enabled
+                body = (_vgrad_rgb(W_, H_, "#3a8af0", "#2262c0", c_mid="#2870d8") if lit
+                        else _vgrad_rgb(W_, H_, "#090f19", "#172842", c_mid="#0f1a2c"))
+                mask = Image.new("L", (W_, H_), 0)
+                ImageDraw.Draw(mask).rounded_rectangle(box, r, fill=255)
+                img.paste(body.convert("RGBA"), (0, 0), mask)
+                img.alpha_composite(_rim((W_, H_), box, r, aa + 1, "#d6ecff" if lit else "#7b9cc8",
+                                         "#4a90e2" if lit else "#2d4568", "#8ccbff" if lit else "#54779f"))
+                # a raised knob with its own light
                 d = ImageDraw.Draw(img)
                 tr = r - 3 * aa
                 cx = (W_ - pad - r) if self.value else (pad + r)
                 cy = H_ // 2
-                d.ellipse((cx - tr, cy - tr + aa, cx + tr, cy + tr + aa), fill=(0, 0, 0, 70))
-                d.ellipse((cx - tr, cy - tr, cx + tr, cy + tr), fill=(255, 255, 255, 255) if self.enabled else (110, 127, 158, 255))
+                d.ellipse((cx - tr, cy - tr + 2 * aa, cx + tr, cy + tr + 2 * aa), fill=(0, 0, 0, 90))
+                knob = (_vgrad_rgb(W_, H_, "#ffffff", "#b9d4f5") if self.enabled
+                        else _vgrad_rgb(W_, H_, "#7d8fae", "#566987"))
+                if not self.value and self.enabled:
+                    knob = _vgrad_rgb(W_, H_, "#8fa9d0", "#46618c")
+                mask = Image.new("L", (W_, H_), 0)
+                ImageDraw.Draw(mask).ellipse((cx - tr, cy - tr, cx + tr, cy + tr), fill=255)
+                img.paste(knob.convert("RGBA"), (0, 0), mask)
                 return _to_photo(img.resize((self.w, self.h), RS), bg=self.pbg)
             self._img = _keep(key, build)
             self.delete("all")

@@ -493,7 +493,7 @@ class CrossDevicesActivity : CrossScreen() {
             val boxes = DigitBoxes(context)
             codeBoxes = boxes
             addSpaced(boxes, 12)
-            addSpaced(fancyButton("Join Device  →") {
+            addSpaced(fancyButton("Join Device  →", quiet = true) {
                 val entered = boxes.code()
                 if (entered.length != 6) toast("Enter the 6 digit code")
                 else {
