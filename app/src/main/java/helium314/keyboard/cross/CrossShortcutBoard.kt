@@ -7,6 +7,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -22,6 +24,8 @@ import helium314.keyboard.latin.R
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+
+private const val SHADOW = 0x99000000.toInt()
 
 /**
  * The controls of one shortcut. While [editing] they can be dragged and tapped; otherwise they send
@@ -154,12 +158,13 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
     private inner class ControlView(context: Context, private val control: CrossControl) : View(context) {
         private val density = resources.displayMetrics.density
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val key = CrossGlass(density, 22f) // the whole control, or its mute key
-        private val round = CrossGlass(density, 999f) // the joystick or D-pad itself
-        private val knobGlass = CrossGlass(density, 999f)
+        private val key = CrossGlass(density, 22f, raised = true) // the whole control, or its mute key
+        private val round = CrossGlass(density, 999f, raised = true) // the joystick or D-pad itself
+        private val knobGlass = CrossGlass(density, 999f, raised = true)
         private val muteGlass = CrossGlass(density, 999f)
         private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
+            setShadowLayer(1.5f * density, 0f, 2 * density, SHADOW) // lettering stands out too
         }
         private val icon = control.bitmap()
         private val symbol = CrossShortcutPresets.iconFor(control)?.let { context.getDrawable(it) }
@@ -236,27 +241,33 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             val box = RectF(2 * density, 2 * density, width - 2 * density, height - 2 * density)
             // controls with several keys light up only the pressed part, not the whole box
             val whole = control.type == "button" && pressedNow
+            val depth = CrossGlass.DEPTH * density
+            // where the top of a raised control is: what is written on it goes there
+            val face = RectF(box.left, box.top, box.right, box.bottom - depth)
+            if (whole) face.offset(0f, depth - density)
             when (control.type) {
                 "joystick", "dpad" -> {
-                    val r = minOf(box.width(), box.height()) / 2
+                    val r = minOf(face.width(), face.height()) / 2
                     fun circle(x: Float, y: Float, size: Float) = RectF(x - size, y - size, x + size, y + size)
-                    round.drawAt(canvas, circle(box.centerX(), box.centerY(), r))
+                    // a raised thing is drawn that much taller, so that its top is a true circle
+                    fun raisedCircle(x: Float, y: Float, size: Float) = circle(x, y, size).apply { bottom += depth }
+                    round.drawAt(canvas, raisedCircle(face.centerX(), face.centerY(), r))
                     if (control.type == "joystick") {
-                        knobGlass.drawAt(canvas, circle(box.centerX() + knobX * r * 0.55f,
-                            box.centerY() + knobY * r * 0.55f, r * 0.36f), true)
+                        knobGlass.drawAt(canvas, raisedCircle(face.centerX() + knobX * r * 0.55f,
+                            face.centerY() + knobY * r * 0.55f, r * 0.36f), pressedNow)
                     } else {
                         val codes = directionCodes()
                         listOf(-1f to 0f, 1f to 0f, 0f to -1f, 0f to 1f).forEachIndexed { i, (dx, dy) ->
                             if ("kd ${codes[i]}" !in down) return@forEachIndexed
-                            knobGlass.drawAt(canvas, circle(box.centerX() + dx * r * 0.62f,
-                                box.centerY() + dy * r * 0.62f, r * 0.3f), true)
+                            knobGlass.drawAt(canvas, raisedCircle(face.centerX() + dx * r * 0.62f,
+                                face.centerY() + dy * r * 0.62f, r * 0.3f), true)
                         }
                         text.textSize = r * 0.34f
-                        val mid = box.centerY() + text.textSize * 0.36f
-                        canvas.drawText("▲", box.centerX(), mid - r * 0.62f, text)
-                        canvas.drawText("▼", box.centerX(), mid + r * 0.62f, text)
-                        canvas.drawText("◀", box.centerX() - r * 0.62f, mid, text)
-                        canvas.drawText("▶", box.centerX() + r * 0.62f, mid, text)
+                        val mid = face.centerY() + text.textSize * 0.36f
+                        canvas.drawText("▲", face.centerX(), mid - r * 0.62f, text)
+                        canvas.drawText("▼", face.centerX(), mid + r * 0.62f, text)
+                        canvas.drawText("◀", face.centerX() - r * 0.62f, mid, text)
+                        canvas.drawText("▶", face.centerX() + r * 0.62f, mid, text)
                     }
                 }
                 else -> {
@@ -265,13 +276,13 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                         "slider" -> {
                             fill.color = 0xFF14B4F0.toInt()
                             val t = 3 * density
-                            if (vertical()) canvas.drawRoundRect(box.centerX() - t, box.top + box.height() * 0.1f,
-                                box.centerX() + t, box.bottom - box.height() * 0.1f, t, t, fill)
-                            else canvas.drawRoundRect(box.left + box.width() * 0.1f, box.centerY() - t,
-                                box.right - box.width() * 0.1f, box.centerY() + t, t, t, fill)
+                            if (vertical()) canvas.drawRoundRect(face.centerX() - t, face.top + face.height() * 0.1f,
+                                face.centerX() + t, face.bottom - face.height() * 0.1f, t, t, fill)
+                            else canvas.drawRoundRect(face.left + face.width() * 0.1f, face.centerY() - t,
+                                face.right - face.width() * 0.1f, face.centerY() + t, t, t, fill)
                         }
-                        "volume" -> drawVolume(canvas, box)
-                        else -> drawButton(canvas, box)
+                        "volume" -> drawVolume(canvas, box, face)
+                        else -> drawButton(canvas, face)
                     }
                 }
             }
@@ -288,9 +299,9 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             return if (vertical()) mute.top - pad to box.top + pad else box.left + pad to mute.left - pad
         }
 
-        private fun drawVolume(canvas: Canvas, box: RectF) {
+        private fun drawVolume(canvas: Canvas, whole: RectF, box: RectF) {
             val mute = muteBox(box)
-            key.drawAt(canvas, box) // the mute key lies on the glass of the whole control
+            key.drawAt(canvas, whole) // the mute key lies on the glass of the whole control
             muteGlass.drawAt(canvas, mute, muting)
             drawSymbol(canvas, muteSymbol, mute, 0.6f)
             val (from, to) = track(box)
@@ -338,6 +349,11 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             val half = (minOf(box.width(), box.height(), 80 * density) * part / 2).toInt()
             val x = box.centerX().toInt()
             val y = box.centerY().toInt()
+            val drop = (2 * density).toInt()
+            drawable.setBounds(x - half, y - half + drop, x + half, y + half + drop)
+            drawable.colorFilter = PorterDuffColorFilter(SHADOW, PorterDuff.Mode.SRC_IN)
+            drawable.draw(canvas)
+            drawable.clearColorFilter()
             drawable.setBounds(x - half, y - half, x + half, y + half)
             drawable.draw(canvas)
         }
@@ -349,8 +365,12 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
                 val scale = room / maxOf(picture.width, picture.height)
                 val w = picture.width * scale
                 val h = picture.height * scale
-                canvas.drawBitmap(picture, null, RectF(box.centerX() - w / 2, box.centerY() - h / 2,
-                    box.centerX() + w / 2, box.centerY() + h / 2), Paint(Paint.FILTER_BITMAP_FLAG))
+                val at = RectF(box.centerX() - w / 2, box.centerY() - h / 2, box.centerX() + w / 2, box.centerY() + h / 2)
+                val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+                paint.colorFilter = PorterDuffColorFilter(SHADOW, PorterDuff.Mode.SRC_IN)
+                canvas.drawBitmap(picture, null, RectF(at).apply { offset(0f, 2 * density) }, paint)
+                paint.colorFilter = null
+                canvas.drawBitmap(picture, null, at, paint)
                 return
             }
             if (symbol != null) return drawSymbol(canvas, symbol, box, 0.62f)

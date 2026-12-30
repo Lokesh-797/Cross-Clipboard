@@ -15,7 +15,10 @@ import kotlin.math.abs
 @SuppressLint("ViewConstructor")
 class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : View(context) {
     private val density = resources.displayMetrics.density
-    private val click = CrossVibration(context, 5) // mouse buttons only, not scrolling
+    private val click = CrossVibration(context, 5) // mouse buttons
+    private val notch = CrossVibration(context, 4) // one light bump per step of the scroll bar, like a wheel
+    private var rolled = 0f // how far the dots of the scroll bar have moved
+    private var sinceNotch = 0f
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val pad = RectF()
     private val strip = RectF()
@@ -54,8 +57,14 @@ class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : 
         scrollGlass.drawAt(canvas, strip)
         fill.color = 0xFF14B4F0.toInt()
         val inset = strip.height() * 0.08f
-        canvas.drawRoundRect(strip.centerX() - 3 * density, strip.top + inset, strip.centerX() + 3 * density,
-            strip.bottom - inset, 3 * density, 3 * density, fill)
+        // a dotted line that rolls along with the finger
+        val step = 12 * density
+        val dot = 3 * density
+        var y = strip.top + inset + rolled.mod(step)
+        while (y <= strip.bottom - inset) {
+            canvas.drawCircle(strip.centerX(), y, dot, fill)
+            y += step
+        }
         buttons.forEach { (name, box) ->
             keys.drawAt(canvas, box, touches.values.any { it.button == name })
             drawMouse(canvas, box, name)
@@ -139,6 +148,7 @@ class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : 
             if (touch.button != null) continue
             if (touch.scroll) {
                 wheel -= dy / density * 4
+                roll(dy)
                 continue
             }
             travelled += abs(dx) + abs(dy)
@@ -167,6 +177,17 @@ class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : 
             send("hw ${sideWheel.toInt()}")
             sideWheel = 0f
         }
+    }
+
+    private fun roll(dy: Float) {
+        if (dy == 0f) return
+        rolled += dy
+        sinceNotch += abs(dy)
+        if (sinceNotch >= 12 * density) {
+            sinceNotch %= 12 * density
+            notch.tick()
+        }
+        invalidate()
     }
 
     private fun up(pointer: Int, time: Long) {

@@ -171,7 +171,8 @@ abstract class CrossScreen : Activity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setPadding(0, dp(6), 0, dp(6))
-                if (chosen) background = waterDrop()
+                // raised like the "New code" and "Copy" buttons
+                if (chosen) background = CrossGlass(resources.displayMetrics.density, 14f, raised = true)
                 isClickable = true
                 setOnClickListener {
                     if (!chosen) {
@@ -183,7 +184,7 @@ abstract class CrossScreen : Activity() {
             }
             val holder = LinearLayout(this).apply {
                 gravity = Gravity.CENTER
-                addView(icon(iconRes, if (chosen) 0xFFFFD8EC.toInt() else SECONDARY, 22))
+                addView(icon(iconRes, if (chosen) TEXT else SECONDARY, 22))
             }
             item.addView(holder, LinearLayout.LayoutParams(dp(56), dp(26)))
             item.addView(label(name, 10.5f, if (chosen) Color.WHITE else SECONDARY).apply { gravity = Gravity.CENTER; maxLines = 1 },
@@ -191,18 +192,6 @@ abstract class CrossScreen : Activity() {
             bar.addView(item, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         }
         return bar
-    }
-
-    /** Selected tab: a soft pale pink, see-through "water drop" with a glassy shine on top. */
-    private fun waterDrop(): Drawable {
-        val body = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0x52FFC6E0, 0x2EE89CC0, 0x59F4B4D2)).apply {
-            cornerRadius = dp(28).toFloat()
-            setStroke(dp(1), 0x99FFD4E8.toInt())
-        }
-        val shine = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0x66FFFFFF, 0x00FFFFFF)).apply { cornerRadius = dp(20).toFloat() }
-        return LayerDrawable(arrayOf(body, shine)).apply { setLayerInset(1, dp(12), dp(3), dp(12), dp(30)) }
     }
 
     protected fun icon(res: Int, tint: Int = TEXT, size: Int = 24) = ImageView(this).apply {

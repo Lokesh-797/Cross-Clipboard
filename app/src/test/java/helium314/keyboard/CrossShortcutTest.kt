@@ -236,13 +236,13 @@ class CrossShortcutTest {
                 val lines = 1 + presets[it].label.split("  (").size - 1
                 assertEquals(lines, cell.lineCount, "$title: ${presets[it].label} is not wrapped")
             }
-            // no wider than needed, with Back under the left column and Add under the right one
+            // no wider than needed, with Back and Add the same distance from the card's two edges
             val widest = presets.indices.maxOf {
                 val cell = window.decorView.findViewWithTag<TextView>(it)
                 Layout.getDesiredWidth(cell.text, cell.paint).toInt() + cell.paddingLeft + cell.paddingRight
             }
             val width = window.attributes.width
-            assertTrue(width <= 2 * widest + 20 * activity.resources.displayMetrics.density, "$title: $width for $widest")
+            assertTrue(width <= 2 * widest + 24 * activity.resources.displayMetrics.density, "$title: $width for $widest")
             fun middle(label: String): Int {
                 var view: View = find(window.decorView, label)!!
                 var x = view.width / 2
@@ -254,6 +254,11 @@ class CrossShortcutTest {
             }
             assertTrue(middle("Back") < width / 2, "$title: Back at ${middle("Back")} of $width")
             assertTrue(middle("Add") > width / 2, "$title: Add at ${middle("Add")} of $width")
+            val back = find(window.decorView, "Back")!!
+            val add = find(window.decorView, "Add")!!
+            val left = middle("Back") - back.width / 2
+            val right = width - (middle("Add") - add.width / 2 + add.width)
+            assertTrue(kotlin.math.abs(left - right) <= 2, "$title: $left left of Back, $right right of Add")
         }
     }
 

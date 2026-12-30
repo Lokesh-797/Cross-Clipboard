@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-30
+
+### Even popup buttons, raised shortcuts and tab highlight, rolling scroll bar
+Phone update only.
+- **Power keys, Media & browser keys, Default shortcuts** ([CrossRemoteDialogs.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteDialogs.kt)): **Back** and **Add** stand the same distance (40dp) from both edges, their words stay on one line, and the right column has twice the room at the card's edge. The left column is where it was.
+- **Popup buttons**: the border of **Back**, **Add**, **OK** and the like is half as strong.
+- **Navigation bar** ([CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt), [CrossGlass.kt](app/src/main/java/helium314/keyboard/cross/CrossGlass.kt)): the chosen tab is a raised 3D button like **New code** and **Copy**. The bar itself is unchanged.
+- **Touchpad scroll bar** ([CrossTouchpadView.kt](app/src/main/java/helium314/keyboard/cross/CrossTouchpadView.kt)): a dotted line that moves with the finger, with a light vibration at each step.
+- **Shortcut controls** ([CrossShortcutBoard.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutBoard.kt)): controls, icons and lettering stand out in 3D.
+
 ## 2026-12-29
 
 ### Power keys, Media & browser keys and Default shortcuts popups only as wide as needed

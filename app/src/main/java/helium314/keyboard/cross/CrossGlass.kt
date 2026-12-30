@@ -17,7 +17,10 @@ import kotlin.math.min
  * The glass of the app: cards are dark blue with a rim that catches the light; things to press are a solid,
  * lighter blue with squarer corners. Those turn bright blue while pressed or chosen, or when [lit] says so.
  */
-class CrossGlass(private val density: Float, private val radius: Float, private val kind: Int = KEY, private val bordered: Boolean = true) : Drawable() {
+class CrossGlass(private val density: Float, private val radius: Float, private val kind: Int = KEY, private val bordered: Boolean = true,
+                 private val raised: Boolean = false) : Drawable() {
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val under = RectF()
     private val body = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shine = Paint(Paint.ANTI_ALIAS_FLAG)
     private val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.3f * density }
@@ -51,6 +54,11 @@ class CrossGlass(private val density: Float, private val radius: Float, private 
     private fun shade() {
         box.set(bounds)
         box.inset(0.7f * density, 0.7f * density)
+        if (raised) {
+            // the face sits above its own side wall, and sinks into it while pressed
+            box.bottom -= DEPTH * density
+            if (lit || pressed) box.offset(0f, (DEPTH - 1) * density)
+        }
         if (box.isEmpty) return
         val on = lit || pressed
         fun down(colors: IntArray) =
@@ -80,6 +88,16 @@ class CrossGlass(private val density: Float, private val radius: Float, private 
         if (box.isEmpty) return
         val r = corner(box.width(), box.height())
         if (kind == FLAT && !lit && !pressed) return // a row of a list: the line under it is all it shows
+        if (raised) {
+            val depth = (if (lit || pressed) 1f else DEPTH) * density
+            under.set(box)
+            under.offset(0f, depth + density)
+            edge.color = 0x66000000
+            canvas.drawRoundRect(under, r, r, edge) // shadow
+            under.offset(0f, -density)
+            edge.color = 0xFF14233C.toInt()
+            canvas.drawRoundRect(under, r, r, edge) // side wall
+        }
         canvas.drawRoundRect(box, r, r, body)
         canvas.drawRoundRect(box, r, r, shine)
         if (lit || pressed) canvas.drawRoundRect(box, r, r, halo)
@@ -111,6 +129,7 @@ class CrossGlass(private val density: Float, private val radius: Float, private 
     override fun getOpacity() = PixelFormat.TRANSLUCENT
 
     companion object {
+        const val DEPTH = 3f // dp, how far a raised thing stands out
         const val KEY = 0 // something to press
         const val PANEL = 1 // a card or popup that holds things
         const val WELL = 2 // a large sunken surface, like the touchpad

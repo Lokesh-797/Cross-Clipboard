@@ -83,7 +83,7 @@ object CrossRemoteDialogs {
         ColorStateList.valueOf(0x3324B4F2),
         GradientDrawable().apply {
             cornerRadius = dp(ctx, 12).toFloat()
-            setStroke(dp(ctx, 1), 0x397FB2EA)
+            setStroke(dp(ctx, 1), 0x1D7FB2EA)
         },
         GradientDrawable().apply { cornerRadius = dp(ctx, 12).toFloat(); setColor(Color.WHITE) }
     )
@@ -122,6 +122,7 @@ object CrossRemoteDialogs {
     fun cyanButton(ctx: Context, text: String, padX: Int = 16, onClick: () -> Unit) = TextView(ctx).apply {
         this.text = text
         textSize = 13.5f
+        maxLines = 1
         setTextColor(ACTION)
         setTypeface(typeface, Typeface.BOLD)
         gravity = Gravity.CENTER
@@ -156,8 +157,7 @@ object CrossRemoteDialogs {
         narrow: Boolean = false, // a short list: no wider than its words
         width: Int = 0, // a set width in pixels, 0 fits the content
         buttonPadDp: Int = 16, // horizontal padding of footer action buttons
-        // for a body of two equal columns: Back and the other button each stand under one, inside these (left, right) margins
-        underColumns: Pair<Int, Int>? = null
+        footerSideDp: Int = 28 // space between the card's edge and the outer footer buttons, the same on both sides
     ): Dialog {
         val dlg = Dialog(ctx)
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -194,25 +194,16 @@ object CrossRemoteDialogs {
             val btnRow = LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(ctx, 28), dp(ctx, 10), dp(ctx, 28), dp(ctx, 18))
+                setPadding(dp(ctx, footerSideDp), dp(ctx, 10), dp(ctx, footerSideDp), dp(ctx, 18))
             }
-            fun place(button: View) {
-                if (underColumns == null) btnRow.addView(button, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-                else btnRow.addView(LinearLayout(ctx).apply {
-                    gravity = Gravity.CENTER
-                    setPadding(underColumns.first, 0, underColumns.second, 0)
-                    addView(button, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            }
-            if (underColumns != null) btnRow.setPadding(0, dp(ctx, 10), 0, dp(ctx, 16))
+            fun place(button: View) = btnRow.addView(button, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             if (negativeText != null) {
                 place(cyanButton(ctx, negativeText, buttonPadDp) {
                     if (onNegative != null) onNegative(dlg) else dlg.dismiss()
                 })
             }
             // going back sits in one corner, going on in the other; a button on its own stands in the middle
-            if (underColumns != null) Unit // the two halves place them
-            else if (listOfNotNull(negativeText, neutralText, positiveText).size > 1)
+            if (listOfNotNull(negativeText, neutralText, positiveText).size > 1)
                 btnRow.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
             else btnRow.gravity = Gravity.CENTER
             if (neutralText != null) {
@@ -292,7 +283,10 @@ object CrossRemoteDialogs {
         val isMediaOrPower = title.startsWith("Media") || title.startsWith("Power")
         val alignLeft = fromLeft || isMediaOrPower
         val leftPadDp = if (isDefault) 54 else if (isMediaOrPower) 42 else 7
-        val buttonPadDp = if (isDefault) 28 else if (isMediaOrPower) 32 else 16
+        val buttonPadDp = if (alignLeft) 28 else 16
+        // the right column keeps twice the room between its names and the card's edge
+        val cellRightDp = 10
+        val extraRightDp = if (alignLeft) cellRightDp else 0
         val grid = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             val edge = if (alignLeft) 0 else 5
@@ -328,8 +322,11 @@ object CrossRemoteDialogs {
             fun wide(view: View) = view.apply { measure(any, any) }.measuredWidth
             val cell = labels.indices.maxOf { wide(choice(ctx, labels[it], icons.getOrNull(it), it, ticked, true, leftPadDp)) }
             val heading = wide(TextView(ctx).apply { text = title; textSize = 17f; setTypeface(typeface, Typeface.BOLD) })
-            width = maxOf(2 * (cell + 2 * dp(ctx, 1)), heading + dp(ctx, 40))
+            width = maxOf(2 * (cell + 2 * dp(ctx, 1)) + dp(ctx, extraRightDp), heading + dp(ctx, 40))
                 .coerceAtMost((screen.widthPixels * 0.96f).toInt())
+            // the left column stays as it was; the extra room all goes to the right one
+            grid.getChildAt(0).layoutParams =
+                LinearLayout.LayoutParams((width - dp(ctx, extraRightDp)) / 2, WRAP_CONTENT)
         }
         return buildDialog(
             ctx, title = title, body = ScrollView(ctx).apply { addView(grid) },
@@ -345,7 +342,7 @@ object CrossRemoteDialogs {
             onNegative = { d -> d.dismiss(); onBack?.invoke() },
             width = width,
             buttonPadDp = buttonPadDp,
-            underColumns = if (alignLeft) dp(ctx, leftPadDp) to dp(ctx, 10) else null
+            footerSideDp = if (alignLeft) 40 else 28
         )
     }
 
