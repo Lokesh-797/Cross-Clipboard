@@ -7,6 +7,7 @@ import android.widget.Toast
 import helium314.keyboard.keyboard.KeyboardSwitcher
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -95,7 +96,11 @@ abstract class CrossScreen : Activity() {
                 intArrayOf(0xFF0B1524.toInt(), 0xFF02060C.toInt(), 0xFF081120.toInt()))
         }
         root.addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        if (tab >= 0) root.addView(bottomBar())
+        if (tab >= 0) {
+            val bar = bottomBar()
+            root.addView(bar)
+            hideWhileTyping(root, bar)
+        }
         setContentView(root)
         rebuild()
         justBuilt = true
@@ -105,6 +110,21 @@ abstract class CrossScreen : Activity() {
     }
 
     private var justBuilt = false
+
+    /** While the keyboard is open the tab bar makes room: it is hidden and comes back with the keyboard closed. */
+    private fun hideWhileTyping(root: View, bar: View) {
+        val frame = Rect()
+        root.viewTreeObserver.addOnGlobalLayoutListener {
+            val typing = if (android.os.Build.VERSION.SDK_INT >= 30)
+                root.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) == true
+            else {
+                root.getWindowVisibleDisplayFrame(frame)
+                root.rootView.height - frame.bottom > dp(150)
+            }
+            val wanted = if (typing) View.GONE else View.VISIBLE
+            if (bar.visibility != wanted) bar.visibility = wanted
+        }
+    }
 
     /** One of the four screens of the bottom bar. About, Backup and the like show the bar too, but are not. */
     private val isTabScreen get() = this is CrossFilesActivity || this is CrossDevicesActivity ||
@@ -163,16 +183,14 @@ abstract class CrossScreen : Activity() {
                 cornerRadius = dp(24).toFloat()
             }
             background = LayerDrawable(arrayOf(glass(24, CrossGlass.PANEL), tint))
-            setPadding(dp(4), dp(4), dp(4), dp(5))
+            setPadding(dp(4), dp(2), dp(4), dp(2))
         }
         tabs.forEachIndexed { index, (name, iconRes, target) ->
             val chosen = index == tab
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(0, dp(11), 0, dp(11)) // tall, with a small gap to the bar's edge
-                // a fully rounded dark pill, raised a little
-                if (chosen) background = CrossGlass(resources.displayMetrics.density, 100f, raised = true, tone = DARK_TONE)
+                setPadding(0, dp(5), 0, dp(5))
                 isClickable = true
                 setOnClickListener {
                     if (!chosen) {
@@ -184,11 +202,14 @@ abstract class CrossScreen : Activity() {
             }
             val holder = LinearLayout(this).apply {
                 gravity = Gravity.CENTER
-                addView(icon(iconRes, if (chosen) 0xFF6CB8FF.toInt() else SECONDARY, 22))
+                addView(icon(iconRes, if (chosen) CHOSEN else SECONDARY, 22))
             }
-            item.addView(holder, LinearLayout.LayoutParams(dp(56), dp(26)))
-            item.addView(label(name, 10.5f, if (chosen) Color.WHITE else SECONDARY).apply { gravity = Gravity.CENTER; maxLines = 1 },
-                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(1) })
+            item.addView(holder, LinearLayout.LayoutParams(dp(56), dp(22)))
+            item.addView(label(name, 10.5f, if (chosen) CHOSEN else SECONDARY).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+                if (chosen) setTypeface(typeface, Typeface.BOLD)
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(1) })
             bar.addView(item, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { leftMargin = dp(2); rightMargin = dp(2) })
         }
         return bar
@@ -409,7 +430,6 @@ abstract class CrossScreen : Activity() {
         private const val INPUT = 0x22000000 // fill of a box that is typed into
         private const val CHOSEN = 0xFF5EB8FF.toInt()
         private val DEEP_TONE = intArrayOf(0xFF1D4683.toInt(), 0xFF15376B.toInt(), 0xFF102C58.toInt())
-        private val DARK_TONE = intArrayOf(0xFF1B2A44.toInt(), 0xFF142136.toInt(), 0xFF101B2E.toInt())
         private const val WARNING = 0xFFB8860B.toInt()
         const val LAST_TAB = "cross_last_tab"
     }

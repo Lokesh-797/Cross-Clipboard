@@ -348,22 +348,28 @@ object CrossRemoteDialogs {
 
     /** A short list of actions that hangs under [anchor]. */
     fun showAnchorMenu(ctx: Context, anchor: View, labels: List<String>, onPick: (Int) -> Unit) {
+        val small = labels.all { it.length <= 8 } // Cancel, Remove, Open, Share
         val box = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            background = popupBg(ctx)
-            setPadding(0, dp(ctx, 4), 0, dp(ctx, 4))
+            background = if (small) glass(ctx, 14, CrossGlass.PANEL) else popupBg(ctx)
+            setPadding(0, dp(ctx, if (small) 2 else 4), 0, dp(ctx, if (small) 2 else 4))
         }
         var popup: PopupWindow? = null
         labels.forEachIndexed { idx, label ->
             if (idx > 0) box.addView(divider(ctx))
-            box.addView(row(ctx, label, if (label == "Delete") DANGER else TEXT) {
+            val choice = row(ctx, label, if (label == "Delete") DANGER else TEXT) {
                 popup?.dismiss()
                 onPick(idx)
-            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
+            if (small) {
+                choice.textSize = 13f
+                choice.setPadding(dp(ctx, 16), dp(ctx, 7), dp(ctx, 16), dp(ctx, 7))
+            }
+            box.addView(choice, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         val any = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
         box.measure(any, any)
-        val width = box.measuredWidth.coerceIn(dp(ctx, 150), (ctx.resources.displayMetrics.widthPixels * 0.85f).toInt())
+        val width = box.measuredWidth.coerceIn(dp(ctx, if (small) 88 else 150), (ctx.resources.displayMetrics.widthPixels * 0.85f).toInt())
         popup = PopupWindow(box, width, WRAP_CONTENT, true).apply {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))

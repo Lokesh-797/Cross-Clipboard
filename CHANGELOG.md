@@ -2,6 +2,11 @@
 
 ## 2026-12-31
 
+### Slimmer tab bar, hidden while typing; small Cancel menu
+- **Tab bar**: hidden while the keyboard is open, only as tall as its icons and names, and the chosen tab is shown by a blue icon and name without a tile ([CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt)).
+- **File menu**: the Cancel, Remove and Open/Share popup is much smaller ([CrossRemoteDialogs.kt](app/src/main/java/helium314/keyboard/cross/CrossRemoteDialogs.kt)).
+- **Scroll bar vibration**: 25% stronger ([CrossTouchpadView.kt](app/src/main/java/helium314/keyboard/cross/CrossTouchpadView.kt)).
+
 ### Flatter controls again, taller tab highlight and touchpad shortcuts, colours swapped
 - **Shortcut controls**: back to the earlier raised shape; the thick lettering and icons stay ([CrossShortcutBoard.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutBoard.kt), [CrossTouchpadView.kt](app/src/main/java/helium314/keyboard/cross/CrossTouchpadView.kt)).
 - **Tab highlight**: taller, with a small gap to the bar, in the dark button colour ([CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt)).

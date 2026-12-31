@@ -16,7 +16,7 @@ import kotlin.math.abs
 class CrossTouchpadView(context: Context, private val send: (String) -> Unit) : View(context) {
     private val density = resources.displayMetrics.density
     private val click = CrossVibration(context, 5) // mouse buttons
-    private val notch = CrossVibration(context, 4, 0.42f) // one light bump per step of the scroll bar, like a wheel
+    private val notch = CrossVibration(context, 4, 0.525f) // one light bump per step of the scroll bar, like a wheel
     private var rolled = 0f // how far the dots of the scroll bar have moved
     private var sinceNotch = 0f
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
