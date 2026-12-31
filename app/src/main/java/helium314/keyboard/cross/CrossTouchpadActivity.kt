@@ -98,7 +98,7 @@ class CrossTouchpadActivity : CrossRemoteScreen() {
     private fun renderSlots() {
         slotGrid.removeAllViews()
         // four rows must still leave room for the touchpad on a short screen
-        val tileHeight = (resources.displayMetrics.heightPixels / 16).coerceIn(dp(34), dp(50))
+        val tileHeight = (resources.displayMetrics.heightPixels / 14).coerceIn(dp(38), dp(58))
         for (row in 0 until ROWS) {
             val line = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL

@@ -163,17 +163,16 @@ abstract class CrossScreen : Activity() {
                 cornerRadius = dp(24).toFloat()
             }
             background = LayerDrawable(arrayOf(glass(24, CrossGlass.PANEL), tint))
-            setPadding(dp(4), dp(6), dp(4), dp(8))
+            setPadding(dp(4), dp(4), dp(4), dp(5))
         }
         tabs.forEachIndexed { index, (name, iconRes, target) ->
             val chosen = index == tab
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(0, dp(6), 0, dp(6))
-                // a fully rounded pill in a deeper blue, raised a little
-                if (chosen) background = CrossGlass(resources.displayMetrics.density, 100f, raised = true,
-                    tone = intArrayOf(0xFF1D4683.toInt(), 0xFF15376B.toInt(), 0xFF102C58.toInt()))
+                setPadding(0, dp(11), 0, dp(11)) // tall, with a small gap to the bar's edge
+                // a fully rounded dark pill, raised a little
+                if (chosen) background = CrossGlass(resources.displayMetrics.density, 100f, raised = true, tone = DARK_TONE)
                 isClickable = true
                 setOnClickListener {
                     if (!chosen) {
@@ -185,7 +184,7 @@ abstract class CrossScreen : Activity() {
             }
             val holder = LinearLayout(this).apply {
                 gravity = Gravity.CENTER
-                addView(icon(iconRes, if (chosen) TEXT else SECONDARY, 22))
+                addView(icon(iconRes, if (chosen) 0xFF6CB8FF.toInt() else SECONDARY, 22))
             }
             item.addView(holder, LinearLayout.LayoutParams(dp(56), dp(26)))
             item.addView(label(name, 10.5f, if (chosen) Color.WHITE else SECONDARY).apply { gravity = Gravity.CENTER; maxLines = 1 },
@@ -227,14 +226,13 @@ abstract class CrossScreen : Activity() {
                               action: () -> Unit) = LinearLayout(this).apply {
         gravity = Gravity.CENTER
         setPadding(dp(14), dp(14), dp(14), dp(14))
-        // quiet: dark like the screen, with only the rim and a blue icon
-        background = if (quiet) CrossGlass(resources.displayMetrics.density, 22f,
-            tone = intArrayOf(0xFF1B2A44.toInt(), 0xFF142136.toInt(), 0xFF101B2E.toInt()))
+        // quiet: a deep blue that sits well on the screen
+        background = if (quiet) CrossGlass(resources.displayMetrics.density, 22f, tone = DEEP_TONE)
             else glass(22, lit = !danger)
         isClickable = true
         setOnClickListener { action() }
         val color = if (danger) 0xFFFF6B6B.toInt() else Color.WHITE
-        if (iconRes != null) addView(icon(iconRes, if (quiet) 0xFF6CB8FF.toInt() else color, 20).apply { (layoutParams as LinearLayout.LayoutParams).rightMargin = dp(8) })
+        if (iconRes != null) addView(icon(iconRes, color, 20).apply { (layoutParams as LinearLayout.LayoutParams).rightMargin = dp(8) })
         addView(label(text, 16f, color).apply { setTypeface(typeface, Typeface.BOLD) })
     }
 
@@ -410,6 +408,8 @@ abstract class CrossScreen : Activity() {
         const val GLASS_STROKE = 0x663A82F7
         private const val INPUT = 0x22000000 // fill of a box that is typed into
         private const val CHOSEN = 0xFF5EB8FF.toInt()
+        private val DEEP_TONE = intArrayOf(0xFF1D4683.toInt(), 0xFF15376B.toInt(), 0xFF102C58.toInt())
+        private val DARK_TONE = intArrayOf(0xFF1B2A44.toInt(), 0xFF142136.toInt(), 0xFF101B2E.toInt())
         private const val WARNING = 0xFFB8860B.toInt()
         const val LAST_TAB = "cross_last_tab"
     }

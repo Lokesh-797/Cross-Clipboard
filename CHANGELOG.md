@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-31
+
+### Flatter controls again, taller tab highlight and touchpad shortcuts, colours swapped
+- **Shortcut controls**: back to the earlier raised shape; the thick lettering and icons stay ([CrossShortcutBoard.kt](app/src/main/java/helium314/keyboard/cross/CrossShortcutBoard.kt), [CrossTouchpadView.kt](app/src/main/java/helium314/keyboard/cross/CrossTouchpadView.kt)).
+- **Tab highlight**: taller, with a small gap to the bar, in the dark button colour ([CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt)).
+- **Files, Folder, Send and Join Device**: the deep blue the tab highlight had ([CrossUi.kt](app/src/main/java/helium314/keyboard/cross/CrossUi.kt)).
+- **Touchpad**: taller shortcut slots; scroll bar vibration another 40% softer ([CrossTouchpadActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossTouchpadActivity.kt), [CrossTouchpadView.kt](app/src/main/java/helium314/keyboard/cross/CrossTouchpadView.kt)).
+
 ## 2026-12-30
 
 ### Solid 3D shortcut controls, rounder tab highlight, quieter buttons, more touchpad shortcuts

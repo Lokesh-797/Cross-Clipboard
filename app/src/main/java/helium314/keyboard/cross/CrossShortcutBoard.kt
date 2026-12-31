@@ -9,9 +9,7 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
-import android.graphics.RadialGradient
 import android.graphics.RectF
-import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.os.Handler
@@ -161,10 +159,10 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
     private inner class ControlView(context: Context, private val control: CrossControl) : View(context) {
         private val density = resources.displayMetrics.density
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val key = CrossGlass(density, 22f, solid = true) // the whole control
-        private val round = CrossGlass(density, 999f, solid = true) // the joystick or D-pad itself
-        private val knobGlass = CrossGlass(density, 999f, solid = true)
-        private val muteGlass = CrossGlass(density, 14f, solid = true) // the mute key on the volume control
+        private val key = CrossGlass(density, 22f, raised = true) // the whole control, or its mute key
+        private val round = CrossGlass(density, 999f, raised = true) // the joystick or D-pad itself
+        private val knobGlass = CrossGlass(density, 999f, raised = true)
+        private val muteGlass = CrossGlass(density, 999f)
         private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD
         }
@@ -243,7 +241,7 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
             val box = RectF(2 * density, 2 * density, width - 2 * density, height - 2 * density)
             // controls with several keys light up only the pressed part, not the whole box
             val whole = control.type == "button" && pressedNow
-            val depth = CrossGlass.SOLID_DEPTH * density
+            val depth = CrossGlass.DEPTH * density
             // where the top of a raised control is: what is written on it goes there
             val face = RectF(box.left, box.top, box.right, box.bottom - depth)
             if (whole) face.offset(0f, depth - density)
@@ -303,45 +301,24 @@ class CrossShortcutBoard(context: Context, private val send: (String) -> Unit) :
 
         private fun drawVolume(canvas: Canvas, whole: RectF, box: RectF) {
             val mute = muteBox(box)
-            key.drawAt(canvas, whole) // the mute key stands on top of the whole control
-            val cap = RectF(mute).apply {
-                inset(7 * density, 7 * density)
-                if (!vertical()) bottom = box.bottom - 4 * density
-            }
-            muteGlass.drawAt(canvas, cap, muting)
-            val sink = if (muting) CrossGlass.SOLID_DEPTH - 1 else 0f
-            drawSymbol(canvas, muteSymbol, RectF(cap.left, cap.top + sink * density, cap.right,
-                cap.bottom - (CrossGlass.SOLID_DEPTH - sink) * density), 0.68f)
+            key.drawAt(canvas, whole) // the mute key lies on the glass of the whole control
+            muteGlass.drawAt(canvas, mute, muting)
+            drawSymbol(canvas, muteSymbol, mute, 0.6f)
             val (from, to) = track(box)
             val at = from + (to - from) * pcVolume / 100f
             val t = 3 * density
             val knob = minOf(12 * density, minOf(box.width(), box.height()) * 0.3f)
-            // a groove cut into the face: dark inside, light along its lower edge
-            val groove = if (vertical()) RectF(box.centerX() - t, to, box.centerX() + t, from)
-                else RectF(from, box.centerY() - t, to, box.centerY() + t)
-            fill.color = 0x66CFE3FF
-            canvas.drawRoundRect(RectF(groove).apply { offset(0f, 1.5f * density) }, t, t, fill)
-            fill.color = 0xFF0B1426.toInt()
-            canvas.drawRoundRect(groove, t, t, fill)
+            fill.color = 0xFF27506A.toInt()
+            if (vertical()) canvas.drawRoundRect(box.centerX() - t, to, box.centerX() + t, from, t, t, fill)
+            else canvas.drawRoundRect(from, box.centerY() - t, to, box.centerY() + t, t, t, fill)
             fill.color = 0xFF14B4F0.toInt()
             if (vertical()) {
                 canvas.drawRoundRect(box.centerX() - t, at, box.centerX() + t, from, t, t, fill)
-                drawBall(canvas, box.centerX(), at, knob)
+                knobGlass.drawAt(canvas, RectF(box.centerX() - knob, at - knob, box.centerX() + knob, at + knob), true)
             } else {
                 canvas.drawRoundRect(from, box.centerY() - t, at, box.centerY() + t, t, t, fill)
-                drawBall(canvas, at, box.centerY(), knob)
+                knobGlass.drawAt(canvas, RectF(at - knob, box.centerY() - knob, at + knob, box.centerY() + knob), true)
             }
-        }
-
-        /** The volume knob, a shiny ball above the groove. */
-        private fun drawBall(canvas: Canvas, x: Float, y: Float, r: Float) {
-            fill.color = 0x66000000
-            canvas.drawCircle(x, y + 4 * density, r, fill)
-            fill.shader = RadialGradient(x - r * 0.35f, y - r * 0.4f, r * 1.6f,
-                intArrayOf(0xFFCDE6FF.toInt(), 0xFF3A8AF0.toInt(), 0xFF17427F.toInt()),
-                floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP)
-            canvas.drawCircle(x, y, r, fill)
-            fill.shader = null
         }
 
         /** Lettering with thickness: darker copies below it, then the white face. */
