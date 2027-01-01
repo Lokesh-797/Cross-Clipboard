@@ -9,6 +9,9 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.READ_USER_DICTIONARY" />
+    <!-- Auto Banking mode: both are given by the user, in Settings and with ADB -->
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WRITE_USER_DICTIONARY" />
@@ -72,6 +75,13 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
                       android:value="Keeps clipboard sync running while the keyboard is hidden" />
         </service>
 
+        <service android:name="helium314.keyboard.cross.CrossBankService"
+                 android:foregroundServiceType="specialUse"
+                 android:exported="false">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                      android:value="Switches the keyboard off while apps chosen by the user are open" />
+        </service>
+
         <service android:name="helium314.keyboard.cross.CrossTransferService"
                  android:foregroundServiceType="dataSync"
                  android:exported="false" />
@@ -110,6 +120,9 @@ SPDX-License-Identifier: Apache-2.0 AND GPL-3.0-only
                 android:windowSoftInputMode="adjustResize"
                 android:exported="false" />
         <activity android:name="helium314.keyboard.cross.CrossBackupActivity"
+                android:windowSoftInputMode="adjustResize"
+                android:exported="false" />
+        <activity android:name="helium314.keyboard.cross.CrossBankActivity"
                 android:windowSoftInputMode="adjustResize"
                 android:exported="false" />
         <activity android:name="helium314.keyboard.cross.CrossAboutActivity"

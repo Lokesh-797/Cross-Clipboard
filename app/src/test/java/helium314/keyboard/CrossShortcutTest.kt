@@ -280,4 +280,12 @@ class CrossShortcutTest {
             draw(root)
         }
     }
+
+    @Test fun bankModeKeyboardList() {
+        val mode = helium314.keyboard.cross.CrossBankMode
+        val all = "com.a/.Ime;11;22:com.b/.Ime:com.a/.Other"
+        assertEquals("com.b/.Ime", mode.without(all, listOf("com.a/.Ime", "com.a/.Other")))
+        assertEquals("com.b/.Ime:com.a/.Ime;11;22", mode.with("com.b/.Ime", "com.a/.Ime;11;22"))
+        assertEquals("com.b/.Ime:com.a/.Ime;11", mode.with("com.a/.Ime:com.b/.Ime", "com.a/.Ime;11"))
+    }
 }

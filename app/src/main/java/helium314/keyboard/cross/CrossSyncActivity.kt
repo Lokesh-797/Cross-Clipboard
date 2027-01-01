@@ -78,6 +78,7 @@ class CrossSyncActivity : CrossScreen() {
 
     override fun onResume() {
         super.onResume()
+        CrossBankMode.sync(this) // brings the watcher back after the system stopped it
         resumed = true
         CrossSync.onChange = { if (resumed && !isFinishing) updateChip() }
         refreshOnReturn()
@@ -445,6 +446,21 @@ class CrossSyncActivity : CrossScreen() {
             val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
             txt.addView(label("Keyboard Settings", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
             txt.addView(label("Editor, languages, appearance & typing", 12.5f, SECONDARY))
+            addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
+        }, 12)
+
+        // Auto Banking mode: the keyboard steps aside for banking apps
+        list.addSpaced(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = glassDrawable(20, bordered = false)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            isClickable = true
+            setOnClickListener { startActivity(Intent(this@CrossSyncActivity, CrossBankActivity::class.java)) }
+            addView(iconTile(R.drawable.ic_cross_keyboard, size = 42, round = false, bordered = false))
+            val txt = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
+            txt.addView(label("Auto Banking mode", 17f, TEXT).apply { setTypeface(typeface, Typeface.BOLD) })
+            txt.addView(label("Switch the keyboard off while banking apps are open", 12.5f, SECONDARY))
             addView(txt, LinearLayout.LayoutParams(0, -2, 1f))
             addView(icon(R.drawable.ic_cross_chevron, SECONDARY, 22))
         }, 12)

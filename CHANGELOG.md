@@ -1,5 +1,12 @@
 # Changelog
 
+## 2027-01-01
+
+### Auto Banking mode
+- **Settings → Auto Banking mode** (new): while a chosen app is open, Cross Keyboard is switched off and another keyboard is used; it is switched on again after leaving that app ([CrossBankActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossBankActivity.kt), [CrossBankMode.kt](app/src/main/java/helium314/keyboard/cross/CrossBankMode.kt), [CrossBankService.kt](app/src/main/java/helium314/keyboard/cross/CrossBankService.kt)).
+- Needs **Usage access** (phone settings) and, once, an **ADB command** that gives `WRITE_SECURE_SETTINGS`; the screen shows the command and has a 5 second test.
+- The keyboard process is kept alive at boot while this mode is on ([SystemBroadcastReceiver.java](app/src/main/java/helium314/keyboard/latin/SystemBroadcastReceiver.java)).
+
 ## 2026-12-31
 
 ### Slimmer tab bar, hidden while typing; small Cancel menu

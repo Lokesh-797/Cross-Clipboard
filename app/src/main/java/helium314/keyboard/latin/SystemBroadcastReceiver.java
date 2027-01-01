@@ -19,6 +19,8 @@ import helium314.keyboard.latin.utils.KtxKt;
 import helium314.keyboard.latin.utils.Log;
 import android.view.inputmethod.InputMethodManager;
 
+import helium314.keyboard.cross.CrossBankMode;
+
 import helium314.keyboard.keyboard.KeyboardLayoutSet;
 import helium314.keyboard.latin.settings.Settings;
 import helium314.keyboard.latin.utils.UncachedInputMethodManagerUtils;
@@ -77,7 +79,10 @@ public final class SystemBroadcastReceiver extends BroadcastReceiver {
                 !imm.getInputMethodList().isEmpty();
         final boolean isCurrentImeOfCurrentUser = isInputMethodManagerValidForUserOfThisProcess
                 && UncachedInputMethodManagerUtils.isThisImeCurrent(context, imm);
-        if (!isCurrentImeOfCurrentUser) {
+        // Auto Banking mode watches (and may have switched us off), so it needs the process
+        if (Intent.ACTION_BOOT_COMPLETED.equals(intentAction) || Intent.ACTION_MY_PACKAGE_REPLACED.equals(intentAction))
+            CrossBankMode.sync(context);
+        if (!isCurrentImeOfCurrentUser && !CrossBankMode.keepsProcess(context)) {
             final int myPid = Process.myPid();
             Log.i(TAG, "Killing my process: pid=" + myPid);
             Process.killProcess(myPid);
