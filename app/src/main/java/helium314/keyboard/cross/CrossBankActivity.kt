@@ -5,13 +5,24 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.Switch
+import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.edit
 import helium314.keyboard.latin.utils.prefs
@@ -44,13 +55,24 @@ class CrossBankActivity : CrossScreen() {
     override fun content() {
         val seeing = CrossBankMode.canSeeApps(this)
         val switching = CrossBankMode.canSwitch(this)
+        val ready = seeing && switching
+        // a permission taken back turns the mode off
+        if (!ready && CrossBankMode.isOn(this)) {
+            prefs().edit { putBoolean(CrossBankMode.PREF_ON, false) }
+            CrossBankMode.sync(this)
+        }
         card {
-            toggle("Auto Banking mode", CrossBankMode.isOn(this@CrossBankActivity)) {
-                prefs().edit { putBoolean(CrossBankMode.PREF_ON, it) }
-                CrossBankMode.sync(this@CrossBankActivity)
-                if (it && !(CrossBankMode.canSeeApps(this@CrossBankActivity) && CrossBankMode.canSwitch(this@CrossBankActivity)))
-                    toast("Complete step 1 and 2 below")
+            var switch: Switch? = null
+            switch = toggle("Auto Banking mode", CrossBankMode.isOn(this@CrossBankActivity)) {
+                if (it && !ready) {
+                    switch?.isChecked = false
+                    toast("Give the permissions of step 1 and 2 first")
+                } else {
+                    prefs().edit { putBoolean(CrossBankMode.PREF_ON, it) }
+                    CrossBankMode.sync(this@CrossBankActivity)
+                }
             }
+            if (!ready) note("Can be turned on after step 1 and 2 are done.")
             note("When a chosen app opens, Cross Keyboard is switched off and your other keyboard is used. " +
                 "It comes back when you leave that app. Clipboard sync pauses meanwhile.")
         }
@@ -90,21 +112,78 @@ class CrossBankActivity : CrossScreen() {
                 }
             }
         }
-        card("3. Banking apps (${CrossBankMode.apps(this).size} chosen)") {
-            val all = apps
-            if (all == null) note("Loading apps…")
-            else {
-                val chosen = CrossBankMode.apps(this@CrossBankActivity)
-                // chosen apps first, then those that look like banking or payment apps
-                val likely = Regex("bank|upi|pay|wallet|bhim|yono|paytm|phonepe|money", RegexOption.IGNORE_CASE)
-                all.sortedBy { (id, name) -> if (id in chosen) 0 else if (likely.containsMatchIn("$name $id")) 1 else 2 }
-                    .forEach { (id, name) ->
-                        toggle(name, id in chosen) { on ->
-                            val now = CrossBankMode.apps(this@CrossBankActivity)
-                            prefs().edit { putStringSet(CrossBankMode.PREF_APPS, if (on) now + id else now - id) }
-                        }
-                    }
+        val chosen = CrossBankMode.apps(this)
+        card("3. Banking apps (${chosen.size} chosen)") {
+            val names = apps?.filter { it.first in chosen }?.joinToString { it.second }
+            note(if (chosen.isEmpty()) "No app chosen yet." else names ?: "Loading apps…")
+            button("Choose apps", primary = true) { chooseApps() }
+        }
+    }
+
+    /** A popup with every app of the phone, a search box and a tick on the chosen ones. */
+    private fun chooseApps() {
+        val all = apps ?: return toast("Apps are still loading")
+        val chosen = CrossBankMode.apps(this).toMutableSet()
+        // chosen apps first, then those that look like banking or payment apps
+        val likely = Regex("bank|upi|pay|wallet|bhim|yono|paytm|phonepe|money", RegexOption.IGNORE_CASE)
+        val sorted = all.sortedBy { (id, name) ->
+            if (id in chosen) 0 else if (likely.containsMatchIn("$name $id")) 1 else 2
+        }
+        val icons = HashMap<String, Drawable?>()
+        val search = CrossRemoteDialogs.styleInput(this, EditText(this).apply {
+            hint = "Search apps"
+            setSingleLine()
+        })
+        val adapter = object : ArrayAdapter<Pair<String, String>>(this, android.R.layout.simple_list_item_1, sorted.toMutableList()) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val row = super.getView(position, convertView, parent) as TextView
+                val (id, name) = getItem(position)!!
+                val picture = icons.getOrPut(id) {
+                    try { packageManager.getApplicationIcon(id) } catch (_: Exception) { null }
+                }
+                row.text = CrossRemoteDialogs.withIcon(context, if (id in chosen) "$name   ✓" else name, picture, 30, tint = false)
+                row.setTextColor(if (id in chosen) 0xFF6CB8FF.toInt() else Color.WHITE)
+                row.gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                row.background = CrossRemoteDialogs.glass(context, 16, CrossGlass.FLAT)
+                row.isSelected = id in chosen
+                return row
             }
         }
+        val list = ListView(this).apply {
+            divider = ColorDrawable(0x3387B9F0)
+            dividerHeight = dp(1)
+            selector = ColorDrawable(Color.TRANSPARENT)
+            this.adapter = adapter
+            setOnItemClickListener { _, _, position, _ ->
+                val id = adapter.getItem(position)!!.first
+                if (!chosen.remove(id)) chosen.add(id)
+                adapter.notifyDataSetChanged()
+            }
+        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                val wanted = s?.toString()?.trim().orEmpty()
+                adapter.clear()
+                adapter.addAll(sorted.filter { it.second.contains(wanted, true) || it.first.contains(wanted, true) })
+            }
+            override fun afterTextChanged(s: Editable?) {}
+        })
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            addView(search)
+            addView(list, LinearLayout.LayoutParams(-1, resources.displayMetrics.heightPixels * 45 / 100))
+        }
+        CrossRemoteDialogs.buildDialog(this, title = "Choose apps", body = body,
+            positiveText = "Done",
+            onPositive = { dialog ->
+                prefs().edit { putStringSet(CrossBankMode.PREF_APPS, chosen) }
+                dialog.dismiss()
+                rebuild()
+            },
+            negativeText = "Back",
+            onNegative = { it.dismiss() }
+        )
     }
 }

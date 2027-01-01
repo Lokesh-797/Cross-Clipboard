@@ -2,6 +2,10 @@
 
 ## 2027-01-01
 
+### Auto Banking mode: permissions first, app picker
+- The switch stays off until both permissions are given, and turns off if one is taken back.
+- **Choose apps** button: a popup with search, app icons and ticks instead of a long list of switches ([CrossBankActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossBankActivity.kt)).
+
 ### Auto Banking mode
 - **Settings → Auto Banking mode** (new): while a chosen app is open, Cross Keyboard is switched off and another keyboard is used; it is switched on again after leaving that app ([CrossBankActivity.kt](app/src/main/java/helium314/keyboard/cross/CrossBankActivity.kt), [CrossBankMode.kt](app/src/main/java/helium314/keyboard/cross/CrossBankMode.kt), [CrossBankService.kt](app/src/main/java/helium314/keyboard/cross/CrossBankService.kt)).
 - Needs **Usage access** (phone settings) and, once, an **ADB command** that gives `WRITE_SECURE_SETTINGS`; the screen shows the command and has a 5 second test.
